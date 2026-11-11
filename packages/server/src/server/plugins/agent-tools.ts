@@ -46,6 +46,12 @@ export interface PluginSessionRefreshOptions {
   agentFacts(): Promise<SessionOpenAgentFacts>;
 }
 
+/** The env and kept env keys an agent's next opening starts from; either is absent when the agent has none. */
+export interface SessionReopenBase {
+  env: Record<string, string> | undefined;
+  persistEnv: string[] | undefined;
+}
+
 /** What the agent manager asks of plugins about a session: its open, its attached tools, and their calls. */
 export interface PluginSessionsRuntime {
   /**
@@ -53,8 +59,11 @@ export interface PluginSessionsRuntime {
    * replaces the running session's record once `sessionLaunched` reports that its provider launch took over.
    */
   openSession(request: SessionOpenWireRequest): Promise<PluginSessionOpenResult>;
-  /** The provider session launched with the last open's result. */
-  sessionLaunched(agentId: string): void;
+  /**
+   * The provider session launched with the last open's result. `reopenBase` is the env and kept keys a reopen of the
+   * agent starts from, which a later refresh replays the plugins from.
+   */
+  sessionLaunched(agentId: string, reopenBase?: SessionReopenBase): void;
   /** The last open's result did not launch; the session still running keeps its tools. */
   sessionLaunchFailed(agentId: string): void;
   /**

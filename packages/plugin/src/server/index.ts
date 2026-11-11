@@ -38,6 +38,7 @@ export type {
   PluginTurnResult,
   PluginLifecycleEvents,
   PluginBeforeRequests,
+  PluginAgentCreateRequest,
   PluginLifecycleRegistration,
 } from "./lifecycle.js";
 export { PLUGIN_TURN_CUT_CAUSE } from "./lifecycle.js";

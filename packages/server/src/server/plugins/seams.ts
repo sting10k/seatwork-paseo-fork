@@ -6,4 +6,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "S2", // agents.ref(id).reload({ systemPrompt })
   "S3", // agents.ref(id).deliver(text, { when: "idle" | "now", messageId })
   "S4", // server.paseo at contribute; agent update and delete, projects.remove, providers.listUsageReports
+  "S5", // agent.create.before sees agentId, parentAgentId, labels, notifyOnFinish (may set it, with finishReportedBy), and may set promptSource; agent.open.before persistEnv keeps named env across resume
 ];

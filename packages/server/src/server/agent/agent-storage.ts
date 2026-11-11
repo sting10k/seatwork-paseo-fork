@@ -98,6 +98,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   background: z.boolean().optional(),
   archivedAt: z.string().nullable().optional(),
   owner: AgentOwnerSchema.optional(),
+  persistedEnv: z.record(z.string(), z.string()).optional(),
 });
 
 export type SerializableAgentConfig = Pick<
