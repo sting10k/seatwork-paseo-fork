@@ -146,6 +146,7 @@ import type {
   AgentRewindResponseMessage,
   AgentProviderSwitchRequest,
   AgentProviderSwitchResponseMessage,
+  AgentReloadResponseMessage,
   ListTerminalsResponse,
   CreateTerminalResponse,
   SubscribeTerminalResponse,
@@ -5034,6 +5035,17 @@ export class DaemonClientCore {
     options?: SendMessageOptions,
   ): Promise<AgentMessageReceipt> {
     return this.sendAgentMessage(agentId, text, options);
+  }
+
+  reloadAgent(
+    agentId: string,
+    systemPrompt: string,
+    requestId?: string,
+  ): Promise<AgentReloadResponseMessage["payload"]> {
+    return this.sendNamespacedCorrelatedSessionRequest<"agent.reload.response">({
+      requestId,
+      message: { type: "agent.reload.request", agentId, systemPrompt },
+    });
   }
 
   async rewindAgent(

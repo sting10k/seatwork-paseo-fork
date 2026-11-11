@@ -110,6 +110,7 @@ import {
   ensureUnarchivedAgentLoaded,
   loadAgentHistory,
 } from "./agent/agent-loading.js";
+import { answerAgentReloadRequest } from "./agent/agent-reload.js";
 import {
   sendPromptToAgent,
   waitForAgentRunStartWithTimeout,
@@ -3033,6 +3034,7 @@ export class Session {
   ): Promise<void> | undefined {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
+      this.dispatchAgentReloadMessage(msg) ??
       this.dispatchAgentRelationshipMessage(msg) ??
       this.dispatchAgentTimelineMessage(msg, source)
     );
@@ -3492,6 +3494,14 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private dispatchAgentReloadMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    if (msg.type !== "agent.reload.request") return undefined;
+    return answerAgentReloadRequest(
+      { agentManager: this.agentManager, agentStorage: this.agentStorage },
+      msg,
+    ).then((payload) => this.emit({ type: "agent.reload.response", payload }));
   }
 
   private dispatchAgentRelationshipMessage(msg: SessionInboundMessage): Promise<void> | undefined {

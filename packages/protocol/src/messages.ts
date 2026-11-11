@@ -2596,6 +2596,26 @@ export const AgentProviderSwitchRequestSchema = z.object({
   activeTurnBehavior: z.literal("queue").optional(),
 });
 
+// A reload never cancels a turn: a running agent is refused with code agent_running.
+export const AgentReloadRequestMessageSchema = z.object({
+  type: z.literal("agent.reload.request"),
+  agentId: z.string(),
+  systemPrompt: z.string(),
+  requestId: z.string(),
+});
+
+export const AgentReloadResponseMessageSchema = z.object({
+  type: z.literal("agent.reload.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    // live_session: the open session was reopened; stored_agent: applies when the agent next opens.
+    appliedTo: z.enum(["live_session", "stored_agent"]).nullable(),
+    code: z.enum(["agent_running"]).nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const UpdateAgentResponseMessageSchema = z.object({
   type: z.literal("update_agent_response"),
   payload: AgentActionResponsePayloadSchema,
@@ -4076,6 +4096,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentConfigApplyRequestMessageSchema,
   AgentDetachRequestMessageSchema,
   AgentRewindRequestMessageSchema,
+  AgentReloadRequestMessageSchema,
   AgentPermissionResponseMessageSchema,
   DiffSubscribeRequestSchema,
   DiffUnsubscribeRequestSchema,
@@ -8548,6 +8569,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentConfigApplyResponseMessageSchema,
   AgentDetachResponseMessageSchema,
   AgentRewindResponseMessageSchema,
+  AgentReloadResponseMessageSchema,
   UpdateAgentResponseMessageSchema,
   ProjectRenameResponseSchema,
   ProjectIconSetResponseSchema,
@@ -8777,6 +8799,7 @@ export type SetAgentFeatureResponseMessage = z.infer<typeof SetAgentFeatureRespo
 export type AgentConfigApplyResponseMessage = z.infer<typeof AgentConfigApplyResponseMessageSchema>;
 export type AgentDetachResponseMessage = z.infer<typeof AgentDetachResponseMessageSchema>;
 export type AgentRewindResponseMessage = z.infer<typeof AgentRewindResponseMessageSchema>;
+export type AgentReloadResponseMessage = z.infer<typeof AgentReloadResponseMessageSchema>;
 export type UpdateAgentResponseMessage = z.infer<typeof UpdateAgentResponseMessageSchema>;
 export type ProjectRenameResponse = z.infer<typeof ProjectRenameResponseSchema>;
 export type ProjectIconSetResponse = z.infer<typeof ProjectIconSetResponseSchema>;
