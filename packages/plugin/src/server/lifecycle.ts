@@ -178,6 +178,7 @@ export interface PluginSessionOpenRequest {
   /** Instructions appended for this open; not saved on the agent. */
   appendSystemPrompt?: string[];
   tools: AgentToolDefinition[];
+  /** On resume and refresh this holds the agent's create env and the env kept by `persistEnv`. */
   env: Record<string, string>;
   mcpServers: NonNullable<AgentSessionConfig["mcpServers"]>;
   /**
@@ -186,6 +187,26 @@ export interface PluginSessionOpenRequest {
    * agent.
    */
   wrap?: PluginLaunchWrap;
+  /**
+   * Keys of `env` Paseo keeps with the agent, in its record under `$PASEO_HOME/agents`, and
+   * gives back to every later opening. Of an opening's env only the keys named here are kept:
+   * list no secret, add secrets here on each opening instead. Omitted from a result, it stays
+   * as it came.
+   */
+  persistEnv?: string[];
+}
+
+/** An agent about to be created. `agentId`, `parentAgentId`, `labels` and `workspaceId` are read-only. */
+export interface PluginAgentCreateRequest {
+  agentId: string;
+  parentAgentId: string | null;
+  labels: Record<string, string>;
+  config: AgentSessionConfig;
+  env?: Record<string, string>;
+  /** Stored on the new agent. Always present in the payload; return it changed to change it. */
+  metadata?: Record<string, JsonValue>;
+  /** The workspace the agent is created in, which `config.cwd` alone does not identify. */
+  readonly workspaceId: string | null;
 }
 
 /** Why the daemon cut a turn it was running. */
@@ -275,14 +296,7 @@ export interface PluginHookEvents {
 
 export interface PluginHookRequests {
   "worktree.create.before": PluginWorktreeCreateRequest;
-  "agent.create.before": {
-    config: AgentSessionConfig;
-    env?: Record<string, string>;
-    /** Stored on the new agent. Always present in the payload; return it changed to change it. */
-    metadata?: Record<string, JsonValue>;
-    /** The workspace the agent is created in, which `config.cwd` alone does not identify. */
-    readonly workspaceId: string | null;
-  };
+  "agent.create.before": PluginAgentCreateRequest;
   "agent.open.before": PluginSessionOpenRequest;
   "workspace.create.before": Omit<WorkspaceCreateRequest, "type" | "requestId">;
   "terminal.create.before": PluginTerminalCreateRequest;
@@ -295,6 +309,15 @@ type PluginHookRequestResults = Omit<
   "agent.open.before" | "agent.create.before"
 > & {
   // Read-only fields added after the first SDK stay optional in a result; omitted means unchanged.
+  "agent.create.before": Omit<
+    PluginAgentCreateRequest,
+    "agentId" | "parentAgentId" | "labels" | "workspaceId"
+  > & {
+    readonly agentId?: string;
+    readonly parentAgentId?: string | null;
+    readonly labels?: Readonly<Record<string, string>>;
+    readonly workspaceId?: string | null;
+  };
   "agent.open.before": Omit<
     PluginSessionOpenRequest,
     "metadata" | "background" | "capabilities"
@@ -302,9 +325,6 @@ type PluginHookRequestResults = Omit<
     readonly background?: boolean;
     metadata?: Readonly<Record<string, JsonValue>>;
     readonly capabilities?: PluginSessionOpenCapabilities;
-  };
-  "agent.create.before": Omit<PluginHookRequests["agent.create.before"], "workspaceId"> & {
-    readonly workspaceId?: string | null;
   };
 };
 

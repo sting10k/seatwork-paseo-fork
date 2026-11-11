@@ -20,6 +20,12 @@ import { describeHookAgent } from "../plugins/lifecycle/index.js";
 import { createPluginTurns, type PluginTurns } from "../plugins/lifecycle/turns.js";
 import { applyRecordPatch } from "../record-patch.js";
 import {
+  describeAgentCreate,
+  keptSessionEnv,
+  openingPersistEnv,
+  reopening,
+} from "../plugins/lifecycle/session-env.js";
+import {
   PLUGIN_TURN_CUT_CAUSE,
   type PluginSessionOpenCapabilities,
   type PluginSessionOpenRequest,
@@ -860,6 +866,8 @@ interface ManagedAgentBase {
   foregroundTurnWaiters: Set<ForegroundTurnWaiter>;
   finalizedForegroundTurnIds: Set<string>;
   unsubscribeSession: (() => void) | null;
+  /** Env a plugin hook named in persistEnv, given back to every later session_open. */
+  persistedEnv?: Record<string, string>;
   /**
    * Internal agents are hidden from listings and don't trigger notifications.
    */
@@ -2608,27 +2616,11 @@ export class AgentManager {
     { history, publishWhenReady }: CreateAgentRegistrationOptions,
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
-    config = this.withConvertedOptions(config);
-    if (this.pluginLifecycle && !config.internal) {
-      const sent = exposeFeatureValuesToHook(config);
-      const request = await this.pluginLifecycle.before("agent.create.before", {
-        config: sent,
-        env: options.env,
-        metadata: options.metadata ?? {},
-        workspaceId: options.workspaceId ?? null,
-      });
-      // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01. A plugin written
-      // against the previous SDK edits `config.featureValues`.
-      config = {
-        ...foldHookFeatureValues({
-          returned: request.config,
-          sent,
-          convert: (values) => this.convertLegacyOptions(request.config.provider, values),
-        }),
-        internal: config.internal,
-      };
-      options = { ...options, env: request.env, metadata: request.metadata ?? options.metadata };
-    }
+    ({ config, options } = await this.applyCreateBeforeHook(
+      this.withConvertedOptions(config),
+      resolvedAgentId,
+      options,
+    ));
     config = await this.withInheritedToolPolicy(config, options.labels);
     if (history === "keep") this.discardRuntimeState(resolvedAgentId);
     else await this.deleteAgentState(resolvedAgentId);
@@ -2678,6 +2670,7 @@ export class AgentManager {
       background: options.background,
       launchEnv: options.env ? { ...options.env } : undefined,
       publishWhenReady,
+      persistedEnv: launchContext.persistedEnv,
     });
     this.syncAgentMcpTokenAfterLaunch(resolvedAgentId, providerLaunchConfig);
     if (!agent.internal) {
@@ -2686,6 +2679,38 @@ export class AgentManager {
       });
     }
     return agent;
+  }
+
+  /** Runs plugin `agent.create.before` hooks and folds their changes into config and options. */
+  private async applyCreateBeforeHook(
+    config: AgentSessionConfig,
+    resolvedAgentId: string,
+    options: CreateAgentOptions,
+  ): Promise<{ config: AgentSessionConfig; options: CreateAgentOptions }> {
+    if (!this.pluginLifecycle || config.internal) return { config, options };
+    const sent = exposeFeatureValuesToHook(config);
+    const request = await this.pluginLifecycle.before(
+      "agent.create.before",
+      describeAgentCreate({
+        ...options,
+        agentId: resolvedAgentId,
+        config: sent,
+        metadata: options.metadata ?? {},
+      }),
+    );
+    // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01. A plugin written
+    // against the previous SDK edits `config.featureValues`.
+    return {
+      config: {
+        ...foldHookFeatureValues({
+          returned: request.config,
+          sent,
+          convert: (values) => this.convertLegacyOptions(request.config.provider, values),
+        }),
+        internal: config.internal,
+      },
+      options: { ...options, env: request.env, metadata: request.metadata ?? options.metadata },
+    };
   }
 
   private buildCreateSessionOptions(options?: {
@@ -2772,12 +2797,13 @@ export class AgentManager {
       recheckIfUnavailable: true,
     });
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
+    const reopened = reopening(record);
     const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
       resolvedAgentId,
       client,
       storedConfig,
       paseoToolPolicy,
-      launchEnv,
+      reopened.env,
       {
         reason: "resume",
         purpose,
@@ -2787,6 +2813,7 @@ export class AgentManager {
         ...agentEntityData(record ?? options),
         approveProjectResources: options?.approveProjectResources === true,
         internal: isInternalResume(storedConfig, record, options),
+        persistEnv: reopened.persistEnv,
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(
@@ -2828,6 +2855,7 @@ export class AgentManager {
       // A history read can need an interactive runtime when the working directory still exists.
       // Its status must still reflect the read, which does not start a turn.
       publishWhenReady: requestedPurpose === "history",
+      persistedEnv: launchContext.persistedEnv,
     });
     this.syncAgentMcpTokenAfterLaunch(resolvedAgentId, providerLaunchConfig);
     return await this.settleStoredRewind(registered);
@@ -2923,6 +2951,7 @@ export class AgentManager {
         persistence: imported.persistence,
         initialTitle,
         publishWhenReady: true,
+        persistedEnv: launchContext.persistedEnv,
       });
       this.syncAgentMcpTokenAfterLaunch(resolvedAgentId, providerLaunchConfig);
       for (const update of await this.providerSubagents.applyBatch(
@@ -3000,6 +3029,7 @@ export class AgentManager {
           runtimeInfo: undefined,
           sessionMetrics: undefined,
           activeTurn: undefined,
+          persistedEnv: undefined,
           lastStatus: "closed",
           updatedAt: new Date().toISOString(),
         };
@@ -3474,6 +3504,7 @@ export class AgentManager {
         owner: source.owner,
         background: source.background,
         launchEnv: source.launchEnv,
+        persistedEnv: launchContext.persistedEnv,
         createdAt: source.createdAt,
         updatedAt: new Date(),
         lastUserMessageAt: source.lastUserMessageAt,
@@ -3612,7 +3643,7 @@ export class AgentManager {
       client,
       storedConfig,
       paseoToolPolicy,
-      existing.launchEnv,
+      reopening(existing).env,
       {
         reason: "refresh",
         purpose: "interactive",
@@ -3623,6 +3654,7 @@ export class AgentManager {
         metadata: existing.metadata,
         approveProjectResources: !existing.internal,
         internal: existing.internal === true,
+        persistEnv: reopening(existing).persistEnv,
       },
     );
     const providerLaunchConfig = this.resolveReloadLaunchConfig(
@@ -3678,6 +3710,7 @@ export class AgentManager {
         lastSettledTurnId: existing.lastSettledTurnId ?? null,
         attention: preservedAttention,
         restoring: true,
+        persistedEnv: launchContext.persistedEnv,
       }).then((snapshot) => {
         this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
         return snapshot;
@@ -7250,6 +7283,7 @@ export class AgentManager {
       owner?: AgentOwner;
       background?: boolean;
       launchEnv?: Record<string, string>;
+      persistedEnv?: Record<string, string>;
     },
   ): Promise<ManagedAgent> {
     let registered = false;
@@ -7295,13 +7329,14 @@ export class AgentManager {
             ? { ...options, sessionMetrics: timelineInit.sessionMetrics }
             : options,
       });
+      managed.persistedEnv = options.persistedEnv;
 
       this.assertAcceptingAgentRegistrations();
       this.runtimeCleanupIdentities.set(session, Object.freeze({ openedAt: Date.now() }));
       this.agents.set(resolvedAgentId, managed);
       registered = true;
       // The agent now runs this launch, so its plugin open describes the running session.
-      this.pluginSessions?.sessionLaunched(resolvedAgentId);
+      this.pluginSessions?.sessionLaunched(resolvedAgentId, reopening(managed));
       // Initialize previousStatus to track transitions
       this.previousStatuses.set(resolvedAgentId, managed.lifecycle);
       await this.applyInitialRegisterTimeline(managed, session, timelineInit);
@@ -9476,8 +9511,12 @@ export class AgentManager {
       metadata?: AgentMetadata;
       approveProjectResources?: boolean;
       internal?: boolean;
+      persistEnv?: string[];
     },
-  ): Promise<{ launchContext: AgentLaunchContext; paseoToolsDelivery: PaseoToolsDelivery }> {
+  ): Promise<{
+    launchContext: AgentLaunchContext & { persistedEnv?: Record<string, string> };
+    paseoToolsDelivery: PaseoToolsDelivery;
+  }> {
     const { cwd } = storedConfig;
     let appendSystemPrompt: string[] | undefined;
     let mcpServers: AgentSessionConfig["mcpServers"];
@@ -9498,6 +9537,8 @@ export class AgentManager {
       internal: opening?.internal,
       hasCustomPaseoMcpServer: Boolean(storedConfig.mcpServers?.[PASEO_MCP_SERVER_NAME]),
     });
+    const kept = openingPersistEnv(opening);
+    let persistEnv = kept.persistEnv;
     if (this.pluginSessions) {
       const request: SessionOpenWireRequest = {
         agentId,
@@ -9513,10 +9554,12 @@ export class AgentManager {
         capabilities: toolSupport.capabilities,
         tools: [],
         mcpServers: {},
+        ...kept,
       };
       const transformed = await this.pluginSessions.openSession(request);
       env = transformed.env;
       wrap = transformed.wrap;
+      persistEnv = transformed.persistEnv;
       if (toolSupport.isInteractive) {
         appendSystemPrompt = transformed.appendSystemPrompt;
         mcpServers = transformed.mcpServers;
@@ -9525,7 +9568,8 @@ export class AgentManager {
       // launchAgent discards this open when the wrap is refused, so a running session keeps its tools.
       if (wrap) await requireLaunchWrap(client);
     }
-    const launchContext: AgentLaunchContext = {
+    const launchContext: AgentLaunchContext & { persistedEnv?: Record<string, string> } = {
+      persistedEnv: keptSessionEnv(env, persistEnv),
       agentId,
       wrap,
       ...pluginPromptContext(appendSystemPrompt),

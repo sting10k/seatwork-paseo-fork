@@ -206,8 +206,8 @@ export class PluginService {
     return { ...request, tools: [], mcpServers: {}, mcpServerOwners: {} };
   };
 
-  readonly sessionLaunched: PluginSessionsRuntime["sessionLaunched"] = (agentId) => {
-    this.runtime.sessionAttachments?.launched(agentId);
+  readonly sessionLaunched: PluginSessionsRuntime["sessionLaunched"] = (agentId, reopenBase) => {
+    this.runtime.sessionAttachments?.launched(agentId, reopenBase);
   };
 
   readonly sessionLaunchFailed: PluginSessionsRuntime["sessionLaunchFailed"] = (agentId) => {

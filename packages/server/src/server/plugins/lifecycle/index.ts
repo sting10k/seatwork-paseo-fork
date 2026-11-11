@@ -126,8 +126,14 @@ const beforeSchemas = {
     env: true,
     metadata: true,
   })
-    // A plugin built before the field may omit it from its result; it can't change it.
-    .extend({ workspaceId: z.string().nullable().optional() })
+    .extend({
+      // Optional so a plugin that returns its own object keeps working; omitted means unchanged.
+      agentId: z.string().optional(),
+      parentAgentId: z.string().nullable().optional(),
+      labels: z.record(z.string(), z.string()).optional(),
+      // A plugin built before the field may omit it from its result; it can't change it.
+      workspaceId: z.string().nullable().optional(),
+    })
     .strip(),
   "agent.open.before": z
     .object({
@@ -150,6 +156,7 @@ const beforeSchemas = {
       env: z.record(z.string(), z.string()),
       mcpServers: CreateAgentRequestMessageSchema.shape.config.shape.mcpServers.unwrap(),
       wrap: launchWrapSchema,
+      persistEnv: z.array(z.string()).optional(),
     })
     .strip(),
   "workspace.create.before": WorkspaceCreateRequestSchema.omit({
@@ -417,6 +424,41 @@ function changesSessionOpenTarget(previous: SessionOpenRequest, next: SessionOpe
   );
 }
 
+type CreateRequest = z.infer<(typeof beforeSchemas)["agent.create.before"]>;
+
+/** What a create hook may set and left out keeps what the hook was handed; the ids and labels it may only read. */
+function settleCreateResult(previous: CreateRequest, next: CreateRequest) {
+  return {
+    ...(previous.agentId !== undefined ? { agentId: previous.agentId } : {}),
+    ...(previous.parentAgentId !== undefined ? { parentAgentId: previous.parentAgentId } : {}),
+    ...(previous.labels !== undefined ? { labels: previous.labels } : {}),
+    metadata: next.metadata ?? previous.metadata,
+    workspaceId: previous.workspaceId ?? null,
+  };
+}
+
+/** A create hook may read the new agent's id, parent and labels, never change them. */
+function assertCreateKeepsAgent(previous: CreateRequest, next: CreateRequest): void {
+  if (
+    (next.agentId !== undefined && previous.agentId !== next.agentId) ||
+    (next.parentAgentId !== undefined && previous.parentAgentId !== next.parentAgentId) ||
+    (next.labels !== undefined && !isDeepStrictEqual(previous.labels, next.labels))
+  ) {
+    throw new Error("agent.create.before hooks cannot change the agent id, parent or labels");
+  }
+}
+
+function assertPersistedEnvIsSet(request: {
+  env?: Record<string, string>;
+  persistEnv?: string[];
+}): void {
+  const env = request.env ?? {};
+  const missing = (request.persistEnv ?? []).filter((key) => !Object.hasOwn(env, key));
+  if (missing.length > 0) {
+    throw new Error(`persistEnv names keys missing from env: ${missing.join(", ")}`);
+  }
+}
+
 type WorktreeBeforeRequest = z.infer<(typeof beforeSchemas)["worktree.create.before"]>;
 
 function validateWorktreeBeforeResult(
@@ -449,6 +491,8 @@ export async function validateBeforeResult<Name extends keyof PluginWireBeforeRe
   if (name === "agent.open.before") {
     const previous = beforeSchemas["agent.open.before"].parse(input);
     const next = beforeSchemas["agent.open.before"].parse(result);
+    const persistEnv = next.persistEnv ?? previous.persistEnv;
+    assertPersistedEnvIsSet({ env: next.env, persistEnv });
     if (changesSessionOpenTarget(previous, next)) {
       throw new Error(
         "agent.open.before hooks can only change env, tools, mcpServers, appendSystemPrompt, and wrap",
@@ -459,6 +503,7 @@ export async function validateBeforeResult<Name extends keyof PluginWireBeforeRe
       background: previous.background,
       metadata: previous.metadata,
       ...(previous.capabilities !== undefined ? { capabilities: previous.capabilities } : {}),
+      ...(persistEnv ? { persistEnv } : {}),
       ...(next.appendSystemPrompt === undefined && previous.appendSystemPrompt !== undefined
         ? { appendSystemPrompt: previous.appendSystemPrompt }
         : {}),
@@ -473,12 +518,9 @@ export async function validateBeforeResult<Name extends keyof PluginWireBeforeRe
     if ((next.workspaceId ?? previous.workspaceId ?? null) !== (previous.workspaceId ?? null)) {
       throw new Error("agent.create.before hooks cannot change the workspace");
     }
+    assertCreateKeepsAgent(previous, next);
     // Omitted means unchanged: the next hook sees what this one was handed.
-    return {
-      ...result,
-      metadata: next.metadata ?? previous.metadata,
-      workspaceId: previous.workspaceId ?? null,
-    };
+    return { ...result, ...settleCreateResult(previous, next) };
   }
   if (name === "workspace.create.before") {
     const previous = beforeSchemas["workspace.create.before"].parse(input);

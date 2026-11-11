@@ -3608,14 +3608,14 @@ describe("create_agent MCP tool", () => {
         cwd: subdir,
       }),
       undefined,
-      {
+      expect.objectContaining({
         labels: {
           [PARENT_AGENT_ID_LABEL]: "voice-agent",
           source: "voice",
         },
         workspaceId: "wks_voice",
         background: false,
-      },
+      }),
     );
     await rm(baseDir, { recursive: true, force: true });
   });
@@ -3934,13 +3934,13 @@ describe("create_agent MCP tool", () => {
         cwd: existingCwd,
       }),
       undefined,
-      {
+      expect.objectContaining({
         labels: {
           source: "handoff",
         },
         workspaceId: "wks_parent",
         background: false,
-      },
+      }),
     );
   });
 
@@ -3996,13 +3996,13 @@ describe("create_agent MCP tool", () => {
         providerOptions: { fast_mode: true },
       }),
       undefined,
-      {
+      expect.objectContaining({
         labels: {
           [PARENT_AGENT_ID_LABEL]: "parent-agent",
         },
         workspaceId: "wks_parent",
         background: false,
-      },
+      }),
     );
   });
 

@@ -101,6 +101,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   /** Queued message IDs cleared by an archive whose durable store removal is not yet confirmed. */
   archivedQueueIds: z.array(z.string().min(1)).optional(),
   owner: AgentOwnerSchema.optional(),
+  persistedEnv: z.record(z.string(), z.string()).optional(),
 });
 
 export type SerializableAgentConfig = Pick<
