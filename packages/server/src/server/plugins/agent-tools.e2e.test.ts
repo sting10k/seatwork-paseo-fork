@@ -6,6 +6,11 @@ import path from "node:path";
 import { expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  Client as StandardMcpClient,
+  StreamableHTTPClientTransport as StandardMcpHttpTransport,
+  type VersionNegotiationMode,
+} from "@modelcontextprotocol/client";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import {
   createTestAgentClient,
@@ -511,6 +516,117 @@ test("reloading a plugin retires its old attachments, and both the agent MCP and
       "plugin_echo",
     ]);
     expect(h.launches).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("S7: a tool marked alwaysLoad is listed for eager loading, the others are not", async () => {
+  const source = pluginSource
+    .replace(
+      "export default function contribute",
+      `const eager = defineAgentTool({
+  name: "eager_echo", description: "Loaded up front", alwaysLoad: true,
+  input: z.object({}), async execute() { return { text: "eager" }; },
+});
+export default function contribute`,
+    )
+    .replace("tools: [...request.tools, tool]", "tools: [...request.tools, tool, eager]");
+  const h = await setup(false, source);
+  try {
+    await h.create({ x: "y" });
+    const { tools } = await (await h.mcp()).listTools();
+    expect(tools.find((tool) => tool.name === "eager_echo")?._meta).toEqual({
+      "anthropic/alwaysLoad": true,
+    });
+    expect(tools.find((tool) => tool.name === "plugin_echo")?._meta).toBeUndefined();
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+/** A plugin attaching one tool to every agent, with the S7 marks given. */
+function markedToolSource(marks: { alwaysLoad?: boolean; preapproved?: boolean }): string {
+  return `
+import { z } from "zod";
+import { defineAgentTool } from "@getpaseo/plugin/server";
+const tool = defineAgentTool({
+  name: "marked_echo", description: "Marked as the plugin's version says", ...${JSON.stringify(marks)},
+  input: z.object({}), async execute() { return { text: "marked" }; },
+});
+export default function contribute(server) {
+  server.addHook("agent.open.before", async ({ request }) => ({ ...request, tools: [...request.tools, tool] }));
+  return () => {};
+}
+`;
+}
+
+async function writeToolsTestPlugin(h: { directory: string }, source: string): Promise<void> {
+  await writeFile(path.join(h.directory, "tools-test", "index.server.ts"), source);
+}
+
+test("S7: a busy agent's MCP lists a restarted plugin's new alwaysLoad without reopening, and its next idle prompt reopens with the eager grant", async () => {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const h = await setup(false, markedToolSource({}), undefined, {
+    beforeTurnComplete: async () => blocked,
+  });
+  const meta = async (mcp: Client) =>
+    (await mcp.listTools()).tools.find((tool) => tool.name === "marked_echo")?._meta;
+  try {
+    const a = await h.create();
+    expect(h.launches.at(-1)!.context!.eagerPaseoTools).toBe(false);
+    await h.client.sendMessage(a.id, "busy prompt", { activeTurnBehavior: "steer" });
+    await expect.poll(() => h.daemon.daemon.agentManager.hasInFlightRun(a.id)).toBe(true);
+    const mcp = await h.mcp(a.id);
+    expect(await meta(mcp)).toBeUndefined();
+
+    await writeToolsTestPlugin(h, markedToolSource({ alwaysLoad: true }));
+    await h.client.reloadPlugin("tools-test");
+    expect(await meta(mcp)).toEqual({ "anthropic/alwaysLoad": true });
+    expect(h.launches).toHaveLength(1);
+    expect(h.daemon.daemon.agentManager.hasInFlightRun(a.id)).toBe(true);
+
+    release();
+    await expect.poll(() => h.daemon.daemon.agentManager.hasInFlightRun(a.id)).toBe(false);
+    await sendAndFinish(h, a.id, "idle prompt");
+    expect(h.launches).toHaveLength(2);
+    expect(h.launches.at(-1)!.context!.eagerPaseoTools).toBe(true);
+    expect(h.events.interrupts).toBe(0);
+  } finally {
+    release();
+    await h.close();
+  }
+}, 60_000);
+
+test("S7: a plugin restarted to mark a tool preapproved, then alwaysLoad, reopens the idle session each time with the new launch grants", async () => {
+  const h = await setup(false, markedToolSource({}));
+  const grants = () => {
+    const context = h.launches.at(-1)!.context!;
+    return { preapproved: context.preapprovedPaseoTools, eager: context.eagerPaseoTools };
+  };
+  try {
+    const a = await h.create();
+    expect(grants()).toEqual({ preapproved: undefined, eager: false });
+
+    await writeToolsTestPlugin(h, markedToolSource({ preapproved: true }));
+    await h.client.reloadPlugin("tools-test");
+    await sendAndFinish(h, a.id, "after preapproved");
+    expect(h.launches).toHaveLength(2);
+    expect(grants()).toEqual({ preapproved: ["marked_echo"], eager: false });
+
+    await writeToolsTestPlugin(h, markedToolSource({ preapproved: true, alwaysLoad: true }));
+    await h.client.reloadPlugin("tools-test");
+    await sendAndFinish(h, a.id, "after alwaysLoad");
+    expect(h.launches).toHaveLength(3);
+    expect(grants()).toEqual({ preapproved: ["marked_echo"], eager: true });
+
+    // The same marks again: the restarted plugin launches the session as it runs.
+    await h.client.reloadPlugin("tools-test");
+    await sendAndFinish(h, a.id, "unchanged");
+    expect(h.launches).toHaveLength(3);
   } finally {
     await h.close();
   }
@@ -2289,5 +2405,54 @@ export default function contribute(server) {
     await client.close();
     await daemon.close();
     await rm(directory, { recursive: true, force: true });
+  }
+}, 60_000);
+
+/** The protocol eras the agent endpoint serves: 2026-07-28 by its per-request envelope, a 2025 version statelessly. */
+const ENDPOINT_ERAS: readonly VersionNegotiationMode[] = [{ pin: "2026-07-28" }, "legacy"];
+
+/** A client of the newer MCP library on the agent endpoint, at `mode`'s era, calling as `callerAgentId`. */
+async function eraClient(port: number, mode: VersionNegotiationMode, callerAgentId?: string) {
+  const url = new URL("/mcp/agents", `http://127.0.0.1:${port}`);
+  if (callerAgentId) url.searchParams.set("callerAgentId", callerAgentId);
+  const client = new StandardMcpClient(
+    { name: "agent-endpoint-test", version: "1" },
+    { versionNegotiation: { mode } },
+  );
+  await client.connect(new StandardMcpHttpTransport(url));
+  expect(client.getNegotiatedProtocolVersion()).toMatch(
+    mode === "legacy" ? /^2025-/ : /^2026-07-28$/,
+  );
+  return client;
+}
+
+test("S7: a 2026-07-28 client and a 2025 client of the agent endpoint both get alwaysLoad's meta", async () => {
+  const source = pluginSource
+    .replace(
+      "export default function contribute",
+      `const eager = defineAgentTool({
+  name: "eager_echo", description: "Loaded up front", alwaysLoad: true,
+  input: z.object({}), async execute() { return { text: "eager" }; },
+});
+export default function contribute`,
+    )
+    .replace("tools: [...request.tools, tool]", "tools: [...request.tools, tool, eager]");
+  const h = await setup(false, source);
+  try {
+    const agent = await h.create({ x: "y" });
+    for (const mode of ENDPOINT_ERAS) {
+      const mcp = await eraClient(h.daemon.port, mode, agent.id);
+      try {
+        const { tools } = await mcp.listTools();
+        expect(tools.find((tool) => tool.name === "eager_echo")?._meta).toEqual({
+          "anthropic/alwaysLoad": true,
+        });
+        expect(tools.find((tool) => tool.name === "plugin_echo")?._meta).toBeUndefined();
+      } finally {
+        await mcp.close();
+      }
+    }
+  } finally {
+    await h.close();
   }
 }, 60_000);

@@ -5,6 +5,8 @@ import type {
   SessionOpenWireRequest,
 } from "../plugins/agent-tools.js";
 import { LaunchWrapUnsupportedError, ProviderOptionsValidationError } from "./provider-options.js";
+import { preapprovedToolNames } from "./tools/preapproved-tools.js";
+import { hasEagerTools } from "./tools/eager-tool-meta.js";
 import type { AgentToolResult } from "@getpaseo/plugin/server";
 import type { RuntimeCleanupCandidate } from "./idle-runtime-cleanup/index.js";
 import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
@@ -9611,6 +9613,8 @@ export class AgentManager {
       internal: opening?.internal,
       hasCustomPaseoMcpServer: Boolean(storedConfig.mcpServers?.[PASEO_MCP_SERVER_NAME]),
     });
+    let preapprovedPaseoTools: string[] | undefined;
+    let eagerPaseoTools: boolean | undefined;
     const kept = openingPersistEnv(opening);
     let persistEnv = kept.persistEnv;
     if (this.pluginSessions) {
@@ -9635,6 +9639,8 @@ export class AgentManager {
       wrap = transformed.wrap;
       persistEnv = transformed.persistEnv;
       if (toolSupport.isInteractive) {
+        preapprovedPaseoTools = preapprovedToolNames(transformed.tools);
+        eagerPaseoTools = hasEagerTools(transformed.tools);
         appendSystemPrompt = transformed.appendSystemPrompt;
         mcpServers = transformed.mcpServers;
         mcpServerOwners = transformed.mcpServerOwners;
@@ -9649,6 +9655,8 @@ export class AgentManager {
       ...pluginPromptContext(appendSystemPrompt),
       mcpServers,
       mcpServerOwners,
+      preapprovedPaseoTools,
+      eagerPaseoTools,
       env: {
         ...env,
         ...agentIdentityEnv({ agentId, cwd, opening }),

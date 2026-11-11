@@ -798,6 +798,10 @@ export interface AgentLaunchContext {
    * AgentSessionConfig; providers may adapt it to their native tool surface.
    */
   paseoTools?: PaseoToolCatalog;
+  /** Plugin tools on the injected Paseo MCP server marked to run without an approval prompt; runtime-only. */
+  preapprovedPaseoTools?: string[];
+  /** Whether a plugin tool on the injected Paseo MCP server is marked `alwaysLoad`; runtime-only. */
+  eagerPaseoTools?: boolean;
 }
 
 export interface AgentCreateSessionOptions {

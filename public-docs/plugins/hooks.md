@@ -599,6 +599,8 @@ declare function defineAgentTool<Input extends z.ZodType>(tool: {
   name: string;
   title?: string;
   description: string;
+  alwaysLoad?: boolean; // fork only (SEATWORK.md S7)
+  preapproved?: boolean; // fork only (SEATWORK.md S7)
   input: Input;
   execute(
     input: z.output<Input>,
@@ -629,6 +631,18 @@ from the 30 second hook timeout. Closing or reopening an agent session drops its
 
 Return model-visible text in `text`. `structuredContent` must be JSON-serializable; when `text` is
 omitted, Paseo formats that value as text for the model. Set `isError: true` to report a tool error.
+
+Fork only (SEATWORK.md S7): `alwaysLoad: true` lists the tool on Paseo's MCP server with
+`_meta["anthropic/alwaysLoad"]`, so Claude Code loads it up front instead of deferring it behind its
+tool search. Codex chooses this per server only: when a session opens with a marked tool, Paseo has
+Codex list every tool of its MCP server directly instead of in code mode's deferred tools, Paseo's
+own included. The choice is taken when a session opens, as `preapproved`'s is. Other providers
+ignore it.
+
+Fork only (SEATWORK.md S7): `preapproved: true` lets a Codex agent call the tool without an approval
+prompt: Paseo sets that tool's `approval_mode` to `approve` on its MCP server. Only the marked tool
+is approved, never the whole server. The grant is taken when a session opens. Other providers ignore
+it.
 
 Paseo delivers attached tools through its agent tool transport, using MCP or native registration
 as the provider supports. The same definition and callback work with either. Attached tools obey
