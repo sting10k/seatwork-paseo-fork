@@ -164,6 +164,8 @@ import {
   CodexProviderOptionsSchema,
   type CodexProviderOptions,
 } from "./codex/options.js";
+import { approveCodexPaseoTools } from "../tools/preapproved-tools.js";
+import { exposeCodexPaseoTools } from "../tools/eager-tool-meta.js";
 
 function assertChildWithPipes(
   child: ChildProcess,
@@ -371,6 +373,10 @@ interface CodexAppServerAgentDeps {
   customCodexConfig?: CodexCustomProviderConfig | null;
   // The CODEX_HOME the session's app-server runs with; prompts and skills are read from it.
   codexHome?: string;
+  // Plugin tools on the injected paseo server Codex runs without asking; from the launch, never saved.
+  preapprovedPaseoTools?: string[];
+  // Whether a plugin tool on the injected paseo server loads up front; from the launch, never saved.
+  eagerPaseoTools?: boolean;
   _createCodexClient?: (
     child: ChildProcessWithoutNullStreams,
     logger: Logger,
@@ -6654,7 +6660,13 @@ export class CodexAppServerAgentSession implements AgentSession {
         }
       }
     }
-    const configured = applyCodexToolPolicy(innerConfig, this.config.toolPolicy);
+    const configured = exposeCodexPaseoTools(
+      approveCodexPaseoTools(
+        applyCodexToolPolicy(innerConfig, this.config.toolPolicy),
+        this.deps.preapprovedPaseoTools,
+      ),
+      this.deps.eagerPaseoTools,
+    );
     return Object.keys(configured).length > 0 ? configured : null;
   }
 
@@ -9032,6 +9044,8 @@ export class CodexAppServerAgentClient implements AgentClient {
       {
         ...this.sessionDeps(launchContext?.env),
         environment,
+        preapprovedPaseoTools: launchContext?.preapprovedPaseoTools,
+        eagerPaseoTools: launchContext?.eagerPaseoTools,
       },
       options?.persistSession === false,
       goalsEnabled,
@@ -9089,6 +9103,8 @@ export class CodexAppServerAgentClient implements AgentClient {
       {
         ...this.sessionDeps(launchContext?.env),
         environment,
+        preapprovedPaseoTools: launchContext?.preapprovedPaseoTools,
+        eagerPaseoTools: launchContext?.eagerPaseoTools,
       },
       false,
       goalsEnabled,
