@@ -1,6 +1,13 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 
+// Real-provider and local-resource suites start real agents and write to the user's homes, so a
+// plain `vitest run <dir>` skips them; test:integration:real / :local opt in through these vars.
+const optInSuites = [
+  ...(process.env.PASEO_REAL_E2E === "1" ? [] : ["**/*.real.e2e.test.ts"]),
+  ...(process.env.PASEO_LOCAL_E2E === "1" ? [] : ["**/*.local.e2e.test.ts"]),
+];
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -16,12 +23,15 @@ export default defineConfig({
     hookTimeout: 60000,
     globals: true,
     environment: "node",
-    setupFiles: [path.resolve(__dirname, "./src/test-utils/vitest-setup.ts")],
+    setupFiles: [
+      path.resolve(__dirname, "../../scripts/vitest-isolated-home.mjs"),
+      path.resolve(__dirname, "./src/test-utils/vitest-setup.ts"),
+    ],
     pool: "forks",
     fileParallelism: false,
     // On 4-CPU CI runners, Vitest's default (availableParallelism - 1 = 3) leaves
     // 25% of the runner idle during parallel unit suites. CLI --maxWorkers still overrides this.
     maxWorkers: process.env.CI ? "100%" : undefined,
-    exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**", "**/.dev/**"],
+    exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**", "**/.dev/**", ...optInSuites],
   },
 });
