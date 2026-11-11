@@ -109,6 +109,11 @@ describe("daemon E2E", () => {
 });
 
 test("Antigravity creates an agent and answers a prompt with real agy", async ({ skip }) => {
+  // Real agy needs the network and the account's login, so only a real-provider run starts it.
+  if (process.env.PASEO_REAL_E2E !== "1") {
+    skip("real agy runs only with PASEO_REAL_E2E=1");
+    return;
+  }
   const command = await findExecutable(process.env.AGY_COMMAND ?? "agy");
   if (command === null) {
     skip("agy is not resolvable");
@@ -335,6 +340,8 @@ test("bundled Hoplite requires a config entry and removal survives restart", asy
       "hoplite-provider",
       "antigravity-provider",
     ]),
+    // Antigravity is listed by default; a missing command keeps the snapshot from starting real agy.
+    providerOverrides: { antigravity: { command: [path.join(root, "missing-agy")] } },
   };
   let daemon = await createTestPaseoDaemon(options);
   const connect = async () => {
