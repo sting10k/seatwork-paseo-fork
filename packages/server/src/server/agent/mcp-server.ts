@@ -5,6 +5,7 @@ import type {
   StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
 
+import { eagerToolMeta } from "./tools/eager-tool-meta.js";
 import { addModelVisibleStructuredContent } from "./tools/paseo-tool-serialization.js";
 import { createPaseoToolCatalog, type PaseoToolHostDependencies } from "./tools/paseo-tools.js";
 import type { PaseoToolResult } from "./tools/types.js";
@@ -45,6 +46,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
         // runtime, but the two entry points carry distinct type identities, so a
         // single narrowing cast is required at this boundary.
         inputSchema: tool.inputSchema as StandardSchemaWithJSON,
+        ...eagerToolMeta(tool),
       },
       async (args: unknown, context?: McpToolContext) =>
         toMcpToolResult(
