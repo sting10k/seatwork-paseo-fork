@@ -2,6 +2,7 @@
 // `server.seams`. Plugins check an id, never a version: no semver range can
 // tell a fork build from the upstream release it is based on. See SEATWORK.md.
 export const PLUGIN_SEAMS: readonly string[] = [
+  "S1", // agent.turn.before/after carry a stable turn id; turn.after carries the turn's result; cut turns end canceled
   "S2", // agents.ref(id).reload({ systemPrompt })
   "S4", // server.paseo at contribute; agent update and delete, projects.remove, providers.listUsageReports
 ];

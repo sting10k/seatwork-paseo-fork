@@ -201,12 +201,16 @@ describe("projection", () => {
       type: "tool_call",
       callId: "paseo-agent-message:notice",
       name,
+      // Seatwork fork (S1): the agent the notice is about, by its id.
+      agentNotice: { event, agentId: "child" },
       status: "completed",
       error: null,
       detail: { type: "plain_text", label: "Child", text, icon: "bot" },
     });
-    // The existing wire shape carries it whole, and every client renders it from these fields.
-    expect(AgentTimelineItemPayloadSchema.parse(item)).toEqual(item);
+    // The existing wire shape carries it whole but for the fork's field, which only the daemon reads,
+    // and every client renders it from these fields.
+    const { agentNotice: _source, ...wire } = item as Record<string, unknown>;
+    expect(AgentTimelineItemPayloadSchema.parse(item)).toEqual(wire);
     expect(isTimelineTurnTrigger(item!)).toBe(true);
     if (item?.type !== "tool_call") throw new Error("Expected a tool call");
     expect(buildToolCallDisplayModel(item)).toEqual({ displayName, summary: "Child" });

@@ -16778,7 +16778,7 @@ test.each([
     outcome: { kind: "canceled", reason: "Stopped" },
   },
 ])(
-  "lifecycle hooks receive no conversation for $event.type and stream dispatch never reads timeline items",
+  "lifecycle hooks carry no conversation from before the turn for $event.type and stream dispatch never reads timeline items",
   async ({ event: terminalEvent, outcome }) => {
     const workdir = mkdtempSync(join(tmpdir(), "agent-hook-payload-"));
     const client = new SessionRecordingAgentClient();
@@ -16835,6 +16835,18 @@ test.each([
             },
             turnId: "hook-turn",
             outcome,
+            turn: {
+              id: expect.any(String),
+              startedAt: expect.any(String),
+              endedAt: expect.any(String),
+            },
+            result: {
+              finalText: null,
+              prompts: [],
+              items: [],
+              omittedItems: 0,
+              rows: null,
+            },
           },
         },
       ]);

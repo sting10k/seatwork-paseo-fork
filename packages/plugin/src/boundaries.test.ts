@@ -107,6 +107,7 @@ function typeErrors(code: string): string[] {
 describe("plugin SDK import boundaries", () => {
   it("publishes process capabilities without their Windows implementation helpers", () => {
     expect(Object.keys(server).sort()).toEqual([
+      "PLUGIN_TURN_CUT_CAUSE",
       "defineAgentTool",
       "execCommand",
       "spawnProcess",

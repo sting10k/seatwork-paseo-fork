@@ -12,7 +12,6 @@ import {
   type PluginAgentTools,
 } from "../agent-tools.js";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
-import type { AgentStreamEvent } from "../../agent/agent-sdk-types.js";
 import { z } from "zod";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { CreateAgentRequestMessageSchema } from "@getpaseo/protocol/messages";
@@ -374,42 +373,6 @@ export function describeHookAgent(agent: {
     background: agent.background === true,
     metadata: agent.metadata,
   };
-}
-
-export function publishAgentStream(
-  lifecycle: PluginLifecycle,
-  agent: PluginHookAgent,
-  event: AgentStreamEvent,
-): void {
-  if (event.type === "turn_started") {
-    lifecycle.emit("agent.turn.before", { agent, turnId: event.turnId ?? null });
-  } else if (event.type === "turn_completed") {
-    lifecycle.emit("agent.turn.after", {
-      agent,
-      turnId: event.turnId ?? null,
-      outcome: { kind: "completed" },
-    });
-  } else if (event.type === "turn_failed") {
-    lifecycle.emit("agent.turn.after", {
-      agent,
-      turnId: event.turnId ?? null,
-      outcome: { kind: "failed", error: { message: event.error, code: event.code } },
-    });
-  } else if (event.type === "turn_canceled") {
-    lifecycle.emit("agent.turn.after", {
-      agent,
-      turnId: event.turnId ?? null,
-      outcome: { kind: "canceled", reason: event.reason },
-    });
-  } else if (event.type === "permission_requested") {
-    lifecycle.emit("agent.permission.before", { agent, request: event.request });
-  } else if (event.type === "permission_resolved") {
-    lifecycle.emit("agent.permission.after", {
-      agent,
-      requestId: event.requestId,
-      resolution: event.resolution,
-    });
-  }
 }
 
 type SessionOpenRequest = z.infer<(typeof beforeSchemas)["agent.open.before"]>;

@@ -695,7 +695,7 @@ server.addHook("agent.archive.after", async ({ agent, archivedAt }) => {
 
 ## agent.turn.before
 
-A live turn starts. Receives `{ agent, turnId }`. History replay does not fire it.
+A live turn starts. Receives `{ agent, turnId }`, and on the Seatwork fork `turn`. History replay does not fire it.
 
 ```ts
 server.addHook("agent.turn.before", async ({ agent, turnId }) => {
@@ -705,7 +705,7 @@ server.addHook("agent.turn.before", async ({ agent, turnId }) => {
 
 ## agent.turn.after
 
-A live turn completes, fails, or is canceled. Receives `{ agent, turnId, outcome }`. `outcome.kind` is `completed`, `failed`, or `canceled`. The payload carries no history. Read the turn from the agent's timeline: `refetch({ direction: "tail", limit: 1, wholeTurns: true })` returns the latest turn whole, as below. Keep the entries whose `turnId` equals `event.turnId`, because a turn that starts before your read, such as a follow-up another plugin sent, replaces this one as the latest. The filtered list is empty in that case, and when `event.turnId` is `null`. Plugins built against an older SDK that read `event.timeline` get an empty array.
+A live turn completes, fails, or is canceled. Receives `{ agent, turnId, outcome }`, and on the Seatwork fork `turn` and `result`. `outcome.kind` is `completed`, `failed`, or `canceled`. The payload carries no earlier history. On the Seatwork fork, `result` is the turn itself: see [Turns and finishes on the Seatwork fork](#turns-and-finishes-on-the-seatwork-fork). Without it, read the turn from the agent's timeline: `refetch({ direction: "tail", limit: 1, wholeTurns: true })` returns the latest turn whole, as below. Keep the entries whose `turnId` equals `event.turnId`, because a turn that starts before your read, such as a follow-up another plugin sent, replaces this one as the latest. The filtered list is empty in that case, and when `event.turnId` is `null`. Plugins built against an older SDK that read `event.timeline` get an empty array.
 
 ### Send a follow-up when a turn ends
 
@@ -745,6 +745,30 @@ Turn ends: "out of credits"
 
 This sends a new message with the existing SDK. Persistent matches keep sending follow-ups;
 add limits or delays in your plugin when needed. Attachments and tool effects are not replayed.
+
+## Turns and finishes on the Seatwork fork
+
+`turnId` is the provider's id and repeats across the sessions of one agent. `turn.id` is unique for
+the agent's whole life; key your records by it.
+
+`agent.turn.after.result` is what the turn did: its last assistant text, its prompts with their
+sender, and its latest timeline entries. It holds only the
+turn, never earlier history, and its lists are bounded. When `omittedItems` is above zero, page the
+rest from `rows`:
+`agent.timeline.refetch({ direction: "after", cursor: { epoch: rows.epoch, seq: rows.startSeq - 1 } })`.
+A turn the daemon cuts ends with `outcome: { kind: "canceled", reason, cause }`; compare `cause` with
+`PLUGIN_TURN_CUT_CAUSE` from `@getpaseo/plugin/server`. A turn canceled by the provider or a person
+has no `cause`.
+
+| `cause`            | The daemon ended the turn because                                  |
+| ------------------ | ------------------------------------------------------------------ |
+| `agent_closed`     | the agent's runtime closed with the turn running, as at shutdown   |
+| `agent_reloaded`   | the agent's session was reloaded with the turn running             |
+| `turn_superseded`  | the provider started a new turn without ending this one            |
+| `daemon_restarted` | the daemon stopped without closing it; reported once at next start |
+
+`result` is `null` when the daemon no longer holds the turn: a `daemon_restarted` cut, or a turn that
+ended before it started.
 
 ## agent.permission.before
 
