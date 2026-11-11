@@ -1,6 +1,9 @@
 import { DiffSubscriptions } from "./diff/index.js";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
-import { createAgentMessageDeliveryStub } from "./test-utils/session-stubs.js";
+import {
+  createAgentMessageDeliveryStub,
+  createPluginDeliveriesStub,
+} from "./test-utils/session-stubs.js";
 import {
   createMessageReceiptsStub,
   createTestCreationService,
@@ -115,6 +118,7 @@ describe("snapshot mutation ownership boundary", () => {
         workspaceRuntimeStore: createWorkspaceRuntimeStore(),
         messageReceipts: createMessageReceiptsStub(),
         agentMessages: createAgentMessageDeliveryStub(),
+        pluginDeliveries: createPluginDeliveriesStub(),
         creationService: createTestCreationService(),
         ...createTestProjectConfigResources(),
         clientId: "test-client",

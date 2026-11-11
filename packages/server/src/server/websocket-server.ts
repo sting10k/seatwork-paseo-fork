@@ -23,6 +23,11 @@ import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { loadAgentHistory } from "./agent/agent-loading.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import type { PaseoMcpServer } from "./mcp-server/index.js";
+import {
+  createJsonPluginDeliveryStore,
+  createPluginDeliveries,
+  type PluginDeliveries,
+} from "./agent/plugin-delivery/index.js";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
 import {
@@ -802,6 +807,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly archiveHeads: ArchiveHeads;
   private readonly workspaceFileObserver: FileObserver;
   private readonly projectConfigStore: ProjectConfigStore;
+  readonly pluginDeliveries: PluginDeliveries;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
   private readonly projectIconStore: ProjectIconStore;
@@ -1086,6 +1092,12 @@ export class VoiceAssistantWebSocketServer {
       agentMessages: this.agentMessages,
       onError: (err, { agentId }) =>
         this.logger.error({ err, agentId }, "Failed to emit agent queue update"),
+    });
+    this.pluginDeliveries = createPluginDeliveries({
+      agentManager,
+      agentStorage,
+      store: createJsonPluginDeliveryStore(paseoHome),
+      logger: this.logger,
     });
     this.messageReceipts = new MessageReceipts(join(paseoHome, "agent-requests"));
     this.creationService = new CreationService(
@@ -1565,6 +1577,7 @@ export class VoiceAssistantWebSocketServer {
     this.archiveHeads.close();
     this.connectedClientsNotifier.close();
     await this.agentMessages.close();
+    await this.pluginDeliveries.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -2162,6 +2175,7 @@ export class VoiceAssistantWebSocketServer {
       archiveHeads: this.archiveHeads,
       workspaceFileObserver: this.workspaceFileObserver,
       projectConfigStore: this.projectConfigStore,
+      pluginDeliveries: this.pluginDeliveries,
       creationService: this.creationService,
       projectRegistry: this.projectRegistry,
       projectIconStore: this.projectIconStore,

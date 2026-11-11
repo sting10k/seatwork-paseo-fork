@@ -1736,6 +1736,11 @@ async function assemblePaseoDaemon({
   });
 
   agentManager.setAgentArchivedCallback(async (agentId, context) => {
+    await wsServer?.pluginDeliveries
+      .clearAgent(agentId)
+      .catch((err) =>
+        logger.warn({ err, agentId }, "Could not clear archived agent's plugin deliveries"),
+      );
     wsServer?.agentQueue.evict({ agentId });
     wsServer?.evictAgentNotificationState(agentId);
     await agentSubscriptions
@@ -2362,6 +2367,7 @@ async function assemblePaseoDaemon({
             // Restore PR watches before subscriptions evaluate whether targets have settled.
             await changeRequestWatches.start();
             await agentSubscriptions.start();
+            await wsServer.pluginDeliveries.start();
             await mcpServer.start().catch((error) => {
               logger.error({ err: error }, "MCP Server failed to start");
             });
@@ -2444,6 +2450,7 @@ async function assemblePaseoDaemon({
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
       }
       await wsServer?.agentMessages.close().catch(() => undefined);
+      await wsServer?.pluginDeliveries.close().catch(() => undefined);
       projectConfigStore.dispose();
       workspaceFileObserver.dispose();
       try {
@@ -2491,6 +2498,7 @@ async function assemblePaseoDaemon({
       }).catch((error) =>
         logger.warn({ err: error }, "Agent message dispatches did not finish before shutdown"),
       );
+      await wsServer?.pluginDeliveries.close();
       agentManager.prepareForShutdown();
       await restartRecovery.captureRunningAgents();
       await closeAllAgents(logger, agentManager);
