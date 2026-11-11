@@ -71,11 +71,48 @@ export function createFinishObservation(input: {
             .catch(onError);
         };
         signal.throwIfAborted();
+        // A turn end the agent stayed running past, for its background work: its finish comes
+        // later as an idle state with no turn event of its own.
+        let heldEnd: AgentStreamEvent | undefined;
+        const handleStreamEvent = (streamEvent: AgentStreamEvent) => {
+          if (
+            streamEvent.type === "timeline" &&
+            streamEvent.item.type === "tool_call" &&
+            !streamEvent.item.agentMessage
+          ) {
+            // Forward tool calls synchronously so they cannot reorder behind async message reads.
+            handler(null, streamEvent);
+            return;
+          }
+          if (streamEvent.type === "turn_started") {
+            heldEnd = undefined;
+            // Serialize turn_started behind any in-flight turn_completed message read.
+            updates = updates.then(() => handler(null, streamEvent)).catch(onError);
+            return;
+          }
+          if (
+            [
+              "permission_requested",
+              "permission_resolved",
+              "turn_completed",
+              "turn_canceled",
+              "turn_failed",
+            ].includes(streamEvent.type)
+          ) {
+            const current = agentManager.getAgent(agentId);
+            if (streamEvent.type.startsWith("turn_"))
+              heldEnd = current?.lifecycle === "running" ? streamEvent : undefined;
+            if (current) publish(toAgentPayload(current, { title: stored?.title }), streamEvent);
+          }
+        };
         const unsubscribe = agentManager.subscribe(
           (event) => {
             if (event.type === "agent_state" && event.agent.lifecycle !== "idle")
               publish(toAgentPayload(event.agent, { title: stored?.title }));
-            else if (event.type === "background_work") {
+            else if (event.type === "agent_state" && heldEnd) {
+              publish(toAgentPayload(event.agent, { title: stored?.title }), heldEnd);
+              heldEnd = undefined;
+            } else if (event.type === "background_work") {
               const current = agentManager.getAgent(agentId);
               if (current)
                 publish(toAgentPayload(current, { title: stored?.title }), {
@@ -83,30 +120,8 @@ export function createFinishObservation(input: {
                   provider: current.provider,
                   items: event.items,
                 });
-            } else if (
-              event.type === "agent_stream" &&
-              event.event.type === "timeline" &&
-              event.event.item.type === "tool_call" &&
-              !event.event.item.agentMessage
-            ) {
-              // Forward tool calls synchronously so they cannot reorder behind async message reads.
-              handler(null, event.event);
-            } else if (event.type === "agent_stream" && event.event.type === "turn_started") {
-              // Serialize turn_started behind any in-flight turn_completed message read.
-              const started = event.event;
-              updates = updates.then(() => handler(null, started)).catch(onError);
-            } else if (
-              event.type === "agent_stream" &&
-              [
-                "permission_requested",
-                "permission_resolved",
-                "turn_completed",
-                "turn_canceled",
-                "turn_failed",
-              ].includes(event.event.type)
-            ) {
-              const current = agentManager.getAgent(agentId);
-              if (current) publish(toAgentPayload(current, { title: stored?.title }), event.event);
+            } else if (event.type === "agent_stream") {
+              handleStreamEvent(event.event);
             }
           },
           { agentId, replayState: false },
@@ -153,6 +168,11 @@ export function createFinishObservation(input: {
     isTurnRunning(record) {
       if (record.serverId && record.serverId !== input.serverId) return false;
       return agentManager.hasInFlightRun(record.childAgentId);
+    },
+    held(record) {
+      if (record.serverId && record.serverId !== input.serverId) return false;
+      const agent = agentManager.getAgent(record.childAgentId);
+      return agent?.lifecycle === "running" && agent.session?.hasPendingBackgroundWork?.() === true;
     },
   };
 }

@@ -910,6 +910,7 @@ async function createAgentMcpServer(
   schedule?: (delayMs: number, callback: () => void) => () => void,
   /** Another caller's server on the same daemon: shares its message delivery and subscriptions. */
   daemonOf?: object,
+  followLimitMs?: number,
 ) {
   const messages =
     (daemonOf && serverDeliveries.get(daemonOf)) ||
@@ -932,6 +933,7 @@ async function createAgentMcpServer(
       callerIsActive: async (id) => !(await options.agentStorage.get(id))?.archivedAt,
       serverId: options.serverId ?? "self",
       logger: options.logger,
+      ...(followLimitMs === undefined ? {} : { followLimitMs }),
       ...createFinishObservation({
         ...options,
         waitForResume: async () => {},
@@ -4090,6 +4092,8 @@ class HeldTurnAgentSession implements AgentSession {
   private nextStartError: Error | null = null;
   /** Work this session started will start a turn by itself, as a Claude background task does. */
   pendingWakeup = false;
+  /** Seatwork fork (S6): work this session started still runs, so the manager holds the agent. */
+  backgroundWork = false;
 
   constructor(
     readonly provider: AgentProvider,
@@ -4127,6 +4131,16 @@ class HeldTurnAgentSession implements AgentSession {
 
   hasPendingWakeup(): boolean {
     return this.pendingWakeup;
+  }
+
+  hasPendingBackgroundWork(): boolean {
+    return this.backgroundWork;
+  }
+
+  /** Seatwork fork (S6): the work ends with no turn after it. */
+  settleBackgroundWork(): void {
+    this.backgroundWork = false;
+    this.pushEvent({ type: "background_work_settled", provider: this.provider });
   }
 
   publishBackgroundWork(items: Array<{ id: string; description: string }>): void {
@@ -5781,7 +5795,7 @@ describe("finish notifications for a child that ends its turn with work pending"
   const logger = createTestLogger();
   const existingCwd = process.cwd();
 
-  async function setup() {
+  async function setup(followLimitMs?: number) {
     const workdir = await mkdtemp(join(tmpdir(), "mcp-pending-work-"));
     const storage = new AgentStorage(join(workdir, "agents"), logger);
     const parentClient = new HeldTurnAgentClient("claude", false);
@@ -5796,13 +5810,19 @@ describe("finish notifications for a child that ends its turn with work pending"
       undefined,
       { workspaceId: "wks_parent" },
     );
-    const server = await createAgentMcpServer({
-      agentManager,
-      agentStorage: storage,
-      callerAgentId: parent.id,
-      providerSnapshotManager: createOpenCodeManager().manager,
-      logger,
-    });
+    const server = await createAgentMcpServer(
+      {
+        agentManager,
+        agentStorage: storage,
+        callerAgentId: parent.id,
+        providerSnapshotManager: createOpenCodeManager().manager,
+        logger,
+      },
+      undefined,
+      undefined,
+      undefined,
+      followLimitMs,
+    );
     async function createChild(from: typeof server, title: string) {
       const created = await invokeToolWithParsedInput(registeredTool(from, "create_agent"), {
         relationship: { kind: "subagent" },
@@ -5893,6 +5913,93 @@ describe("finish notifications for a child that ends its turn with work pending"
       await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("idle"));
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(parentPrompts()).toHaveLength(2);
+    } finally {
+      await removeAgentStateDir(agentManager, storage, workdir);
+    }
+  });
+
+  it("Seatwork fork (S6): a follow limit that passes while background work holds the child reports nothing; the creator hears the finish once, at the release", async () => {
+    const context = await setup(300);
+    const { workdir, storage, agentManager, server, createChild, parentPrompts } = context;
+    try {
+      const child = await createChild(server, "Builder");
+      child.session.pendingWakeup = true;
+      child.session.finishTurn("WAITING for the build");
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
+      expect(parentPrompts()[0]).toContain("It still has background work that will wake it.");
+
+      // The wake's turn starts work of its own, which holds the child past its end.
+      child.session.pendingWakeup = false;
+      child.session.startAutonomousTurn();
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running"));
+      child.session.backgroundWork = true;
+      child.session.finishTurn("Started the long job");
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running");
+      expect(parentPrompts()).toHaveLength(1);
+
+      child.session.settleBackgroundWork();
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2));
+      expect(parentPrompts()[1]).toContain(`Agent ${child.id} (Builder) finished.`);
+      expect(parentPrompts()[1]).toContain("Started the long job");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(parentPrompts()).toHaveLength(2);
+    } finally {
+      await removeAgentStateDir(agentManager, storage, workdir);
+    }
+  });
+
+  it("Seatwork fork (S6): a follow limit kept from before a restart reports nothing while background work holds the child; the creator hears the finish at the release", async () => {
+    const context = await setup();
+    const { workdir, storage, agentManager, server, createChild, parentPrompts } = context;
+    try {
+      const child = await createChild(server, "Builder");
+      child.session.backgroundWork = true;
+      child.session.finishTurn("Started the long job");
+      expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running");
+
+      // The daemon restarts: its subscriptions come back from the store, followed for days.
+      await serverSubscriptions.get(server)!.close();
+      const records = serverSubscriptionRecords.get(server)!;
+      expect(records.size).toBe(1);
+      const followingSince = new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString();
+      for (const [id, record] of records) records.set(id, { ...record, followingSince });
+      const messages = serverDeliveries.get(server)!;
+      const restarted = createFinishSubscriptions({
+        store: {
+          list: async () => [...records.values()],
+          put: async (record) => {
+            records.set(record.id, record);
+          },
+          remove: async (id) => {
+            records.delete(id);
+          },
+        },
+        messages: () => messages,
+        callerIsActive: async () => true,
+        serverId: "self",
+        logger,
+        ...createFinishObservation({
+          agentManager,
+          agentStorage: storage,
+          logger,
+          waitForResume: async () => {},
+          messages: () => messages,
+          serverId: "self",
+          hosts: () => {
+            throw new Error("No hosts");
+          },
+        }),
+      });
+      subscriptionServices.push(restarted);
+      await restarted.start();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(parentPrompts()).toHaveLength(0);
+
+      child.session.settleBackgroundWork();
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
+      expect(parentPrompts()[0]).toContain(`Agent ${child.id} (Builder) finished.`);
+      expect(parentPrompts()[0]).toContain("Started the long job");
     } finally {
       await removeAgentStateDir(agentManager, storage, workdir);
     }

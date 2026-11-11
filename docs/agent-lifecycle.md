@@ -12,6 +12,18 @@ initializing → idle → running → idle (or error → closed)
 
 Each live agent in `AgentManager` carries a `lastStatus` of `initializing`, `idle`, `running`, or `error`. `closed` is the persisted, resumable state for an agent record that has no live provider runtime. State transitions persist to disk and stream to subscribed clients via WebSocket.
 
+A turn that ends with background work it started still running leaves the agent `running`
+(`agent/finish-hold.ts`). The session says so through `hasPendingBackgroundWork()`; Claude's counts
+its background shells, Monitors, sub-agents and workflows from the `background_tasks_changed` roster
+until each one's task notification arrives, leaving out tasks Claude flags `ambient` or `awaited`,
+which bring no follow-up turn. Everything that means "done" waits with it: the finish
+notice to the creator, `finished` attention, idle plugin deliveries and `wait_for_agent`. The hold
+ends when the turn that work wakes ends with nothing pending, when the session reports the work
+settled with no turn after it (Claude's `idle` report after the last notification), when the runtime exits, or at a person's Stop, which makes the agent
+idle at once even though Claude's background work may go on. A failed turn is not held.
+A held agent is in no turn: another agent's message sent to steer or interrupt starts a turn at
+once and the hold goes on past it, and one sent to queue waits for the whole hold.
+
 ## Daemon restart recovery
 
 Restart recovery is off by default. Enable `agents.resumeOnStartup` in host config or
