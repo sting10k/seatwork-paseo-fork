@@ -9,10 +9,12 @@ import { afterEach, expect, test, vi } from "vitest";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { CodexAppServerAgentClient } from "../agent/providers/codex-app-server-agent.js";
+import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 
 // What a Codex agent's first model call offers, from a real Codex app-server against a stub
 // Responses endpoint and a throwaway CODEX_HOME: no model spend. Both models are code mode.
 const CODE_MODE_MODELS = ["gpt-5.6-luna", "gpt-6.1-sol"];
+const GOAL_TOOLS = new Set(["create_goal", "get_goal", "update_goal"]);
 
 function isCodexInstalled(): boolean {
   try {
@@ -151,6 +153,7 @@ afterEach(async () => {
 
 async function firstCallOffers(input: {
   model: string;
+  providerOptions?: ProviderOptions;
   plugin?: { alwaysLoad: boolean };
 }): Promise<OfferedTools & { calls: string[] }> {
   const directory = await createTempDir("paseo-codex-offered-", { cleanup: "manual" });
@@ -204,6 +207,7 @@ async function firstCallOffers(input: {
       cwd: directory,
       modeId: "auto",
       model: input.model,
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
     },
     undefined,
     {},
@@ -217,6 +221,19 @@ async function firstCallOffers(input: {
 }
 
 const all = (offered: OfferedTools) => [...offered.direct, ...offered.nested];
+
+test.runIf(isCodexInstalled()).each(CODE_MODE_MODELS)(
+  "a Codex provider whose options keep goals off offers no goal tool on %s",
+  async (model) => {
+    const offered = await firstCallOffers({
+      model,
+      providerOptions: { features: { goals: false } },
+    });
+    expect(offered.direct).toContain("functions.exec");
+    expect(all(offered).filter((name) => GOAL_TOOLS.has(name))).toEqual([]);
+  },
+  90_000,
+);
 
 test.runIf(isCodexInstalled()).each(CODE_MODE_MODELS)(
   "a plugin tool marked alwaysLoad is offered up front on Codex's %s, outside code mode's deferred tools, and its call reaches the plugin",
