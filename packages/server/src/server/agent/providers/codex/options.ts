@@ -58,6 +58,7 @@ export const CodexProviderOptionsSchema = z
       .object({
         network_proxy: z.union([z.boolean(), NetworkPolicySchema]).optional(),
         multi_agent_v2: z.boolean().optional(),
+        goals: z.boolean().optional(),
       })
       .strict()
       .optional(),
