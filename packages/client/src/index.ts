@@ -41,6 +41,7 @@ import type {
   MutableDaemonConfigPatch,
   ProviderDiagnosticResponseMessage,
   ProviderUsageListResponseMessage,
+  UsageReportEntry,
   ProjectPlacementPayload,
   WorkspaceProjectDescriptorPayload,
   RefreshProvidersSnapshotResponseMessage,
@@ -261,6 +262,8 @@ export interface PaseoWorkspaceHandle {
 
 export interface PaseoProjectActions {
   list(options?: PaseoProjectListOptions): Promise<PaseoProjectListResult>;
+  /** Removes the project from the daemon's list, archiving its open workspaces as workspace archive does. */
+  remove(projectId: string, requestId?: string): Promise<{ removedWorkspaceIds: string[] }>;
   subscribe(handler: PaseoProjectUpdateHandler): () => void;
 }
 
@@ -381,6 +384,12 @@ export interface PaseoAgentCommandsOptions {
 export type PaseoAgentCommandsResult = ListCommandsResponse["payload"];
 
 export type PaseoAgentUpdate = Extract<SessionOutboundMessage, { type: "agent_update" }>["payload"];
+
+export interface PaseoAgentUpdateOptions {
+  name?: string;
+  /** Added to the agent's labels, replacing those with the same key; values are kept whole. */
+  labels?: Record<string, string>;
+}
 
 export type PaseoAgentStream = Extract<SessionOutboundMessage, { type: "agent_stream" }>["payload"];
 
@@ -527,6 +536,7 @@ export interface PaseoAgentHandle {
    */
   reload(options?: { requestId?: string }): Promise<PaseoAgentRefetchResult | null>;
   send(text: string, options?: PaseoAgentSendOptions): Promise<void>;
+  update(options: PaseoAgentUpdateOptions): Promise<void>;
   respondToPermission(options: PaseoAgentRespondToPermissionOptions): Promise<void>;
   /**
    * Changes the agent's own options: top-level keys replace, `null` removes the key so the
@@ -549,6 +559,8 @@ export interface PaseoAgentHandle {
    */
   commands(options?: PaseoAgentCommandsOptions): Promise<PaseoAgentCommandsResult>;
   archive(): Promise<{ archivedAt: string }>;
+  /** Removes the agent and its stored records, as `paseo delete` does; a running turn ends with it. */
+  delete(): Promise<void>;
   detach(): Promise<void>;
   subscribe(handler: (update: PaseoAgentUpdate) => void): () => void;
 }
@@ -600,6 +612,18 @@ export type PaseoProviderUsageResult = ProviderUsageListResponseMessage["payload
 export interface PaseoProviderUsageOptions {
   requestId?: string;
 }
+/** S4: one agent's session (`agentId`), or these reports (`reportIds`), not both; `forceRefresh` passes the cache. */
+export interface PaseoUsageReportsOptions {
+  agentId?: string;
+  reportIds?: string[];
+  forceRefresh?: boolean;
+  requestId?: string;
+}
+export type PaseoUsageReport = UsageReportEntry;
+export interface PaseoUsageReportsResult {
+  requestId: string;
+  reports: PaseoUsageReport[];
+}
 
 export interface PaseoProviderListOptions {
   cwd?: string;
@@ -648,6 +672,15 @@ export interface PaseoProviderActions {
     options?: { requestId?: string },
   ): Promise<PaseoProviderDiagnosticResult>;
   listUsage(options?: PaseoProviderUsageOptions): Promise<PaseoProviderUsageResult>;
+  /**
+   * S4: upstream's newer usage listing, `usage.list_reports.request`; `onReport` gets each report
+   * as it arrives. On a daemon that does not advertise it, the older listing answers and a request
+   * by agent gets no reports.
+   */
+  listUsageReports(
+    options?: PaseoUsageReportsOptions,
+    onReport?: (report: PaseoUsageReport) => void,
+  ): Promise<PaseoUsageReportsResult>;
   subscribe(handler: (update: PaseoProviderSnapshotUpdate) => void): () => void;
 }
 
@@ -913,6 +946,7 @@ export function createPaseoApi(
     terminals,
     projects: {
       list: (options) => daemonClient.listProjects(options),
+      remove: (projectId, requestId) => daemonClient.removeProject(projectId, requestId),
       subscribe: (handler) => {
         return subscribeEvent("project.update", (message) => {
           if (message.type === "project.update") handler(message.payload);
@@ -978,6 +1012,7 @@ export function createPaseoApi(
       refresh: (options) => daemonClient.refreshProvidersSnapshot(options),
       diagnostic: (provider, options) => daemonClient.getProviderDiagnostic(provider, options),
       listUsage: (options) => listProviderUsage(daemonClient, options),
+      listUsageReports: (options, onReport) => daemonClient.listUsageReports(options, onReport),
       subscribe: (handler) => {
         return subscribeEvent("providers_snapshot_update", (message) => {
           if (message.type === "providers_snapshot_update") handler(message.payload);
@@ -1307,6 +1342,7 @@ function createAgentHandleFactory(
         const metadata = await daemonClient.setAgentMetadata(id, patch);
         if (current) current = { ...current, metadata };
       },
+      update: (options) => daemonClient.updateAgent(id, options),
       respondToPermission: async ({ requestId, response }) => {
         await daemonClient.respondToPermission(id, requestId, response);
       },
@@ -1339,6 +1375,10 @@ function createAgentHandleFactory(
           current = { ...current, archivedAt: result.archivedAt };
         }
         return result;
+      },
+      delete: async () => {
+        await daemonClient.deleteAgent(id);
+        current = null;
       },
       detach: async () => {
         await daemonClient.detachAgent(id);

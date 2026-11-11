@@ -228,6 +228,7 @@ Use `workspace.terminals.create(options?)` and `workspace.terminals.list(options
 | `listFeatures(draftConfig)`      | Features result               | Discovers features for the current draft provider configuration.                                                                                         |
 | `diagnostic(provider)`           | Diagnostic result             | Returns human-readable setup diagnostics.                                                                                                                |
 | `listUsage(options?)`            | `PaseoProviderUsageResult`    | Returns normalized subscription windows, balances, and provider details. Rejects with an update-host error when unsupported. Options: `requestId`.       |
+| `listUsageReports(options?)`     | `PaseoUsageReportsResult`     | Upstream's newer usage listing: by `agentId` or by `reportIds`, not both; `forceRefresh` passes the cache; `onReport` gets each report as it comes.      |
 | `subscribe(handler)`             | Unsubscribe function          | Requests future catalog updates; unsubscribe releases demand.                                                                                            |
 
 ## `client.config`
