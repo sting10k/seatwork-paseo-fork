@@ -19,6 +19,7 @@ import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent } from "../plugins/lifecycle/index.js";
 import { createPluginTurns, type PluginTurns } from "../plugins/lifecycle/turns.js";
 import { applyRecordPatch } from "../record-patch.js";
+import { FinishHold } from "./finish-hold.js";
 import {
   describeAgentCreate,
   keptSessionEnv,
@@ -1419,6 +1420,9 @@ export class AgentManager {
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
+  private readonly finishHold = new FinishHold<ManagedAgent>((agent, outcome) => {
+    if (!agent.internal) this.pluginTurns?.finished(agent, outcome);
+  });
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
@@ -5880,8 +5884,10 @@ export class AgentManager {
     this.applyActiveTurnTerminal(mutableAgent, turnId);
     const terminalError = mutableAgent.lastError;
     const hasReplacementClaim = mutableAgent.pendingTurnClaim === "replacement" && !terminalError;
+    const held = this.holdsTurnEnd(mutableAgent, hasReplacementClaim);
     const hasQueuedFollowUpClaim =
       !hasReplacementClaim &&
+      !held &&
       !terminalError &&
       Boolean(this.queuedFollowUpHook?.hasReadyFollowUp(agent.id));
     if (hasReplacementClaim) {
@@ -5899,6 +5905,8 @@ export class AgentManager {
       nextLifecycle = "running";
     } else if (terminalError) {
       nextLifecycle = "error";
+    } else if (held) {
+      nextLifecycle = "running";
     } else {
       nextLifecycle = "idle";
     }
@@ -5932,6 +5940,11 @@ export class AgentManager {
       return false;
     }
     return hasQueuedFollowUpClaim;
+  }
+
+  /** Whether background work keeps the agent running past this turn end; such an end claims no follow-up, the hold's release does. */
+  private holdsTurnEnd(agent: ActiveManagedAgent, hasReplacementClaim: boolean): boolean {
+    return !hasReplacementClaim && !agent.lastError && this.finishHold.holds(agent);
   }
 
   private openActiveTurn(agent: ActiveManagedAgent, turnId: string, startedAt: Date): void {
@@ -6492,6 +6505,9 @@ export class AgentManager {
     stopEntry?: ActiveStopCancellation;
   }): Promise<AgentRunCancellationResult> {
     const agent = this.requireSessionAgent(agentId);
+    if (this.finishHold.isHeld(agent, this.runs.hasRun(agentId))) {
+      return this.cancelHeldAgent(agent, cause);
+    }
     const run =
       this.runs.getRun(agentId) ??
       (agent.lifecycle === "running" ? this.runs.trackAutonomousRun(agentId, null) : null);
@@ -6512,6 +6528,7 @@ export class AgentManager {
         }
       }
     }
+    if (cause !== "replace") this.finishHold.stop(agentId);
 
     const interruptAcknowledged = await this.interruptSession({
       session: agent.session,
@@ -6527,7 +6544,9 @@ export class AgentManager {
       if (settlement === "timed_out" && cause === "stop") {
         this.timedOutStopRuns.add(run);
       }
-      return { status: settlement === "completed" ? "settled" : "refused" };
+      if (settlement === "completed") return { status: "settled" };
+      this.finishHold.stopRefused(agentId);
+      return { status: "refused" };
     }
 
     if (settlement === "timed_out") {
@@ -6583,6 +6602,39 @@ export class AgentManager {
       provider: agent.provider,
       reason: "interrupted",
     });
+  }
+
+  /** No turn runs to interrupt in a held agent: a cancel stops it as it would a turn, a replacing turn takes the hold over. */
+  private cancelHeldAgent(
+    agent: ActiveManagedAgent,
+    cause: RunCancellationCause,
+  ): AgentRunCancellationResult {
+    if (cause !== "replace") {
+      if (cause === "stop") {
+        for (const listener of this.stopListeners) listener(agent.id);
+      }
+      this.finishHold.stop(agent.id);
+      this.releaseHeldAgent(agent);
+    }
+    return { status: "settled" };
+  }
+
+  /** Lets an agent that only its background work kept running go idle, or claim a ready queued follow-up as a turn's end does. */
+  private releaseHeldAgent(agent: ActiveManagedAgent): void {
+    if (
+      agent.pendingTurnClaim === "replacement" ||
+      !this.finishHold.isHeld(agent, this.runs.hasRun(agent.id))
+    ) {
+      return;
+    }
+    agent.lifecycle = "idle";
+    if (this.queuedFollowUpHook?.hasReadyFollowUp(agent.id)) {
+      agent.pendingTurnClaim = "queued_follow_up";
+      this.queuedFollowUpHook.onForegroundTurnFinalized(agent.id);
+      return;
+    }
+    this.touchUpdatedAt(agent);
+    this.emitState(agent);
   }
 
   private async cancelAgentRunBefore(
@@ -7658,6 +7710,7 @@ export class AgentManager {
     this.agents.delete(agent.id);
     this.timeline.forgetResidentSizes(agent.id);
     this.previousStatuses.delete(agent.id);
+    this.finishHold.forget(agent.id);
     if (agent.unsubscribeSession) {
       agent.unsubscribeSession();
       agent.unsubscribeSession = null;
@@ -7912,6 +7965,10 @@ export class AgentManager {
       this.publishBackgroundWork(agent.id, items);
       return;
     }
+    if (event.type === "background_work_settled") {
+      if (!agent.session.hasPendingBackgroundWork?.()) this.releaseHeldAgent(agent);
+      return;
+    }
     // Resolve notice membership before selecting the foreground run's waiters.
     if (event.type === "timeline" && event.item.type === "notification") {
       event = attachManagedTurnIdentity(agent, event, false).event;
@@ -8131,6 +8188,7 @@ export class AgentManager {
     }
 
     const flags: StreamEventFlags = { shouldDispatchEvent: true, shouldNotifyWaiters: true };
+    const publishFinish = this.holdFinishUntilPublished(agent, event, options);
 
     event = await this.recordStreamEvent({
       agent,
@@ -8161,6 +8219,7 @@ export class AgentManager {
     if (wakeQueuedFollowUp) {
       this.queuedFollowUpHook?.onForegroundTurnFinalized(agent.id);
     }
+    publishFinish();
 
     this.traceHandleStreamEventEnd(agent, event, eventTurnId, flags);
 
@@ -8190,7 +8249,8 @@ export class AgentManager {
       !isForegroundEvent &&
       !agent.activeForegroundTurnId &&
       agent.lifecycle !== "idle" &&
-      agent.pendingTurnClaim !== "replacement"
+      agent.pendingTurnClaim !== "replacement" &&
+      (agent.historySaveError || !this.finishHold.holds(agent))
     ) {
       (agent as ActiveManagedAgent).lifecycle = agent.historySaveError ? "error" : "idle";
     }
@@ -8210,6 +8270,17 @@ export class AgentManager {
       this.emitState(agent, { finishedTurnId: eventTurnId });
     }
     return false;
+  }
+
+  /** A live turn end defers the finish it causes until the end itself is published; returns what publishes it. */
+  private holdFinishUntilPublished(
+    agent: ActiveManagedAgent,
+    event: AgentStreamEvent,
+    options?: HandleStreamEventOptions,
+  ): () => void {
+    if (!isTurnTerminalEvent(event) || options?.fromHistory) return () => {};
+    this.finishHold.turnEnding(agent.id);
+    return () => this.finishHold.turnEnded(agent.id);
   }
 
   private traceHandleStreamEventStart(
@@ -9082,6 +9153,9 @@ export class AgentManager {
 
     // Track the new status
     this.previousStatuses.set(agent.id, currentStatus);
+    if (previousStatus === "running" && (currentStatus === "idle" || currentStatus === "error")) {
+      this.finishHold.finished(agent);
+    }
 
     if (!raisesAttention(agent)) {
       return;
