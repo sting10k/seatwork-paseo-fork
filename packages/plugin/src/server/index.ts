@@ -30,10 +30,17 @@ export type {
   PluginSessionOpenCapabilities,
   PluginSessionOpenRequest,
   PluginTurnOutcome,
+  PluginTurnCutCause,
+  PluginTurn,
+  PluginTurnItem,
+  PluginPromptSource,
+  PluginTurnPrompt,
+  PluginTurnResult,
   PluginLifecycleEvents,
   PluginBeforeRequests,
   PluginLifecycleRegistration,
 } from "./lifecycle.js";
+export { PLUGIN_TURN_CUT_CAUSE } from "./lifecycle.js";
 
 export { spawnProcess, execCommand, terminateProcess } from "./process.js";
 export type { SpawnProcessOptions } from "./process.js";

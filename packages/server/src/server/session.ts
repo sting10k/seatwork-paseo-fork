@@ -10396,6 +10396,10 @@ export class Session {
 
     try {
       const agentId = resolved.agentId;
+      const pluginId = parsePluginClientId(this.clientId);
+      if (pluginId && msg.messageId) {
+        this.agentManager.pluginTurns?.notePluginPrompt(agentId, msg.messageId, pluginId);
+      }
 
       const { prompt, uploadedImages } = await resolveAgentPrompt({
         paseoHome: this.paseoHome,
