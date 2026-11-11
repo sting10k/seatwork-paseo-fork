@@ -21,6 +21,11 @@ import {
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { loadAgentHistory } from "./agent/agent-loading.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
+import {
+  createJsonPluginDeliveryStore,
+  createPluginDeliveries,
+  type PluginDeliveries,
+} from "./agent/plugin-delivery/index.js";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
 import {
@@ -763,6 +768,7 @@ export class VoiceAssistantWebSocketServer {
   readonly agentMessages: AgentMessageDelivery;
   /** Synced agent queues. Callers evict an agent's partition when it is archived or deleted. */
   readonly agentQueue: AgentQueueBackend;
+  readonly pluginDeliveries: PluginDeliveries;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
@@ -1036,6 +1042,12 @@ export class VoiceAssistantWebSocketServer {
       agentMessages: this.agentMessages,
       onError: (err, { agentId }) =>
         this.logger.error({ err, agentId }, "Failed to emit agent queue update"),
+    });
+    this.pluginDeliveries = createPluginDeliveries({
+      agentManager,
+      agentStorage,
+      store: createJsonPluginDeliveryStore(paseoHome),
+      logger: this.logger,
     });
     this.messageReceipts = new MessageReceipts(join(paseoHome, "agent-requests"));
     this.creationService = new CreationService(
@@ -1488,6 +1500,7 @@ export class VoiceAssistantWebSocketServer {
     this.agentQueue.close();
     this.connectedClientsNotifier.close();
     await this.agentMessages.close();
+    await this.pluginDeliveries.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -2079,6 +2092,7 @@ export class VoiceAssistantWebSocketServer {
       messageReceipts: this.messageReceipts,
       agentMessages: this.agentMessages,
       agentQueue: this.agentQueue,
+      pluginDeliveries: this.pluginDeliveries,
       creationService: this.creationService,
       projectRegistry: this.projectRegistry,
       workspaceRegistry: this.workspaceRegistry,

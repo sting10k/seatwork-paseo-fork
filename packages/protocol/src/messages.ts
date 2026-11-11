@@ -14,6 +14,10 @@ import {
 } from "./daemon-clients.js";
 export * from "./daemon-clients.js";
 import {
+  AgentDeliveryEnqueueRequestSchema,
+  AgentDeliveryEnqueueResponseSchema,
+} from "./agent-delivery.js";
+import {
   HostsListRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
@@ -4042,6 +4046,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   PluginRpcInvokeRequestSchema,
   PluginRpcSubscribeRequestSchema,
   AgentTimelineAppendRequestSchema,
+  AgentDeliveryEnqueueRequestSchema,
   AgentSkillsGetStatusRequestSchema,
   AgentSkillsReconcileRequestSchema,
   AgentSkillsUninstallRequestSchema,
@@ -8460,6 +8465,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   PluginRpcEventSchema,
   PluginRpcClosedSchema,
   AgentTimelineAppendResponseSchema,
+  AgentDeliveryEnqueueResponseSchema,
   AgentSkillsGetStatusResponseSchema,
   AgentSkillsReconcileResponseSchema,
   AgentSkillsUninstallResponseSchema,

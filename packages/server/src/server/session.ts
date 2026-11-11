@@ -2,6 +2,10 @@ import { DiffSession } from "./diff/index.js";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { AgentMessageBehavior, AgentMessageDelivery } from "./agent/agent-messages/index.js";
 import {
+  PluginDeliveryRefusedError,
+  type PluginDeliveries,
+} from "./agent/plugin-delivery/index.js";
+import {
   AgentDirectory,
   agentQueryMatchClass,
   createFetchAgentsPager,
@@ -584,6 +588,7 @@ export interface SessionOptions {
   messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   agentMessages: AgentMessageDelivery;
   agentQueue?: AgentQueueBackend;
+  pluginDeliveries: PluginDeliveries;
   creationService: Pick<CreationService, "create" | "subscribe">;
   projectRegistry: ProjectRegistry;
   workspaceRegistry: WorkspaceRegistry;
@@ -1020,6 +1025,7 @@ export class Session {
   private readonly agentMessages: AgentMessageDelivery;
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
+  private readonly pluginDeliveries: PluginDeliveries;
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
   private readonly creationService: Pick<CreationService, "create" | "subscribe">;
 
@@ -1112,6 +1118,7 @@ export class Session {
     this.agentMessages = options.agentMessages;
     this.ownsAgentQueue = !options.agentQueue;
     this.agentQueue = this.resolveAgentQueue(options);
+    this.pluginDeliveries = options.pluginDeliveries;
     this.creationService = options.creationService;
     this.worktreesRoot = worktreesRoot;
     this.daemonState = new DaemonStateGuard({
@@ -3522,6 +3529,8 @@ export class Session {
         return this.handleFetchAgentTimelineRequest(msg, source);
       case "agent.timeline.append.request":
         return this.handleAgentTimelineAppendRequest(msg);
+      case "agent.delivery.enqueue.request":
+        return this.handleAgentDeliveryRequest(msg);
       case "agent.timeline.search.request":
         return this.handleAgentTimelineSearchRequest(msg, source);
       case "agent.timeline.list_prompts.request":
@@ -9618,6 +9627,29 @@ export class Session {
     this.emit({
       type: "agent.timeline.append.response",
       payload: { requestId: msg.requestId, seq, epoch: this.wireEpoch(epoch, retirementCount) },
+    });
+  }
+
+  private async handleAgentDeliveryRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.delivery.enqueue.request" }>,
+  ): Promise<void> {
+    const pluginId = parsePluginClientId(this.clientId);
+    if (!pluginId) throw new Error("Only plugin sessions can deliver plugin messages");
+    const { agentId, text, when, messageId } = msg;
+    const payload = await this.pluginDeliveries
+      .deliver({ agentId, pluginId, text, when, messageId })
+      .then(
+        (receipt) => ({ ...receipt, code: null, error: null }),
+        (error: unknown) => ({
+          messageId: null,
+          status: null,
+          code: error instanceof PluginDeliveryRefusedError ? error.reason : null,
+          error: getErrorMessage(error),
+        }),
+      );
+    this.emit({
+      type: "agent.delivery.enqueue.response",
+      payload: { requestId: msg.requestId, ...payload },
     });
   }
 

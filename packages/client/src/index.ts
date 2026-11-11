@@ -93,6 +93,9 @@ export type {
   PaseoWorkspaceTerminalActions,
 } from "./terminals/index.js";
 import type { PluginTimelineItem } from "@getpaseo/protocol/agent-types";
+import type { AgentDeliveryRefusal } from "@getpaseo/protocol/agent-delivery";
+export type { AgentDeliveryOptions, AgentDeliveryReceipt } from "./daemon-client.js";
+export type { AgentDeliveryRefusal } from "@getpaseo/protocol/agent-delivery";
 import type {
   AgentBackgroundWorkItem,
   AgentQueueItem,
@@ -107,6 +110,8 @@ import type {
   FetchAgentTimelinePayload,
   FetchAgentTimelineProjection,
   SendMessageOptions,
+  AgentDeliveryOptions,
+  AgentDeliveryReceipt,
   WaitForFinishResult,
 } from "./daemon-client.js";
 
@@ -410,6 +415,18 @@ export class PaseoAgentReloadError extends Error {
   }
 }
 
+/** A delivery the daemon refused; `code` names the refusal, null for a failure that is no refusal. */
+export class PaseoAgentDeliveryError extends Error {
+  constructor(
+    readonly agentId: string,
+    readonly code: AgentDeliveryRefusal | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PaseoAgentDeliveryError";
+  }
+}
+
 export type PaseoAgentStream = Extract<SessionOutboundMessage, { type: "agent_stream" }>["payload"];
 
 export type PaseoAgentUpdateHandler = (update: PaseoAgentUpdate) => void;
@@ -561,6 +578,11 @@ export interface PaseoAgentHandle {
   reload(options?: { requestId?: string }): Promise<PaseoAgentRefetchResult | null>;
   send(text: string, options?: PaseoAgentSendOptions): Promise<void>;
   update(options: PaseoAgentUpdateOptions): Promise<void>;
+  /**
+   * Plugin sessions only: a message from the plugin itself that respects the agent's turn.
+   * See AgentDeliveryOptions for `when`. A refusal rejects with PaseoAgentDeliveryError.
+   */
+  deliver(text: string, options: AgentDeliveryOptions): Promise<AgentDeliveryReceipt>;
   respondToPermission(options: PaseoAgentRespondToPermissionOptions): Promise<void>;
   /**
    * Changes the agent's own options: top-level keys replace, `null` removes the key so the
@@ -1379,6 +1401,12 @@ function createAgentHandleFactory(
         if (current) current = { ...current, metadata };
       },
       update: (options) => daemonClient.updateAgent(id, options),
+      deliver: async (text, options) => {
+        const result = await daemonClient.enqueueAgentDelivery(id, text, options);
+        if (result.messageId === null)
+          throw new PaseoAgentDeliveryError(id, result.code, result.error);
+        return { messageId: result.messageId, status: result.status };
+      },
       respondToPermission: async ({ requestId, response }) => {
         await daemonClient.respondToPermission(id, requestId, response);
       },

@@ -43,6 +43,7 @@ import {
   type SyncStore,
 } from "./sync/index.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import type { AgentDeliveryRefusal } from "@getpaseo/protocol/agent-delivery";
 import type { z } from "zod";
 import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/protocol/messages";
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
@@ -725,6 +726,27 @@ export interface AgentMessageReceipt {
   guidance?: string;
   messageId?: string;
 }
+
+/**
+ * When a plugin's message reaches the agent: `idle` starts a turn on an agent at rest and
+ * otherwise waits for its turn to end, never steering; `now` interrupts the running turn.
+ */
+export interface AgentDeliveryOptions {
+  when: "idle" | "now";
+  /** Delivering the same id again while it waits is a no-op. */
+  messageId?: string;
+}
+
+export interface AgentDeliveryReceipt {
+  messageId: string;
+  /** `queued` is held durably by the daemon until the agent's turn allows it. */
+  status: "dispatched" | "queued";
+}
+
+/** The daemon's answer to a delivery: a receipt, or a refusal with its code (null for a failure that is no refusal). */
+export type AgentDeliveryEnqueueResult =
+  | (AgentDeliveryReceipt & { code: null; error: null })
+  | { messageId: null; status: null; code: AgentDeliveryRefusal | null; error: string };
 
 export interface SendMessageOptions {
   sourceAgentId?: string;
@@ -4555,6 +4577,20 @@ export class DaemonClientCore {
       responseType: "agent.timeline.append.response",
     });
     return { seq: payload.seq, epoch: payload.epoch };
+  }
+
+  async enqueueAgentDelivery(
+    agentId: string,
+    text: string,
+    options: AgentDeliveryOptions,
+  ): Promise<AgentDeliveryEnqueueResult> {
+    const { messageId, status, code, error } = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.delivery.enqueue.request", agentId, text, ...options },
+      responseType: "agent.delivery.enqueue.response",
+    });
+    if (messageId !== null && status !== null)
+      return { messageId, status, code: null, error: null };
+    return { messageId: null, status: null, code, error: error ?? "Agent delivery failed" };
   }
 
   async searchAgentTimeline({
