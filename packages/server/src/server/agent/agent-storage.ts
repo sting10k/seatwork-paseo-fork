@@ -69,6 +69,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
+  /** The turn the agent was running when last saved; a closed record that still names one was cut by a daemon stop. */
+  activeTurn: z.object({ turnId: z.string(), startedAt: z.string() }).optional(),
   lastModeId: z.string().nullable().optional(),
   config: SERIALIZABLE_CONFIG_SCHEMA,
   launchEnv: z.record(z.string(), z.string()).optional(),

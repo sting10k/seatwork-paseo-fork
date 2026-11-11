@@ -12,11 +12,14 @@ import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
 import { TimelineProjection } from "./timeline-projection.js";
 import { lastAssistantMessageText } from "./assistant-message.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
-import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
+import { describeHookAgent } from "../plugins/lifecycle/index.js";
+import { createPluginTurns, type PluginTurns } from "../plugins/lifecycle/turns.js";
 import { applyRecordPatch } from "../record-patch.js";
-import type {
-  PluginSessionOpenCapabilities,
-  PluginSessionOpenRequest,
+import {
+  PLUGIN_TURN_CUT_CAUSE,
+  type PluginSessionOpenCapabilities,
+  type PluginSessionOpenRequest,
+  type PluginTurnCutCause,
 } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
@@ -1305,6 +1308,7 @@ const PROVIDER_AVAILABILITY_ERROR_TTL_MS = 10_000;
 
 export class AgentManager {
   private readonly pluginLifecycle: PluginLifecycle | undefined;
+  readonly pluginTurns: PluginTurns | null;
   private readonly retiredInternalAgents = new Map<
     string,
     RetiredInternalAgent & { expiresAt: number }
@@ -1406,6 +1410,7 @@ export class AgentManager {
   constructor(options: AgentManagerOptions) {
     this.pluginLifecycle = options.pluginLifecycle;
     this.pluginSessions = options.pluginSessions;
+    this.pluginTurns = createPluginTurns(options.pluginLifecycle);
     this.timeline = options.timeline ?? new AgentTimeline();
     this.providerSubagents = new ProviderSubagentStore(this.timeline);
     this.idFactory = options.idFactory ?? (() => randomUUID());
@@ -2867,6 +2872,7 @@ export class AgentManager {
           controls: undefined,
           runtimeInfo: undefined,
           sessionMetrics: undefined,
+          activeTurn: undefined,
           lastStatus: "closed",
           updatedAt: new Date().toISOString(),
         };
@@ -3030,7 +3036,11 @@ export class AgentManager {
     await this.drainSessionEvents(agentId);
     await this.cancelRunningProviderSubagents(agentId);
     this.clearProviderBackgroundWork(agentId);
-    await this.prepareAgentForClosure(existingLive, "provider switched");
+    await this.prepareAgentForClosure(
+      existingLive,
+      "provider switched",
+      PLUGIN_TURN_CUT_CAUSE.agentClosed,
+    );
   }
 
   private async ensureSwitchedAgentLiveForRetry(
@@ -3505,7 +3515,11 @@ export class AgentManager {
       await this.drainSessionEvents(agentId);
       await this.cancelRunningProviderSubagents(agentId);
       this.clearProviderBackgroundWork(agentId);
-      closedExisting = await this.prepareAgentForClosure(existing, "agent reloaded");
+      closedExisting = await this.prepareAgentForClosure(
+        existing,
+        "agent reloaded",
+        PLUGIN_TURN_CUT_CAUSE.agentReloaded,
+      );
       await this.persistSnapshot(closedExisting);
       this.assertAcceptingAgentRegistrations();
 
@@ -3847,7 +3861,11 @@ export class AgentManager {
     await this.cancelRunningProviderSubagents(agentId);
     // close() drops the session's subscribers before the provider could report an empty list.
     this.clearProviderBackgroundWork(agentId);
-    const closedAgent = await this.prepareAgentForClosure(agent, "agent closed");
+    const closedAgent = await this.prepareAgentForClosure(
+      agent,
+      "agent closed",
+      PLUGIN_TURN_CUT_CAUSE.agentClosed,
+    );
 
     let persistError: unknown;
     try {
@@ -7368,10 +7386,12 @@ export class AgentManager {
   private async prepareAgentForClosure(
     agent: LiveManagedAgent,
     cancelReason: string,
+    cutCause: PluginTurnCutCause,
   ): Promise<ManagedAgentClosed> {
     this.agentStreamCoalescer.flushAndDiscard(agent.id);
     // The flushed output belongs before the closed state.
     await this.timeline.settled({ agentId: agent.id });
+    if (!agent.internal) this.pluginTurns?.cut(agent, cancelReason, cutCause);
     this.agents.delete(agent.id);
     this.previousStatuses.delete(agent.id);
     if (agent.unsubscribeSession) {
@@ -8943,12 +8963,8 @@ export class AgentManager {
       "agent.manager.dispatch_stream",
     );
     this.dispatch({ type: "agent_stream", agentId, event, ...metadata });
-    if (this.pluginLifecycle && agent && !agent.internal && event.type !== "timeline") {
-      publishAgentStream(
-        this.pluginLifecycle,
-        describeHookAgent({ ...agent, title: agent.config.title }),
-        event,
-      );
+    if (this.pluginTurns && agent && !agent.internal) {
+      this.pluginTurns.publish(agent, event, metadata);
     }
   }
 

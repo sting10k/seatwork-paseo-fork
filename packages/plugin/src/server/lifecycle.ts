@@ -3,8 +3,10 @@ import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
   AgentSessionConfig,
+  AgentTimelineItem,
   JsonValue,
 } from "@getpaseo/protocol/agent-types";
+import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type { PaseoApi } from "@getpaseo/client";
 import type { WorkspaceCreateRequest } from "@getpaseo/protocol/messages";
 
@@ -166,23 +168,77 @@ export interface PluginSessionOpenRequest {
   wrap?: PluginLaunchWrap;
 }
 
+/** Why the daemon cut a turn it was running. */
+export const PLUGIN_TURN_CUT_CAUSE = {
+  agentClosed: "agent_closed",
+  agentReloaded: "agent_reloaded",
+  turnSuperseded: "turn_superseded",
+  daemonRestarted: "daemon_restarted",
+} as const;
+
+export type PluginTurnCutCause = (typeof PLUGIN_TURN_CUT_CAUSE)[keyof typeof PLUGIN_TURN_CUT_CAUSE];
+
+/** `cause` is set only on a turn the daemon cut; a provider or person cancel has none. */
 export type PluginTurnOutcome =
   | { kind: "completed" }
   | { kind: "failed"; error: { message: string; code?: string } }
-  | { kind: "canceled"; reason: string };
+  | { kind: "canceled"; reason: string; cause?: PluginTurnCutCause };
+
+/**
+ * A turn as plugins see it. `id` is unique for the agent's whole life; the provider's `turnId`
+ * restarts with each session the daemon opens for the agent.
+ */
+export interface PluginTurn {
+  id: string;
+  startedAt: string;
+}
+
+/**
+ * One timeline entry of a turn, projected as `timeline.refetch` projects it: streamed text merged,
+ * a tool call's updates folded into one entry. `seqStart`/`seqEnd` are the timeline rows it covers.
+ */
+export interface PluginTurnItem {
+  item: AgentTimelineItem;
+  timestamp: string;
+  seqStart: number;
+  seqEnd: number;
+}
+
+/** Who gave a prompt: a person, a plugin through its daemon session, or another agent (`event` is "message" for a sent message, else a notice about that agent). */
+export type PluginPromptSource =
+  | { kind: "person" }
+  | { kind: "plugin"; pluginId: string }
+  | { kind: "agent"; agentId: string; event: AgentMessage["event"] };
+
+export interface PluginTurnPrompt {
+  text: string;
+  messageId: string | null;
+  source: PluginPromptSource;
+  timestamp: string;
+}
+
+/**
+ * What a turn did. Lists are bounded: `items` keeps the turn's latest entries and counts the rest in
+ * `omittedItems`; page every entry with `timeline.refetch({ direction: "after", cursor: { epoch:
+ * rows.epoch, seq: rows.startSeq - 1 } })` up to `rows.endSeq`.
+ */
+export interface PluginTurnResult {
+  finalText: string | null;
+  prompts: readonly PluginTurnPrompt[];
+  items: readonly PluginTurnItem[];
+  omittedItems: number;
+  rows: { epoch: string; startSeq: number; endSeq: number } | null;
+}
 
 export interface PluginHookEvents {
-  "agent.turn.before": { agent: PluginHookAgent; turnId: string | null };
+  "agent.turn.before": { agent: PluginHookAgent; turnId: string | null; turn: PluginTurn };
   "agent.turn.after": {
     agent: PluginHookAgent;
     turnId: string | null;
-    /**
-     * The payload carries no history. Read the turn with
-     * `paseo.agents.ref(agent.id).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true })`
-     * and keep the entries whose `turnId` equals this `turnId`. The result is empty when a newer turn
-     * started before the read, or when `turnId` is `null`.
-     */
     outcome: PluginTurnOutcome;
+    turn: PluginTurn & { endedAt: string };
+    /** Null when the daemon holds none of the turn: one cut by a daemon restart, or one that ended before it started. */
+    result: PluginTurnResult | null;
   };
   "agent.permission.before": { agent: PluginHookAgent; request: AgentPermissionRequest };
   "agent.permission.after": {
