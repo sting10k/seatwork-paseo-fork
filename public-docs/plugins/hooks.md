@@ -260,7 +260,10 @@ Receives `{ request }`; return a replacement request or `undefined`. Only `env` 
 ```ts
 server.addHook("terminal.create.before", async ({ request }) => {
   if (!sandboxed.has(request.workspaceId)) return;
-  return { ...request, wrap: ["/usr/local/bin/sandbox-run", "--profile", "terminal"] };
+  return {
+    ...request,
+    wrap: ["/usr/local/bin/sandbox-run", "--profile", "terminal"],
+  };
 });
 ```
 
@@ -413,6 +416,7 @@ server.addHook("agent.open.before", async ({ request }, { paseo }) => {
 | `purpose`      | `interactive`, `history`                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `env`          | Launch override map; excludes the daemon's inherited environment. Replace the map to add, replace, or remove overrides.                                                                                                                                                                                                                                                                                                                               |
 | `wrap`         | Optional [launch wrap](#launch-wraps) to start the harness behind. See [Run the harness behind a launch wrap](#run-the-harness-behind-a-launch-wrap).                                                                                                                                                                                                                                                                                                 |
+| `persistEnv`   | Fork only (SEATWORK.md S5). Keys of `env` Paseo keeps with the agent and gives back to every later opening. List no secret; add secrets on each opening instead.                                                                                                                                                                                                                                                                                      |
 
 ### Run the harness behind a launch wrap
 
@@ -511,7 +515,11 @@ const appendWorkspaceNote = defineAgentTool({
   input: z.object({ note: z.string().min(1).describe("Note to append") }),
   async execute({ note }, { agent, signal }) {
     const notePath = path.join(agent.cwd, "AGENT_NOTES.md");
-    await writeFile(notePath, `${note}\n`, { encoding: "utf8", flag: "a", signal });
+    await writeFile(notePath, `${note}\n`, {
+      encoding: "utf8",
+      flag: "a",
+      signal,
+    });
     return {
       text: `Saved note to ${notePath}`,
       structuredContent: { path: notePath },
@@ -697,7 +705,11 @@ export default function contribute(server: PluginServerContext) {
     }
 
     const agent = context.paseo.agents.ref(event.agent.id);
-    const page = await agent.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+    const page = await agent.timeline.refetch({
+      direction: "tail",
+      limit: 1,
+      wholeTurns: true,
+    });
     const turn = page.entries.filter((entry) => entry.turnId === event.turnId);
     const text = latestOutputText(turn.map(({ item }) => item));
     if (/out of credits/i.test(text)) {
@@ -767,7 +779,10 @@ export default function contribute(server: PluginServerContext) {
     if (/\brm\s+-rf\b/.test(command)) {
       await agent.respondToPermission({
         requestId: event.request.id,
-        response: { behavior: "deny", message: "Recursive deletion is blocked." },
+        response: {
+          behavior: "deny",
+          message: "Recursive deletion is blocked.",
+        },
       });
       return;
     }
