@@ -39,6 +39,8 @@ interface Options {
   /** Called once a turn completes so a subsequent turn_started resets per-turn report state. */
   onTurnCompleted?: () => void;
   reasonFor(result: FinishObservationResult): FinishNotificationReason;
+  /** Seatwork fork (S6): the child is held by background work, so nothing it does means done. */
+  held(): boolean;
 }
 
 /**
@@ -82,11 +84,12 @@ export function createFollowing(options: Options) {
       const rechecked = stale && recheckOutcome();
       if (rechecked) return rechecked;
       const timer = new AbortController();
+      // Seatwork fork (S6): a limit that passes while the child is held waits for its own outcome.
       const limit = pause(
         Math.max(0, Date.parse(since) + options.limitMs - Date.now()),
         FOLLOW_LIMIT,
         { signal: AbortSignal.any([signal, timer.signal]) },
-      );
+      ).then<FollowOutcome>((outcome) => (options.held() ? observed : outcome));
       limit.catch(() => undefined);
       const recheck = new Promise<FinishObservationResult>((resolve) => {
         wake = () => {

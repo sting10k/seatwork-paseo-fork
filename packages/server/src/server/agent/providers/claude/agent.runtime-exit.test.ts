@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { createTestLogger } from "../../../../test-utils/test-logger.js";
 import * as spawnUtils from "../../../../utils/spawn.js";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
+import { AgentManager } from "../../agent-manager.js";
 import { ClaudeAgentClient } from "./agent.js";
 import type { ClaudeQueryInput } from "./query.js";
 
@@ -156,6 +157,102 @@ const BACKGROUND_SHELL_TURN_EVENTS = [
   COMPLETED_TURN_EVENTS[2],
 ];
 
+/** A query the test feeds as the CLI would, its first prompt acknowledged as Claude 2.1.310 does. */
+function createFedQuery(prompt: ClaudeQueryInput["prompt"], events: unknown[]) {
+  if (typeof prompt === "string") throw new Error("Expected a streaming prompt");
+  const submitted = prompt[Symbol.asyncIterator]().next();
+  const queue = [...events];
+  let wake: (() => void) | undefined;
+  let ended = false;
+  const isEnded = () => ended;
+  let acknowledged = false;
+  const query = createQueryMock([]);
+  query.next = async () => {
+    if (!acknowledged) {
+      acknowledged = true;
+      const { value } = await submitted;
+      return {
+        done: false,
+        value: { type: "command_lifecycle", command_uuid: value.uuid, state: "started" },
+      } as Awaited<ReturnType<Query["next"]>>;
+    }
+    while (queue.length === 0 && !isEnded()) await new Promise<void>((resolve) => (wake = resolve));
+    if (queue.length === 0) return { done: true, value: undefined };
+    return { done: false, value: queue.shift() } as Awaited<ReturnType<Query["next"]>>;
+  };
+  query.return = vi.fn(async () => {
+    ended = true;
+    wake?.();
+    return { done: true, value: undefined };
+  });
+  return {
+    query,
+    feed(...more: unknown[]) {
+      queue.push(...more);
+      wake?.();
+    },
+  };
+}
+
+// A turn whose sub-agent starts a background shell and ends before it: the shell is the
+// sub-agent's, so its notification opens no turn of the main session.
+const SUBAGENT_SHELL_TURN_EVENTS = [
+  { ...COMPLETED_TURN_EVENTS[0], claude_code_version: "2.1.310" },
+  {
+    type: "assistant",
+    message: {
+      content: [
+        { type: "tool_use", id: "toolu_agent", name: "Agent", input: { prompt: "Explore" } },
+      ],
+    },
+  },
+  {
+    type: "system",
+    subtype: "task_started",
+    task_id: "agent-1",
+    tool_use_id: "toolu_agent",
+    task_type: "local_agent",
+    description: "Explore",
+  },
+  {
+    type: "assistant",
+    parent_tool_use_id: "toolu_agent",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_shell",
+          name: "Bash",
+          input: { command: "sleep 600", run_in_background: true },
+        },
+      ],
+    },
+  },
+  {
+    type: "system",
+    subtype: "task_started",
+    task_id: "shell-1",
+    tool_use_id: "toolu_shell",
+    task_type: "local_bash",
+    description: "sleep 600",
+  },
+  {
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks: [{ task_id: "shell-1", task_type: "local_bash", description: "sleep 600" }],
+  },
+  {
+    type: "system",
+    subtype: "task_notification",
+    task_id: "agent-1",
+    tool_use_id: "toolu_agent",
+    status: "completed",
+    output_file: "",
+    summary: "Explored",
+  },
+  COMPLETED_TURN_EVENTS[2],
+];
+
 const MISSING_RESUMED_CONVERSATION_RESULT = {
   type: "result",
   subtype: "error_during_execution",
@@ -204,6 +301,133 @@ describe("Claude runtime exit", () => {
       expect(failure && "error" in failure ? failure.error : "").toContain("background shells");
     } finally {
       await session.close();
+    }
+  });
+
+  test("leaves no background work pending once the idle runtime that ran it exits", async () => {
+    let capturedOptions: Options | undefined;
+    const queryFactory = vi.fn(({ options }: ClaudeQueryInput) => {
+      capturedOptions = options;
+      return createQueryMock([
+        ...COMPLETED_TURN_EVENTS.slice(0, 2),
+        {
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: [{ task_id: "shell", task_type: "local_bash", description: "sleep 600" }],
+        },
+        COMPLETED_TURN_EVENTS[2],
+      ]);
+    });
+    const child = createChildProcessStub();
+    vi.spyOn(spawnUtils, "spawnProcess").mockReturnValue(child);
+    const client = new ClaudeAgentClient({
+      logger: createTestLogger(),
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    const session = await client.createSession({ provider: "claude", cwd: process.cwd() });
+
+    try {
+      await session.run("start a background shell");
+      capturedOptions?.spawnClaudeCodeProcess?.(SPAWN_OPTIONS);
+      expect(session.hasPendingBackgroundWork?.()).toBe(true);
+
+      child.emit("exit", 1, null);
+
+      expect(session.hasPendingBackgroundWork?.()).toBe(false);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("leaves no background work pending once a query restart retires the process that ran it", async () => {
+    let capturedOptions: Options | undefined;
+    let queries = 0;
+    const child = createChildProcessStub();
+    const queryFactory = vi.fn(({ options }: ClaudeQueryInput) => {
+      capturedOptions = options;
+      queries += 1;
+      // The retired process dies as its stdin ends; the new one starts with no task of its own.
+      return createQueryMock(queries === 1 ? BACKGROUND_SHELL_TURN_EVENTS : [], {
+        tail: new Promise<never>(() => undefined),
+        onReturn: () => child.emit("exit", 0, null),
+      });
+    });
+    vi.spyOn(spawnUtils, "spawnProcess").mockReturnValue(child);
+    const client = new ClaudeAgentClient({
+      logger: createTestLogger(),
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    const session = await client.createSession({ provider: "claude", cwd: process.cwd() });
+
+    try {
+      await session.run("start a background shell");
+      capturedOptions?.spawnClaudeCodeProcess?.(SPAWN_OPTIONS);
+      expect(session.hasPendingBackgroundWork?.()).toBe(true);
+
+      await session.setThinkingOption(null);
+      await session.listCommands();
+
+      expect(session.hasPendingBackgroundWork?.()).toBe(false);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("Seatwork fork (S6): a held agent whose runtime exits cleanly while its settlement is owed is released, at rest and not in error", async () => {
+    let capturedOptions: Options | undefined;
+    let fed: ReturnType<typeof createFedQuery> | undefined;
+    const queryFactory = vi.fn(({ options, prompt }: ClaudeQueryInput) => {
+      capturedOptions = options;
+      fed = createFedQuery(prompt, SUBAGENT_SHELL_TURN_EVENTS);
+      return fed.query;
+    });
+    const child = createChildProcessStub();
+    vi.spyOn(spawnUtils, "spawnProcess").mockReturnValue(child);
+    const logger = createTestLogger();
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    // No binary runs: the query is fed by the test.
+    vi.spyOn(client, "isAvailable").mockResolvedValue(true);
+    const manager = new AgentManager({ clients: { claude: client }, logger });
+    const agent = await manager.createAgent({ provider: "claude", cwd: process.cwd() }, undefined, {
+      workspaceId: undefined,
+    });
+
+    try {
+      await manager.runAgent(agent.id, "explore, with a shell in the background");
+      capturedOptions?.spawnClaudeCodeProcess?.(SPAWN_OPTIONS);
+      const session = () => manager.getAgent(agent.id)?.session;
+      expect(session()?.hasPendingBackgroundWork?.()).toBe(true);
+      expect(manager.getAgent(agent.id)?.lifecycle).toBe("running");
+
+      // The shell leaves the roster and its notification, the sub-agent's, is taken with no turn.
+      fed!.feed(
+        { type: "system", subtype: "background_tasks_changed", tasks: [] },
+        {
+          type: "system",
+          subtype: "task_notification",
+          task_id: "shell-1",
+          tool_use_id: "toolu_shell",
+          status: "completed",
+          output_file: "",
+          summary: "sleep 600 ended",
+        },
+      );
+      await vi.waitFor(() => expect(session()?.hasPendingBackgroundWork?.()).toBe(false));
+      expect(manager.getAgent(agent.id)?.lifecycle).toBe("running");
+
+      // Claude exits cleanly before it reports itself idle.
+      child.emit("exit", 0, null);
+
+      await vi.waitFor(() => expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle"));
+      expect(manager.getAgent(agent.id)?.lastError).toBeUndefined();
+    } finally {
+      await manager.closeAgent(agent.id);
     }
   });
 

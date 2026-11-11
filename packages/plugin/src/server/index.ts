@@ -36,6 +36,7 @@ export type {
   PluginPromptSource,
   PluginTurnPrompt,
   PluginTurnResult,
+  PluginFinishOutcome,
   PluginLifecycleEvents,
   PluginBeforeRequests,
   PluginAgentCreateRequest,

@@ -553,7 +553,9 @@ export type AgentStreamEvent =
       windows: import("@getpaseo/plugin/server/usage").UsageWindow[];
       balances?: import("@getpaseo/plugin/server/usage").UsageBalance[];
       planLabel?: string;
-    };
+    }
+  /** Background work ended with no turn after it; the manager reads it and never forwards it. */
+  | { type: "background_work_settled"; provider: AgentProvider };
 
 export function getAgentStreamEventTurnId(event: AgentStreamEvent): string | undefined {
   return "turnId" in event ? event.turnId : undefined;
@@ -908,6 +910,11 @@ export interface AgentSession {
   hasPendingWakeup?(): boolean;
   /** Release live runtime resources without archiving or deleting the durable native session. */
   close(): Promise<void>;
+  /**
+   * Work the agent started that outlives its turn still runs or still owes the notice that would
+   * wake the agent. The manager keeps the agent running meanwhile; absent means never pending.
+   */
+  hasPendingBackgroundWork?(): boolean;
   listCommands?(): Promise<AgentSlashCommand[]>;
   /** A returned model is the effective selection committed by this mutation.
    * Returning void means the requested selection was accepted. No status read is required. */

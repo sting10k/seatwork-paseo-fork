@@ -4,6 +4,7 @@ import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../../provider-options.js";
+import { ClaudePendingWork } from "./pending-work.js";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -2654,6 +2655,12 @@ class ClaudeAgentSession implements AgentSession {
    * a turn in itself. See observeNotificationTurn.
    */
   private notificationTurnId: string | null = null;
+  private readonly pendingWork = new ClaudePendingWork({
+    isTurnActive: () =>
+      Boolean(this.activeForegroundTurnId || this.autonomousTurn || this.mainTurnInFlight),
+    onSettled: () =>
+      this.notifySubscribers({ type: "background_work_settled", provider: "claude" }),
+  });
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
   private readonly timelineAssembler = new TimelineAssembler();
   private readonly taskState = new ClaudeTaskState();
@@ -3502,6 +3509,10 @@ class ClaudeAgentSession implements AgentSession {
     );
   }
 
+  hasPendingBackgroundWork(): boolean {
+    return this.pendingWork.isPending();
+  }
+
   async close(): Promise<void> {
     this.logger.trace(
       {
@@ -3533,6 +3544,7 @@ class ClaudeAgentSession implements AgentSession {
     this.sidechainTracker.clear();
     this.settledSubagentToolCalls.clear();
     this.taskProtocolSource.reset();
+    this.pendingWork.reset();
     this.input?.end();
     this.query?.close?.();
     // close() already terminates the SDK query. Its control plane is no longer
@@ -4121,6 +4133,7 @@ class ClaudeAgentSession implements AgentSession {
       this.input = input;
       this.runtimeSafety.reset();
       this.dispatchEvents([{ type: "background_work", provider: "claude", items: null }]);
+      this.pendingWork.reset();
       // A fresh Claude process has no turn of its own in flight.
       this.mainTurnInFlight = false;
       this.resultMeter.queryStarted();
@@ -4764,12 +4777,14 @@ class ClaudeAgentSession implements AgentSession {
     ) {
       this.detachQuery();
       this.failRunningRuntimeTasks();
+      this.pendingWork.exited();
       this.logger.info(
         { agentId: this.agentId, pid: child.pid },
         "Claude runtime exited cleanly while idle",
       );
       return;
     }
+    this.pendingWork.reset();
     this.logger.warn(
       { agentId: this.agentId, pid: child.pid, code, signal },
       "Claude runtime exited unexpectedly",
@@ -4830,6 +4845,7 @@ class ClaudeAgentSession implements AgentSession {
         const backgroundWork = this.runtimeSafety.observe(message);
         if (message.type === "system" && message.subtype === "task_notification")
           this.backgroundStops.get(message.task_id)?.(message.status);
+        this.pendingWork.observe(message);
         logRawMessage(message);
         consecutiveInterruptAbortRecoveries = 0;
         if (await this.handleMissingResumedConversation(message, activeQuery)) return true;

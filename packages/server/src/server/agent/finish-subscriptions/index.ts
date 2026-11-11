@@ -66,6 +66,8 @@ export interface FinishObservation {
   pendingWork(subscription: FinishSubscription): readonly PendingWork[];
   /** Whether the child currently has an in-flight turn (including starting turns). */
   isTurnRunning?(subscription: FinishSubscription): boolean;
+  /** Seatwork fork (S6): the child is held by its background work. Absent: never held. */
+  held?(subscription: FinishSubscription): boolean;
 }
 interface Dependencies extends FinishObservation {
   store: FinishSubscriptionStore;
@@ -453,6 +455,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
       reportedToCaller: () => watch.reportTracker.isReported(),
       onTurnCompleted: () => watch.reportTracker.onActivity({ type: "turn_completed" }),
       reasonFor,
+      held: () => deps.held?.(record) ?? false,
     });
     watch.recheck = following.recheck;
     const permissions = new Set<string>();
