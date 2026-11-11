@@ -1613,6 +1613,11 @@ async function assemblePaseoDaemon({
   });
 
   agentManager.setAgentArchivedCallback(async (agentId) => {
+    await wsServer?.pluginDeliveries
+      .clearAgent(agentId)
+      .catch((err) =>
+        logger.warn({ err, agentId }, "Could not clear archived agent's plugin deliveries"),
+      );
     wsServer?.agentQueue.evict({ agentId });
     wsServer?.evictAgentNotificationState(agentId);
     await changeRequestWatches
@@ -2178,6 +2183,7 @@ async function assemblePaseoDaemon({
             });
             restartRecovery.resumePending();
             await finishSubscriptions.start();
+            await wsServer.pluginDeliveries.start();
             await changeRequestWatches.start();
             await listeners.apply(config.listen);
             wsServer.beginAcceptingConnections();
@@ -2254,6 +2260,7 @@ async function assemblePaseoDaemon({
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
       }
       await wsServer?.agentMessages.close().catch(() => undefined);
+      await wsServer?.pluginDeliveries.close().catch(() => undefined);
       await timeline.close();
       database.close();
       throw error;
@@ -2291,6 +2298,7 @@ async function assemblePaseoDaemon({
       }).catch((error) =>
         logger.warn({ err: error }, "Agent message dispatches did not finish before shutdown"),
       );
+      await wsServer?.pluginDeliveries.close();
       agentManager.prepareForShutdown();
       await restartRecovery.captureRunningAgents();
       await closeAllAgents(logger, agentManager);
