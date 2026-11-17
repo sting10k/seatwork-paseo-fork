@@ -46,7 +46,7 @@ interface Recorded {
   event: {
     agent: { id: string };
     turn?: { id: string };
-    outcome?: { kind: string; error?: { message: string } };
+    outcome?: { kind: string; error?: { message: string; code?: string } };
     result?: { prompts: Array<{ text: string }> } | null;
   };
 }
@@ -1120,4 +1120,115 @@ test("a Stop cut short by the agent's close leaves nothing behind: reopened, its
   await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
   expect(lifecycleOf(room.daemon, agent.id)).toBe("running");
   expect(await hooks(room.log, agent.id, "agent.finished")).toEqual([]);
+}, 60_000);
+
+const SESSION_LIMIT = "You've hit your session limit · resets 10:10pm (Asia/Ho_Chi_Minh)";
+
+/**
+ * Claude's stdout for a turn that hits a plan's session limit, then one that works. The assistant
+ * frame is the one Claude Code 2.1.310 recorded; the result frame, never captured, is built from the
+ * SDK's SDKResultSuccess, whose is_error marks a turn that ended on an API error.
+ */
+function sessionLimitThenReply(): CaptureLine[] {
+  const session = "5e55a0b1-0000-4000-8000-000000000001";
+  const turn = (command: string, frames: CaptureLine[]): CaptureLine[] => [
+    { type: "command_lifecycle", command_uuid: command, state: "queued", session_id: session },
+    { type: "command_lifecycle", command_uuid: command, state: "started", session_id: session },
+    { type: "system", subtype: "init", session_id: session, model: "claude-opus-5-5" },
+    ...frames,
+    { type: "command_lifecycle", command_uuid: command, state: "completed", session_id: session },
+  ];
+  const result = (text: string, outputTokens: number, apiError: number | null): CaptureLine => ({
+    type: "result",
+    subtype: "success",
+    is_error: apiError !== null,
+    api_error_status: apiError,
+    result: text,
+    duration_ms: 40,
+    duration_api_ms: 0,
+    num_turns: 1,
+    stop_reason: apiError === null ? "end_turn" : "stop_sequence",
+    total_cost_usd: 0,
+    usage: { input_tokens: 0, cache_read_input_tokens: 0, output_tokens: outputTokens },
+    modelUsage: {},
+    permission_denials: [],
+    session_id: session,
+  });
+  return [
+    ...turn("aaaaaaaa-0000-4000-8000-000000000001", [
+      {
+        type: "assistant",
+        message: {
+          id: "limit-message",
+          model: "<synthetic>",
+          role: "assistant",
+          stop_reason: "stop_sequence",
+          usage: { input_tokens: 0, output_tokens: 0 },
+          content: [{ type: "text", text: SESSION_LIMIT }],
+        },
+        parent_tool_use_id: null,
+        error: "rate_limit",
+        session_id: session,
+      },
+      result(SESSION_LIMIT, 0, 429),
+    ]),
+    ...turn("aaaaaaaa-0000-4000-8000-000000000002", [
+      {
+        type: "assistant",
+        message: {
+          id: "reply-message",
+          model: "claude-opus-5-5",
+          role: "assistant",
+          stop_reason: "end_turn",
+          usage: { input_tokens: 10, output_tokens: 3 },
+          content: [{ type: "text", text: "Back at work." }],
+        },
+        parent_tool_use_id: null,
+        session_id: session,
+      },
+      result("Back at work.", 3, null),
+    ]),
+  ];
+}
+
+test("a Claude turn that ends on an API error is a failed turn with Claude Code's kind of error, its agent is in error, and its next prompt runs in the same session", async () => {
+  const claude = new CaptureClaudeClient(sessionLimitThenReply());
+  const room = await startRoom("finish-seam-api-error-", claude);
+  const agent = await room.client.createAgent({
+    provider: "claude",
+    cwd: room.workspace,
+    title: "Seat",
+    initialPrompt: "Go on with the task",
+  });
+
+  await expect
+    .poll(() => hooks(room.log, agent.id, "agent.finished"), { timeout: 20_000 })
+    .toEqual([
+      expect.objectContaining({
+        outcome: { kind: "error", error: { message: SESSION_LIMIT } },
+      }),
+    ]);
+  const [failed] = await hooks(room.log, agent.id, "agent.turn_ended");
+  expect(failed!.outcome).toEqual({
+    kind: "failed",
+    error: { message: SESSION_LIMIT, code: "rate_limit" },
+  });
+  const shown = await room.client.fetchAgent(agent.id);
+  expect(shown?.agent).toMatchObject({ status: "error", lastError: SESSION_LIMIT });
+
+  await room.client.invokePluginRpc(PLUGIN_ID, "deliver", {
+    agentId: agent.id,
+    text: "Try again",
+    when: "idle",
+  });
+  await expect
+    .poll(async () => (await hooks(room.log, agent.id, "agent.finished")).length, {
+      timeout: 20_000,
+    })
+    .toBe(2);
+  const ended = await hooks(room.log, agent.id, "agent.turn_ended");
+  expect(ended.map((event) => event.outcome)).toEqual([failed!.outcome, { kind: "completed" }]);
+  expect(ended[1]!.result?.prompts.map((prompt) => prompt.text)).toEqual(["Try again"]);
+  expect(lifecycleOf(room.daemon, agent.id)).toBe("idle");
+  expect(claude.runtimes).toHaveLength(1);
 }, 60_000);

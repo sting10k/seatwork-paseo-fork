@@ -69,7 +69,7 @@ Paseo only sees the returned promise, so detached work gets no error reporting a
 | `terminal.create.before`  | yes   | `{ request }`                                          | `env`, `wrap`; throw to refuse                                         |
 | `command.run.before`      | yes   | `{ request }`                                          | `env`, `wrap`; throw to refuse                                         |
 
-On the Seatwork fork of Paseo, `agent.create.before` also reads `agentId`, `parentAgentId`, `labels` and `notifyOnFinish` and may set `promptSource`, `agent.open.before` takes `persistEnv`, `agent.turn.before` and `agent.turn.after` carry a `turn` with a stable id and `agent.turn.after` a `result`, and `agent.finish.after` exists only there. See the sections below and the fork's `SEATWORK.md`.
+On the Seatwork fork of Paseo, `agent.create.before` also reads `agentId`, `parentAgentId`, `labels` and `notifyOnFinish` and may set `notifyOnFinish`, `finishReportedBy` and `promptSource`, `agent.open.before` takes `persistEnv`, `agent.turn.before` and `agent.turn.after` carry a `turn` with a stable id and `agent.turn.after` a `result`, a Claude turn that failed on an API error has Claude Code's kind of error (`rate_limit`, `authentication_failed`, …) as its `outcome.error.code`, and `agent.finish.after` exists only there. See the sections below and the fork's `SEATWORK.md`.
 
 ## Shared payloads
 
