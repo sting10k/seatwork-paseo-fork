@@ -4,15 +4,16 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Base: upstream `v0.16.1`, on branch `seatwork-016`; no release tag yet (the next would be
-`v0.16.1-sw.1`). Hook names are upstream's (`agent.turn.after`, `agent.open.before`, …); the names a
-plugin registers through the deprecated `server.on`/`server.before` still reach the same hooks, the
-fork's `agent.finished` included.
+Base: upstream `v0.16.1`. `S1` to `S9` are branch `seatwork-016` (to be tagged `v0.16.1-sw.1`);
+`S10` is one commit above it on branch `seam/acp-session`. Hook names are upstream's
+(`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
+`server.on`/`server.before` still reach the same hooks, the fork's `agent.finished` included.
 
 ## Ids
 
-This stack carries nine seams, `S1` to `S9`, with the ids `v0.15.4-sw.3` gave them. This table is the
-only place an id of `v0.15.4-sw.1` appears; nothing in the daemon reads one.
+This stack carries ten seams, `S1` to `S10`: `S1` to `S9` with the ids `v0.15.4-sw.3` gave them, and
+`S10`, new. This table is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon
+reads one.
 
 | v0.15.4-sw.1 | v0.15.4-sw.3                                                  | This stack                                      |
 | ------------ | ------------------------------------------------------------- | ----------------------------------------------- |
@@ -32,11 +33,12 @@ only place an id of `v0.15.4-sw.1` appears; nothing in the daemon reads one.
 | S16          | gone                                                          | gone                                            |
 | S18          | gone: `extraArgs.settings`                                    | gone                                            |
 | S19          | S9                                                            | S9, cut to the kind (see S9)                    |
+| none         | none                                                          | S10, new (see S10)                              |
 
 ## The seam list
 
 `server.seams: readonly string[]` on `PluginServerContext` lists the ids this build carries:
-`S1` to `S9`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
+`S1` to `S10`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
 Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 
 ## What the fork leaves to upstream
@@ -182,6 +184,9 @@ handle.reload({ systemPrompt: string, requestId?: string }): Promise<{
   never cancels a turn. The check runs inside the agent's lifecycle mutation. A turn the provider
   starts on its own after the check ends with S1's `agent_reloaded` cut.
 - The prompt is persisted with the agent record and survives a daemon restart.
+- What a reload changes at the model is the provider's: the new prompt reaches the model only where
+  the provider sends a system prompt when it opens the session again. Upstream's ACP provider sends
+  none; S10's `systemPromptMeta` makes it send one (see S10).
 
 Wire: `agent.reload.request { agentId, systemPrompt }` →
 `agent.reload.response { appliedTo | null, code | null, error | null }`, permission `workspace.write`.
@@ -485,6 +490,117 @@ failed turn, the kind taken and laid on it; the logic is in `api-error-kind.ts`.
 
 **Upstream files:** `agent/providers/claude/agent.ts`, `plugins/agent-finished.e2e.test.ts` (with S6).
 New: `agent/providers/claude/api-error-kind.ts`, `agent/providers/claude/agent.api-error-kind.test.ts`.
+
+## S10: a custom ACP provider's session options
+
+An ACP provider may set four more keys in its `options` (or the older `params`), beside upstream's
+`auto_accept`, `supportsMcpServers` and `clientCapabilities`: a custom provider that
+`extends: "acp"` (tested), and, read and not run, the built-in `copilot` and `cursor` providers and a
+provider that extends one of them, because the registry hands every provider's configured options to
+its sessions. They serve any ACP agent; Paseo's code names none.
+
+```ts
+systemPromptMeta?: string; // a dotted path of non-empty keys in a session request's `_meta`
+sessionMeta?: Record<string, unknown>; // merged into that `_meta`
+failOnStopReasons?: string[]; // stop reasons that fail the turn; "cancelled" is refused
+additionalDirectories?: string[]; // absolute paths, the session's additional workspace roots
+```
+
+```json
+"providers": {
+  "example-acp": {
+    "extends": "acp",
+    "label": "Example ACP agent",
+    "command": ["example-agent", "--acp"],
+    "options": {
+      "systemPromptMeta": "example.systemPrompt",
+      "sessionMeta": { "example": { "disabledTools": ["run_workflow"] } },
+      "failOnStopReasons": ["refusal"],
+      "additionalDirectories": ["/srv/agent-folders/reviewer"]
+    }
+  }
+}
+```
+
+- `systemPromptMeta`: the agent's system prompt goes at that path in the `_meta` of the agent's
+  `session/new`, `session/load` and `session/resume`, composed as other providers compose it: the
+  agent's `systemPrompt`, then the daemon's appended prompt, a blank line between (tested on all
+  three at the provider; that the daemon puts its appended prompt in a reopened session's config is
+  read, `prepareSessionConfig` in `agent-manager.ts`). An agent with no
+  system prompt gets nothing at the path. Whether the agent reads it there is the agent's: ACP names no
+  field for a system prompt.
+- S2 then works for such an agent as for any: an open, idle agent's session is closed and loaded (or
+  resumed) with the new prompt at the path; one that is not open takes it at its next open; a running
+  one is refused with `agent_running`. Without `systemPromptMeta` a reload still answers as S2 says,
+  but nothing the ACP agent reads changes.
+- `sessionMeta`: merged into `_meta` on every request that opens a session: the agent's new, load and
+  resume, and the probes' (the catalog's `session/new`, the draft controls' `session/new`, the import
+  list's `session/load`, the diagnostic's `session/new`). A probe has no system prompt and gets
+  `sessionMeta` alone. Where both name a key, the prompt's value wins; objects merge deeply, as
+  provider options do. Other requests (`session/prompt`, `session/cancel`, `session/set_*`,
+  `session/list`, `session/close`) carry no `_meta` of S10's. A custom provider whose id is `cursor`,
+  `kimi`, `kiro` or `traecli` gets upstream's class for that agent, which does not hand the configured
+  options to its diagnostic probe: that one probe goes without `sessionMeta`.
+- `failOnStopReasons`: a prompt response whose `stopReason` is listed ends the turn as `turn_failed`
+  with `code: "acp.<stopReason>"`. Its message is the turn's last assistant message, the text upstream
+  shows as the turn's answer, or `The agent stopped the turn: <stopReason>` when the turn wrote none;
+  its `diagnostic` is built as for upstream's failed ACP turns. Any other stop reason takes upstream's
+  path: `cancelled` cancels, the rest complete.
+- `additionalDirectories`: sent as ACP's top-level `additionalDirectories` field (additional workspace
+  roots; `cwd` stays the working folder) on the agent's own `session/new`, `session/load` and
+  `session/resume`, the requests of these three that take the field. A probe is no agent's session
+  and gets none, so nothing an agent loads from such a folder (hooks, agent definitions) runs for a
+  probe. Each path must be absolute (`path.isAbsolute`); an empty list sends nothing. It is sent as
+  set, whether or not the agent advertises `sessionCapabilities.additionalDirectories`: an agent that
+  does not take the field ignores it or refuses the request, as it does any field it does not know.
+  The SDK this tree pins (0.17.1) predates the field: its client sends the key as given and its
+  agent side keeps it (`looseObject`); its types do not name it.
+
+```ts
+// agent.turn.after, for a turn that ended on a listed stop reason
+outcome: {
+  kind: "failed";
+  error: {
+    message: string;
+    code: "acp.refusal";
+  }
+}
+// agent.finish.after: { kind: "error", error: { message } }, no code, as for any failed turn
+```
+
+- With none of the four set, every request is upstream's to the byte (no `_meta` and no
+  `additionalDirectories` key) and every stop reason takes upstream's path. Upstream's ACP tests
+  stand untouched.
+- A plugin lays such a provider through the config patch: `ProviderOverrideSchema` takes `options`
+  as a record of unknown values, so no protocol change. The keys are checked where they are used, in
+  the registry, which knows the provider's id: a bad value is accepted by the patch and refused with
+  `ACP provider "<id>": option "<key>" is not valid: <the validator's message>` (several, joined by
+  `; `). The provider's configured value is checked wherever it is read, so the providers snapshot
+  shows that error and a create is refused with it before any session opens; an agent's own value is
+  checked at its create. Upstream's own keys keep upstream's error.
+
+**Why upstream does not give it.** Upstream's ACP provider opens sessions with `cwd` and `mcpServers`
+alone: an agent's system prompt never reaches an ACP agent, so S2's reload changes nothing it reads,
+and fields an agent takes in `_meta` cannot be set. It hands an ACP session no additional directory
+from anything (a workspace, a config field), so a folder an agent loads hooks or agent definitions
+from can only be the working folder. Every stop reason but `cancelled` completes the
+turn, so an agent that reports a refusal (an exhausted quota among them) by its stop reason gives a
+completed turn with its text as the answer.
+
+**Why a provider file changes.** What S10 carries lives in the ACP provider alone: it builds the
+session requests and reads the prompt response. In `acp-agent.ts`: an import, `_meta` spread into
+the seven requests that open a session (with the additional directories on the agent's own three),
+the value handed down two private calls to the import probe's load, a field set from the options,
+one call where each event is pushed and one where the prompt response is read. In
+`generic-acp-agent.ts`: a field that carries the configured options to the diagnostic probe. In
+`acp-options.ts`: the schema entries. The logic is in `acp-session-options.ts`.
+
+**Upstream files:** under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
+`agent/providers/acp-options.ts`, `agent/providers/generic-acp-agent.ts`,
+`agent/provider-registry.ts` (the configured options to the ACP client, and S10's options checked by
+the provider's id); `public-docs/plugins/hooks.md`. New: `agent/providers/acp-session-options.ts`;
+tested in `agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a
+stub agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
 
 ## Carried fixes
 
