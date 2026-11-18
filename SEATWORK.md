@@ -4,15 +4,15 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Base: upstream `v0.16.1`. `S1` to `S9` are branch `seatwork-016` (to be tagged `v0.16.1-sw.1`);
-`S10` is one commit above it on branch `seam/acp-session`. Hook names are upstream's
+Base: upstream `v0.16.1`. `S1` to `S10` are branch `seatwork-016`, tagged `v0.16.1-sw.1`; `S11` is
+one commit above it on branch `seam/acp-declared-modes`. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
 `server.on`/`server.before` still reach the same hooks, the fork's `agent.finished` included.
 
 ## Ids
 
-This stack carries ten seams, `S1` to `S10`: `S1` to `S9` with the ids `v0.15.4-sw.3` gave them, and
-`S10`, new. This table is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon
+This stack carries eleven seams, `S1` to `S11`: `S1` to `S9` with the ids `v0.15.4-sw.3` gave them,
+and `S10` and `S11`, new. This table is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon
 reads one.
 
 | v0.15.4-sw.1 | v0.15.4-sw.3                                                  | This stack                                      |
@@ -34,11 +34,12 @@ reads one.
 | S18          | gone: `extraArgs.settings`                                    | gone                                            |
 | S19          | S9                                                            | S9, cut to the kind (see S9)                    |
 | none         | none                                                          | S10, new (see S10)                              |
+| none         | none                                                          | S11, new (see S11)                              |
 
 ## The seam list
 
 `server.seams: readonly string[]` on `PluginServerContext` lists the ids this build carries:
-`S1` to `S10`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
+`S1` to `S11`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
 Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 
 ## What the fork leaves to upstream
@@ -601,6 +602,84 @@ one call where each event is pushed and one where the prompt response is read. I
 the provider's id); `public-docs/plugins/hooks.md`. New: `agent/providers/acp-session-options.ts`;
 tested in `agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a
 stub agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
+
+## S11: a custom ACP provider may declare its modes
+
+A provider that `extends: "acp"` may give its modes in its config, beside `models`. With both given,
+its catalogue is what the config says, and nothing of a lay, a listing, a warm-up or a refresh starts
+its program, however many folders the daemon knows. Paseo's code names no agent.
+
+```ts
+// ProviderOverrideSchema (packages/protocol/src/provider-config.ts), beside models
+modes?: Array<{ id: string; label: string; description?: string; isDefault?: boolean }>; // id, label non-empty
+```
+
+```json
+"providers": {
+  "example-acp": {
+    "extends": "acp",
+    "label": "Example ACP agent",
+    "command": ["example-agent", "--acp"],
+    "models": [{ "id": "example-large", "label": "Example large", "isDefault": true }],
+    "modes": [
+      { "id": "careful", "label": "Careful", "description": "asks before it edits" },
+      { "id": "free", "label": "Free", "isDefault": true }
+    ]
+  }
+}
+```
+
+- **What upstream does.** A provider whose config gives replacement `models` skips model discovery,
+  but a provider with no static modes still has its catalogue made by the client's `fetchCatalog`
+  ("if modes are dynamic, probe for modes"), which for an ACP client starts the program, sends
+  `initialize` and `session/new`, and closes it. A custom ACP provider is built with `modes: []`
+  and its config had no way to give any, so it was always probed. The snapshot manager keeps an ACP
+  provider's catalogue per folder (the ACP client gives no shared key) and, at a config change, warms
+  the changed provider in every folder it knows, four at a time: one start per folder at each lay.
+- **With `modes` and `models`:** the provider's modes are the declared ones, `{ id, label }` plus
+  `description` when given; its default mode is the first marked `isDefault`, else none. The
+  registry takes the static-modes path it already has for providers with static modes: the
+  catalogue is the config's models (with `additionalModels` merged, as upstream) and these modes,
+  and the default mode is asked of the client's `resolveDefaultModeId`, which an ACP client does not
+  have. Nothing else on the way starts the program: the availability check finds the command on
+  the PATH without running it, and the ACP client gives no catalogue key. Proven by a stand-in
+  program that counts its starts, through a test daemon and the config patch a plugin sends: 0 starts
+  at the lay, the listings and models and modes of six folders, a refresh of one folder and one of
+  the settings; the same provider without `modes`, 13.
+- **With `modes` and no `models`:** the program is still probed, for its models, as upstream; the
+  catalogue's modes are then the probe's, as for any provider with static modes and no replacement
+  models, and the default mode shown is the declared one.
+- **Without `modes`** (or an empty list): upstream's behaviour; upstream's registry, snapshot and ACP
+  tests stand untouched.
+- **A live agent is not changed.** An agent created on such a provider starts its program once, opens
+  its own session, and takes its modes and models from that session, as upstream. A create's
+  `modeId` is checked against the catalogue, here the declared modes: a mode the agent has but the
+  config does not declare is refused (`Invalid mode`), a declared one passes and is set on the
+  session. A create's model is not checked against the catalogue (only a hub's validation does);
+  the session applies it if the agent reports it or the config lists it.
+- **What still starts the program, on a person's act alone:** the provider's diagnostic (its
+  `--version` and an ACP probe, from the app's provider settings) and the import list and the
+  onboarding's project suggestions (a probe that lists sessions). The draft controls (the app's new
+  agent form, or an agent's `inspect_provider`) start it only for a provider whose id is `cursor`,
+  whose upstream class has a config feature; the generic client answers them from data.
+- **On any other provider `modes` is ignored**: the key is read only where a custom ACP provider is
+  built. A refusal would have to sit in `ProviderOverridesSchema`'s refinement, which the patch does
+  not run and which fails the whole config file at load; a built-in's modes are its own.
+- **A daemon without S11** takes a patch with `modes` without a word: the reply and `config.get` show
+  the key until the daemon restarts, `config.json` drops it, and the registry ignores it, so the
+  provider is probed as upstream. A plugin checks `S11` before it counts on the key.
+
+**Why upstream does not give it.** A custom ACP provider's config can give its models but not its
+modes, and a provider with no modes is probed for them: each lay of such a provider starts the
+agent's program once per folder the daemon knows, and an agent that signs in to a service does so
+at every start.
+
+**Upstream files:** `packages/protocol/src/provider-config.ts` (the schema entry and its type);
+`packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, the
+declared modes and default set where a custom ACP provider is built, and the static-modes path
+reading them); `docs/custom-providers.md` (a row of the field table) and
+`public-docs/custom-providers.md` (a paragraph under "ACP providers"). New: `agent/acp-declared-modes.ts`; tested in `daemon-e2e/acp-declared-modes.e2e.test.ts`
+on a stand-in program, `agent/providers/test-utils/fake-acp-modes-agent.mjs`.
 
 ## Carried fixes
 
