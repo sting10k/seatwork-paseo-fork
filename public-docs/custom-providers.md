@@ -172,6 +172,8 @@ Any agent that speaks [ACP](https://agentclientprotocol.com) over stdio can be a
 }
 ```
 
+To list such a provider, Paseo starts its program and opens a session once for each folder it knows. A provider that gives both `models` and `modes` (`{ id, label, description?, isDefault? }`) is listed from its config instead, and its program starts only for an agent; that agent's session still reports its own modes and models.
+
 ## Adding or relabeling models
 
 `models` replaces the model list entirely. `additionalModels` merges with runtime-discovered models (ACP) or with `models`, use it to add an extra entry or relabel a discovered one without redeclaring the full list. An entry with the same `id` as a discovered model updates it in place.

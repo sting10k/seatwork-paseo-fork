@@ -12,4 +12,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "S8", // Codex provider options take features.goals
   "S9", // a Claude turn that failed on an API error carries Claude Code's kind of error as its code
   "S10", // a custom ACP provider's options: systemPromptMeta
+  "S11", // a custom ACP provider may declare its modes; with its models too, nothing starts its program to list it
 ];
