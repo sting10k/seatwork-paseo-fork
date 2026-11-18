@@ -156,6 +156,8 @@ import type {
   AgentProviderSwitchRequest,
   AgentProviderSwitchResponseMessage,
   AgentReloadResponseMessage,
+  ProviderAcpProbeRequestMessage,
+  ProviderAcpProbeResponseMessage,
   ListTerminalsResponse,
   CreateTerminalResponse,
   SubscribeTerminalResponse,
@@ -5225,6 +5227,17 @@ export class DaemonClientCore {
     options?: SendMessageOptions,
   ): Promise<AgentMessageReceipt> {
     return this.sendAgentMessage(agentId, text, options);
+  }
+
+  /** S11: one listing of an ACP program: started once, one session opened and closed. */
+  probeAcpProgram(
+    input: Omit<ProviderAcpProbeRequestMessage, "type" | "requestId">,
+    requestId?: string,
+  ): Promise<ProviderAcpProbeResponseMessage["payload"]> {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.acp_probe.response">({
+      requestId,
+      message: { type: "provider.acp_probe.request", ...input },
+    });
   }
 
   reloadAgent(

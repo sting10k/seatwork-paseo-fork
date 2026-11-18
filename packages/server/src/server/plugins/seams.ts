@@ -11,5 +11,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "S7", // agent tool alwaysLoad lists a tool eagerly, on Codex too; on Codex, preapproved runs it without an approval prompt
   "S8", // Codex provider options take features.goals
   "S10", // a custom ACP provider's options: systemPromptMeta
-  "S11", // a custom ACP provider may declare its modes; with its models too, nothing starts its program to list it
+  "S11", // a custom ACP provider may declare its modes; with its models too, nothing starts its program to list it; providers.probeAcp lists a program once
 ];

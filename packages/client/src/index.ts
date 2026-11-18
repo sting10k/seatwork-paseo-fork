@@ -41,6 +41,8 @@ import type {
   MutableDaemonConfig,
   MutableDaemonConfigPatch,
   ProviderDiagnosticResponseMessage,
+  ProviderAcpProbeRequestMessage,
+  ProviderAcpProbeResponseMessage,
   ProviderUsageListResponseMessage,
   UsageReportEntry,
   ProjectPlacementPayload,
@@ -682,6 +684,8 @@ export type PaseoProviderSnapshotUpdate = Extract<
 >["payload"];
 export type PaseoProviderRefreshResult = RefreshProvidersSnapshotResponseMessage["payload"];
 export type PaseoProviderDiagnosticResult = ProviderDiagnosticResponseMessage["payload"];
+export type PaseoAcpProbeInput = Omit<ProviderAcpProbeRequestMessage, "type" | "requestId">;
+export type PaseoAcpProbeResult = ProviderAcpProbeResponseMessage["payload"];
 export type PaseoProviderUsageResult = ProviderUsageListResponseMessage["payload"];
 export interface PaseoProviderUsageOptions {
   requestId?: string;
@@ -756,6 +760,16 @@ export interface PaseoProviderActions {
     onReport?: (report: PaseoUsageReport) => void,
   ): Promise<PaseoUsageReportsResult>;
   subscribe(handler: (update: PaseoProviderSnapshotUpdate) => void): () => void;
+  /**
+   * S11: one listing of an ACP program, whatever any provider declares: the daemon starts the
+   * command once, opens one session in `cwd` (the home folder when absent) and closes it, and
+   * answers the models and modes that session gives. Nothing is kept. A failure is `code` with
+   * `error`, and empty lists.
+   */
+  probeAcp(
+    input: PaseoAcpProbeInput,
+    options?: { requestId?: string },
+  ): Promise<PaseoAcpProbeResult>;
 }
 
 export interface PaseoConfigActions {
@@ -1089,6 +1103,7 @@ export function createPaseoApi(
         ),
       refresh: (options) => daemonClient.refreshProvidersSnapshot(options),
       diagnostic: (provider, options) => daemonClient.getProviderDiagnostic(provider, options),
+      probeAcp: (input, options) => daemonClient.probeAcpProgram(input, options?.requestId),
       listUsage: (options) => listProviderUsage(daemonClient, options),
       listUsageReports: (options, onReport) => daemonClient.listUsageReports(options, onReport),
       subscribe: (handler) => {
