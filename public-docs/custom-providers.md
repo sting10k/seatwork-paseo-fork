@@ -172,7 +172,7 @@ Any agent that speaks [ACP](https://agentclientprotocol.com) over stdio can be a
 }
 ```
 
-To list such a provider, Paseo starts its program and opens a session once for each folder it knows. A provider that gives both `models` and `modes` (`{ id, label, description?, isDefault? }`) is listed from its config instead, and its program starts only for an agent; that agent's session still reports its own modes and models.
+To list such a provider, Paseo starts its program and opens a session once, and again at each refresh. A provider that gives both `models` and `modes` (`{ id, label, description?, isDefault? }`; `[]` declares that it has none) is listed from its config instead, and its program starts only for an agent; that agent's session still reports its own modes and models. A plugin reads what the program itself offers with `paseo.providers.probeAcp`, one start on request.
 
 ## Adding or relabeling models
 

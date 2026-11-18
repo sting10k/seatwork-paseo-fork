@@ -2620,6 +2620,17 @@ export const AgentReloadRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
+// S11: one listing of an ACP program, started once with this command, env and folder (the home
+// folder when none); what any provider's config declares does not change the answer.
+export const ProviderAcpProbeRequestMessageSchema = z.object({
+  type: z.literal("provider.acp_probe.request"),
+  command: z.array(z.string().min(1)).min(1),
+  env: z.record(z.string(), z.string()).optional(),
+  cwd: z.string().min(1).optional(),
+  options: z.record(z.string(), z.unknown()).optional(),
+  requestId: z.string(),
+});
+
 export const AgentReloadResponseMessageSchema = z.object({
   type: z.literal("agent.reload.response"),
   payload: z.object({
@@ -4167,6 +4178,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentDetachRequestMessageSchema,
   AgentRewindRequestMessageSchema,
   AgentReloadRequestMessageSchema,
+  ProviderAcpProbeRequestMessageSchema,
   AgentPermissionResponseMessageSchema,
   DiffSubscribeRequestSchema,
   DiffUnsubscribeRequestSchema,
@@ -7508,6 +7520,26 @@ export const ListProviderModelsResponseMessageSchema = z.object({
   }),
 });
 
+export const ACPProbeFailureCodeSchema = z.enum([
+  "invalid_input",
+  "program_not_found",
+  "timed_out",
+  "failed",
+]);
+
+export const ProviderAcpProbeResponseMessageSchema = z.object({
+  type: z.literal("provider.acp_probe.response"),
+  payload: z.object({
+    requestId: z.string(),
+    models: z.array(AgentModelDefinitionSchema),
+    modes: z.array(AgentModeSchema),
+    // The mode the agent opened the session in; a model's default is its isDefault.
+    defaultModeId: z.string().nullable(),
+    code: ACPProbeFailureCodeSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const ListProviderModesResponseMessageSchema = z.object({
   type: z.literal("list_provider_modes_response"),
   payload: z.object({
@@ -8657,6 +8689,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentDetachResponseMessageSchema,
   AgentRewindResponseMessageSchema,
   AgentReloadResponseMessageSchema,
+  ProviderAcpProbeResponseMessageSchema,
   UpdateAgentResponseMessageSchema,
   ProjectRenameResponseSchema,
   ProjectIconSetResponseSchema,
@@ -8887,6 +8920,9 @@ export type AgentConfigApplyResponseMessage = z.infer<typeof AgentConfigApplyRes
 export type AgentDetachResponseMessage = z.infer<typeof AgentDetachResponseMessageSchema>;
 export type AgentRewindResponseMessage = z.infer<typeof AgentRewindResponseMessageSchema>;
 export type AgentReloadResponseMessage = z.infer<typeof AgentReloadResponseMessageSchema>;
+export type ProviderAcpProbeRequestMessage = z.infer<typeof ProviderAcpProbeRequestMessageSchema>;
+export type ProviderAcpProbeResponseMessage = z.infer<typeof ProviderAcpProbeResponseMessageSchema>;
+export type ACPProbeFailureCode = z.infer<typeof ACPProbeFailureCodeSchema>;
 export type UpdateAgentResponseMessage = z.infer<typeof UpdateAgentResponseMessageSchema>;
 export type ProjectRenameResponse = z.infer<typeof ProjectRenameResponseSchema>;
 export type ProjectIconSetResponse = z.infer<typeof ProjectIconSetResponseSchema>;

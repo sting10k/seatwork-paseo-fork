@@ -722,7 +722,7 @@ Every entry under `agents.providers` accepts these fields:
 | `options`          | `Record<string, unknown>` | No                | Provider-specific options such as `supportsMcpServers: false`      |
 | `models`           | `ProviderProfileModel[]`  | No                | Static model list (overrides runtime discovery)                    |
 | `additionalModels` | `ProviderProfileModel[]`  | No                | Static model additions (merged with runtime discovery or `models`) |
-| `modes`            | `ProviderProfileMode[]`   | No (ACP only)     | Static mode list; with `models` the agent is not probed to list it |
+| `modes`            | `ProviderProfileMode[]`   | No (ACP only)     | Static mode list, `[]` for none; with `models`, no probe lists it  |
 | `disallowedTools`  | `string[]`                | No                | Tool names to disable for this provider (e.g. `["WebSearch"]`)     |
 | `enabled`          | `boolean`                 | No                | Set to `false` to hide the provider (default: `true`)              |
 | `order`            | `number`                  | No                | Sort order in the provider list                                    |

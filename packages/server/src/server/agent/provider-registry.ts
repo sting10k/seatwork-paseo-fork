@@ -152,7 +152,7 @@ interface ResolvedProvider {
   enabled: boolean;
   derivedFromProviderId: string | null;
   providerOptions?: ProviderOptions;
-  /** S11: the modes a custom ACP provider declares; unset for every other provider. */
+  /** S11: the modes a custom ACP provider declares, `[]` for none; unset when none are declared. */
   declaredModes?: AgentMode[];
   createBaseClient: (logger: Logger) => AgentClient;
   contract: ProviderContract;
@@ -709,7 +709,7 @@ function createRegistryEntry(
     });
 
   const staticModes: AgentMode[] = resolved.declaredModes ?? resolved.definition.modes;
-  const hasStaticModes = staticModes.length > 0;
+  const hasStaticModes = resolved.declaredModes !== undefined || staticModes.length > 0;
 
   const applyCatalogConfig = (catalog: ProviderCatalog): ProviderCatalog => {
     if (hasReplacementModels) {
