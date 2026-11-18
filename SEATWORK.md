@@ -5,7 +5,7 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 touches and why upstream alone does not give it.
 
 Base: upstream `v0.16.1`. `S1` to `S10` are branch `seatwork-016`, tagged `v0.16.1-sw.1`; `S11` is
-one commit above it on branch `seam/acp-declared-modes`. Hook names are upstream's
+two commits above it on branch `seam/acp-declared-modes`. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
 `server.on`/`server.before` still reach the same hooks, the fork's `agent.finished` included.
 
@@ -603,7 +603,7 @@ the provider's id); `public-docs/plugins/hooks.md`. New: `agent/providers/acp-se
 tested in `agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a
 stub agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
 
-## S11: a custom ACP provider may declare its modes
+## S11: a custom ACP provider may declare its modes; a plugin may list an ACP program once
 
 A provider that `extends: "acp"` may give its modes in its config, beside `models`. With both given,
 its catalogue is what the config says, and nothing of a lay, a listing, a warm-up or a refresh starts
@@ -649,8 +649,13 @@ modes?: Array<{ id: string; label: string; description?: string; isDefault?: boo
 - **With `modes` and no `models`:** the program is still probed, for its models, as upstream; the
   catalogue's modes are then the probe's, as for any provider with static modes and no replacement
   models, and the default mode shown is the declared one.
-- **Without `modes`** (or an empty list): upstream's behaviour; upstream's registry, snapshot and ACP
-  tests stand untouched.
+- **With `modes: []`:** the config declares that the agent has none. With `models` too, nothing
+  starts the program, as above; the catalogue's modes are empty, and a create that names a mode is
+  refused (`Invalid mode`), as for any mode not declared. Upstream's create already reads an empty
+  list as "none" and an absent one as "unknown". Proven on the same stand-in: 0 starts, the same
+  provider without `modes` 13.
+- **Without `modes`:** upstream's behaviour; upstream's registry, snapshot and ACP tests stand
+  untouched.
 - **A live agent is not changed.** An agent created on such a provider starts its program once, opens
   its own session, and takes its modes and models from that session, as upstream. A create's
   `modeId` is checked against the catalogue, here the declared modes: a mode the agent has but the
@@ -669,17 +674,68 @@ modes?: Array<{ id: string; label: string; description?: string; isDefault?: boo
   the key until the daemon restarts, `config.json` drops it, and the registry ignores it, so the
   provider is probed as upstream. A plugin checks `S11` before it counts on the key.
 
+**A plugin's listing of an ACP program.** With its lists declared, a provider is never started to
+list them, so a plugin learns what an agent offers today only by asking for it. One call starts an
+ACP program once and answers what one session of it gives:
+
+```ts
+const answer = await paseo.providers.probeAcp({
+  command: ["example-agent", "--acp"], // program and arguments, as a provider entry gives them
+  env: { EXAMPLE_HOME: "/home/me/.example" }, // optional, over the daemon's environment
+  cwd: "/home/me/project", // optional, absolute; the daemon's home folder when absent
+  options: {}, // optional, a custom ACP provider's session options (S10), checked as a create checks them
+});
+// answer: { requestId, models: AgentModelDefinition[], modes: AgentMode[], defaultModeId: string | null,
+//           code: "invalid_input" | "program_not_found" | "timed_out" | "failed" | null, error: string | null }
+```
+
+- **What it does.** The ACP client's own catalogue read, as `fetchCatalog` makes it: the program
+  started once, `initialize`, one `session/new` in the folder, the session's models and modes read,
+  the session and program closed; no prompt. The program is looked up as its spawn finds it, not
+  by the client's availability check, which runs it with `--version`: a probe runs the program
+  exactly once. `defaultModeId` is the mode the agent opened the session in; a model's default is
+  its `isDefault`. The request is `provider.acp_probe.request` (permission `daemon.manage`),
+  answered by `provider.acp_probe.response`.
+- **It takes the program, not a provider id**, so it holds for an agent no provider is laid for. A
+  provider laid without its lists, to be read, is probed in every folder the daemon knows, which is
+  what S11 exists to stop. What any provider's config declares does not change the answer.
+- **It keeps nothing.** No catalogue of the snapshot manager is read, written or dropped, no
+  `providers_snapshot_update` is sent, the config is not touched.
+- **Bounds.** The limit is the daemon's catalogue refresh limit (`catalogRefreshTimeoutMs`, default
+  120 s, env `PASEO_PROVIDER_REFRESH_TIMEOUT_MS`). The program is ended on every path: the answer,
+  a refusal, the limit. One probe runs at a time in a daemon; a second call waits for the first to
+  end, then has its own limit.
+- **Failures come back in the answer**, with empty lists: `invalid_input` (no program, a folder not
+  absolute, options a create would refuse), `program_not_found` (the command not found; nothing started),
+  `timed_out` (the limit, named in `error`), `failed` (a refused `initialize` or `session/new`, with
+  the agent's own message in `error`).
+- **Nothing of Paseo's sends it**: the app, the CLI and the MCP tools never do; it runs only on a
+  client's or plugin's request. A daemon without S11 leaves the request unanswered (the client's
+  call times out), so a plugin checks `S11` first.
+
 **Why upstream does not give it.** A custom ACP provider's config can give its models but not its
 modes, and a provider with no modes is probed for them: each lay of such a provider starts the
 agent's program once per folder the daemon knows, and an agent that signs in to a service does so
-at every start.
+at every start. Upstream lists an agent only through a provider's catalogue, kept per folder and
+sent to the app; no call reads a program once on request without laying a provider and touching
+that catalogue.
 
 **Upstream files:** `packages/protocol/src/provider-config.ts` (the schema entry and its type);
 `packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, the
 declared modes and default set where a custom ACP provider is built, and the static-modes path
 reading them); `docs/custom-providers.md` (a row of the field table) and
-`public-docs/custom-providers.md` (a paragraph under "ACP providers"). New: `agent/acp-declared-modes.ts`; tested in `daemon-e2e/acp-declared-modes.e2e.test.ts`
-on a stand-in program, `agent/providers/test-utils/fake-acp-modes-agent.mjs`.
+`public-docs/custom-providers.md` (a paragraph under "ACP providers"). For the listing:
+`packages/protocol/src/messages.ts` (the request and response and their types, in the session's
+unions); `packages/client/src/daemon-client.ts` and `packages/client/src/index.ts` (the call and
+`paseo.providers.probeAcp`); `packages/server/src/server/session.ts` (one case of the provider
+dispatch); `authorization/operation-permissions.ts` (its permission);
+`agent/provider-snapshot-manager.ts` (the probe it owns, beside the catalogue limit it shares);
+`agent/providers/acp-agent.ts`, a provider file, because the catalogue read the probe reuses lives
+in the ACP client alone: `fetchCatalog`'s body moves to `readCatalog`, which also gives the mode the
+session opened in, and `fetchCatalog` calls it; `public-docs/sdk/reference.md` (a row). New:
+`agent/acp-declared-modes.ts` and `agent/acp-probe.ts`; tested in
+`daemon-e2e/acp-declared-modes.e2e.test.ts` on a stand-in program,
+`agent/providers/test-utils/fake-acp-modes-agent.mjs`.
 
 ## Carried fixes
 

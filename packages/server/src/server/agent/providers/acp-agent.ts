@@ -1264,6 +1264,15 @@ export class ACPAgentClient implements AgentClient {
     options: FetchCatalogOptions,
     context?: ProviderRefreshContext,
   ): Promise<ProviderCatalog> {
+    const { currentModeId: _currentModeId, ...catalog } = await this.readCatalog(options, context);
+    return catalog;
+  }
+
+  /** The catalogue one probe session gives, with the mode the agent opened it in (S11's probe). */
+  async readCatalog(
+    options: FetchCatalogOptions,
+    context?: ProviderRefreshContext,
+  ): Promise<ProviderCatalog & { currentModeId: string | null }> {
     const cwd = options.scope === "global" ? homedir() : options.cwd;
     let probe: UninitializedACPProcess | null = null;
     let probeSessionId: string | null = null;
@@ -1353,6 +1362,7 @@ export class ACPAgentClient implements AgentClient {
       return {
         models: this.modelTransformer ? this.modelTransformer(models) : models,
         modes: modeInfo.modes,
+        currentModeId: modeInfo.currentModeId,
       };
     } finally {
       context?.signal.removeEventListener("abort", handleAbort);

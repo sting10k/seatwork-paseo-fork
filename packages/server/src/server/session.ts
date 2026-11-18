@@ -3963,6 +3963,14 @@ export class Session {
         return this.providerCatalogSession.handleRefreshProvidersSnapshotRequest(msg);
       case "provider_diagnostic_request":
         return this.providerCatalogSession.handleProviderDiagnosticRequest(msg);
+      case "provider.acp_probe.request": {
+        const { type: _type, requestId, ...input } = msg;
+        return this.providerSnapshotManager
+          .probeACPProgram(input)
+          .then((answer) =>
+            this.emit({ type: "provider.acp_probe.response", payload: { requestId, ...answer } }),
+          );
+      }
       case "provider.installation.inspect.request":
         return this.providerCatalogSession.handleInspectProviderInstallationRequest(msg);
       case "provider.installation.check_updates.request":
