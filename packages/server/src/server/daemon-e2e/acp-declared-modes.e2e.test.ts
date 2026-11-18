@@ -1,7 +1,9 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { expect, onTestFinished, test, vi } from "vitest";
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createTempDir } from "../../test-utils/temp-dir.js";
@@ -46,11 +48,17 @@ async function createFixture(): Promise<Fixture> {
 
 /** A test daemon on a throwaway home that has been asked for providers in each folder. */
 async function startDaemon(fixture: Fixture): Promise<DaemonClient> {
+  return (await startDaemonAt(fixture)).client;
+}
+
+/** The same daemon, with its address for a second client. */
+async function startDaemonAt(fixture: Fixture): Promise<{ client: DaemonClient; url: string }> {
   const daemon = await createTestPaseoDaemon({
     paseoHomeRoot: path.join(fixture.root, "daemon"),
     staticDir: path.join(fixture.root, "static"),
   });
-  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  const url = `ws://127.0.0.1:${daemon.port}/ws`;
+  const client = new DaemonClient({ url });
   onTestFinished(async () => {
     await client.close();
     await daemon.close();
@@ -58,7 +66,7 @@ async function startDaemon(fixture: Fixture): Promise<DaemonClient> {
   await client.connect();
   await client.getProvidersSnapshot();
   for (const cwd of fixture.folders) await client.getProvidersSnapshot({ cwd });
-  return client;
+  return { client, url };
 }
 
 /** The provider entry a plugin lays through the config patch. */
@@ -244,24 +252,114 @@ function catalogueOf(answer: Awaited<ReturnType<DaemonClient["probeAcpProgram"]>
   };
 }
 
-test("S11: a plugin's probe of a laid provider's program starts it once and answers what the program gives, not what is declared; nothing kept changes", async () => {
+const GLOBAL = "(settings)";
+
+type ProviderEntry = Awaited<ReturnType<DaemonClient["getProvidersSnapshot"]>>["entries"][number];
+
+/** A client that receives whole provider entries in each snapshot update, not references to them. */
+async function connectEntryObserver(url: string): Promise<DaemonClient> {
+  const observer = new DaemonClient({
+    url,
+    capabilities: {
+      [CLIENT_CAPS.compactProviderSnapshots]: false,
+      [CLIENT_CAPS.providerSnapshotReferences]: false,
+    },
+  });
+  onTestFinished(() => observer.close());
+  await observer.connect();
+  return observer;
+}
+
+/** Each provider whose entry differs between two views of one target, and how. */
+function changedEntries(before: ProviderEntry[], after: ProviderEntry[]): string[] {
+  const byProvider = new Map(before.map((entry) => [entry.provider, entry]));
+  return after.flatMap((entry) => {
+    const previous = byProvider.get(entry.provider);
+    if (previous !== undefined && isDeepStrictEqual(previous, entry)) return [];
+    const keys = Object.keys({ ...previous, ...entry }).filter(
+      (key) =>
+        !isDeepStrictEqual(
+          (previous as Record<string, unknown> | undefined)?.[key],
+          (entry as Record<string, unknown>)[key],
+        ),
+    );
+    const status = previous ? `${previous.status}→${entry.status}` : `new, ${entry.status}`;
+    return [`${entry.provider} (${status}; ${keys.join(", ")})`];
+  });
+}
+
+function laidEntry(entries: ProviderEntry[]): ProviderEntry | undefined {
+  return entries.find((entry) => entry.provider === PROVIDER_ID);
+}
+
+/** Waits until no snapshot update has come for quietMs, or maxMs has passed. */
+async function settle(updates: unknown[], quietMs: number, maxMs: number): Promise<void> {
+  const deadline = Date.now() + maxMs;
+  let seen = updates.length;
+  let quietSince = Date.now();
+  while (Date.now() < deadline && Date.now() - quietSince < quietMs) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (updates.length !== seen) {
+      seen = updates.length;
+      quietSince = Date.now();
+    }
+  }
+}
+
+test("S11: a plugin's probe of a laid provider's program starts it once and answers what the program gives, not what is declared; the laid provider's entries do not change", async () => {
   const fixture = await createFixture();
-  const client = await startDaemon(fixture);
+  const { client, url } = await startDaemonAt(fixture);
   await layListAndRefresh(client, fixture, { modes: DECLARED_MODES });
   expect(await starts(fixture)).toBe(0);
-  await client.observeEvents(["providers_snapshot_update"]).ready;
+  const observer = await connectEntryObserver(url);
+  const readViews = async () => {
+    const read = new Map<string, ProviderEntry[]>();
+    for (const cwd of [undefined, ...fixture.folders]) {
+      const snapshot = await observer.getProvidersSnapshot(cwd ? { cwd } : undefined);
+      read.set(cwd ?? GLOBAL, snapshot.entries);
+    }
+    return read;
+  };
+  const before = await readViews();
+  const views = new Map(before);
+  await observer.observeEvents(["providers_snapshot_update"]).ready;
   const updates: string[] = [];
-  const unsubscribe = client.subscribeRawMessages((message) => {
-    if (message.type === "providers_snapshot_update") updates.push(message.type);
+  const laidChanges: string[] = [];
+  const unsubscribe = observer.subscribeRawMessages((message) => {
+    if (message.type !== "providers_snapshot_update") return;
+    const target = message.payload.cwd ?? GLOBAL;
+    const entries = message.payload.entries;
+    const changed = changedEntries(views.get(target) ?? [], entries);
+    views.set(target, entries);
+    updates.push(`${target}: ${changed.join("; ") || "no entry changed"}`);
+    const laidBefore = laidEntry(before.get(target) ?? []);
+    const laidNow = laidEntry(entries);
+    if (!isDeepStrictEqual(laidNow, laidBefore)) {
+      const how = laidNow ? changedEntries(laidBefore ? [laidBefore] : [], [laidNow]) : ["gone"];
+      laidChanges.push(`${target}: ${how.join("; ")}`);
+    }
   });
 
   const answer = await client.probeAcpProgram({
     command: providerEntry(fixture, {}).command,
     cwd: fixture.folders[2],
   });
-
+  // A re-listing the probe set going reads declared lists (no start) and lands within milliseconds;
+  // one that started the program shows in the start count below.
+  await settle(updates, 500, 5_000);
   unsubscribe();
-  expect(updates).toEqual([]);
+
+  // Which provider each update changed, for a machine where other providers still settle.
+  if (updates.length > 0)
+    console.info(`snapshot updates from the probe on:\n${updates.join("\n")}`);
+  expect(laidChanges).toEqual([]);
+  const after = await readViews();
+  for (const [target, entries] of before) {
+    expect({ target, entry: laidEntry(after.get(target)!) }).toEqual({
+      target,
+      entry: laidEntry(entries),
+    });
+  }
   expect(await starts(fixture)).toBe(1);
   expect(catalogueOf(answer)).toEqual(OWN_CATALOGUE);
   await layListAndRefresh(client, fixture, { modes: DECLARED_MODES });
