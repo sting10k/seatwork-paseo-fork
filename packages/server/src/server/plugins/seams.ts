@@ -10,4 +10,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "S6", // an agent stays running while its background work runs; agent.finish.after reports each finish once
   "S7", // agent tool alwaysLoad lists a tool eagerly, on Codex too; on Codex, preapproved runs it without an approval prompt
   "S8", // Codex provider options take features.goals
+  "S10", // a custom ACP provider's options: systemPromptMeta
 ];

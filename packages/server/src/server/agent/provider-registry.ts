@@ -37,6 +37,8 @@ import { CodexAppServerAgentClient } from "./providers/codex-app-server-agent.js
 import { CopilotACPAgentClient } from "./providers/copilot-acp-agent.js";
 import { CursorACPAgentClient } from "./providers/cursor-acp-agent.js";
 import { GenericACPAgentClient } from "./providers/generic-acp-agent.js";
+import { ACPAgentClient } from "./providers/acp-agent.js";
+import { checkACPSessionOptions } from "./providers/acp-session-options.js";
 import { KimiACPAgentClient } from "./providers/kimi-acp-agent.js";
 import { KiroACPAgentClient } from "./providers/kiro-acp-agent.js";
 import { OpenCodeRuntimeClient } from "./providers/opencode/runtime-client.js";
@@ -519,10 +521,15 @@ function wrapClientProvider(
   const archiveNativeSession = inner.archiveNativeSession?.bind(inner);
   const unarchiveNativeSession = inner.unarchiveNativeSession?.bind(inner);
   const configuredModelIds = [...profileModels, ...additionalModels].map((model) => model.id);
+  // S10: an ACP agent's options are checked where the provider's own id is known.
+  const checkedACPOptions = (options: ProviderOptions | undefined) =>
+    inner instanceof ACPAgentClient ? checkACPSessionOptions(provider, options) : options;
   // Converted where it is used, so a malformed configured default fails the call that reads it
   // rather than the registry that holds every provider.
   const configuredDefaults = () =>
-    convertLegacyOptions({ provider: inner.provider, options: configuredOptions });
+    checkedACPOptions(
+      convertLegacyOptions({ provider: inner.provider, options: configuredOptions }),
+    );
   const withDefaults = (own: ProviderOptions | undefined) =>
     mergeProviderOptions(configuredDefaults(), own);
 
@@ -542,7 +549,7 @@ function wrapClientProvider(
           {
             ...config,
             provider: inner.provider,
-            providerOptions: withDefaults(config.providerOptions),
+            providerOptions: checkedACPOptions(withDefaults(config.providerOptions)),
           },
           launchContext,
           { ...options, configuredModelIds },
