@@ -4,8 +4,13 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Base: upstream `v0.16.1`. `S1` to `S10` are branch `seatwork-016`, tagged `v0.16.1-sw.1`; `S11` is
-two commits above it on branch `seam/acp-declared-modes`. Hook names are upstream's
+Every seam of this list is on branch `seatwork-016`. Git says the rest:
+`git describe --tags --abbrev=0 --exclude='*-*' seatwork-016` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..seatwork-016` lists the stack, a commit per seam (`S11` has
+three) beside the carried fixes and the test and document commits; `git tag --points-at seatwork-016`
+names the release at its tip, and `git tag --contains <a seam's commit>` every release that carries
+that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
+where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
 `server.on`/`server.before` still reach the same hooks, the fork's `agent.finished` included.
 
@@ -104,38 +109,12 @@ Plugins get a turn id that is unique for the agent's whole life, what the turn d
 a turn end for every turn they saw start, including one cut by a runtime close or a daemon that
 stopped without closing it.
 
-```ts
-"agent.turn.before": { agent; turnId: string | null; turn: PluginTurn };
-"agent.turn.after": {
-  agent; turnId: string | null; outcome: PluginTurnOutcome;
-  turn: PluginTurn & { endedAt: string };
-  result: PluginTurnResult | null; // null: the daemon holds none of the turn (restart, or ended before it started)
-};
-
-type PluginTurnOutcome =
-  | { kind: "completed" }
-  | { kind: "failed"; error: { message: string; code?: string } }
-  | { kind: "canceled"; reason: string; cause?: PluginTurnCutCause }; // cause: only on a daemon cut
-const PLUGIN_TURN_CUT_CAUSE = {     // runtime value, exported from @getpaseo/plugin/server
-  agentClosed: "agent_closed", agentReloaded: "agent_reloaded",
-  turnSuperseded: "turn_superseded", daemonRestarted: "daemon_restarted",
-} as const;
-
-interface PluginTurn { id: string; startedAt: string } // id = `${providerTurnId}@${startedAt}`
-interface PluginTurnItem { item: AgentTimelineItem; timestamp: string; seqStart: number; seqEnd: number }
-type PluginPromptSource =
-  | { kind: "person" }
-  | { kind: "plugin"; pluginId: string }
-  | { kind: "agent"; agentId: string; event: AgentMessage["event"] };
-interface PluginTurnPrompt { text: string; messageId: string | null; source: PluginPromptSource; timestamp: string }
-interface PluginTurnResult {
-  finalText: string | null;     // last assistant message, without Codex's "\n\n---\n\n" opener
-  prompts: PluginTurnPrompt[];  // latest 20
-  items: PluginTurnItem[];      // the turn's latest projected entries: ≤ 100, ≤ ~256 KB
-  omittedItems: number;
-  rows: { epoch: string; startSeq: number; endSeq: number } | null; // page the whole turn with timeline.refetch
-}
-```
+The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`, `PluginTurn`,
+`PluginTurnOutcome`, `PLUGIN_TURN_CUT_CAUSE`, `PluginTurnResult` and the types it holds, in
+`packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
+"Turns and finishes on the Seatwork fork". The result's bounds are the constants at the head of
+`packages/server/src/server/plugins/lifecycle/turns.ts` (`RESULT_ITEMS`, `RESULT_CHARS`,
+`TURN_PROMPTS`), which also builds `turn.id` and `finalText`.
 
 - A turn the daemon cuts ends with `outcome: { kind: "canceled", reason, cause }`. `cause` is
   `agent_closed` (the runtime closes, as at daemon shutdown, with the turn still running),
@@ -149,8 +128,8 @@ interface PluginTurnResult {
 - A tool call item in `items` whose command failed carries its exit code in `detail.exitCode`: from
   the provider, else read from Claude's "Exit code N" failure text. App timelines are unchanged.
 - A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
-  from a `plugin:<id>` client notes its `messageId` (the latest 256). A text a plugin delivers
-  through S3 is a `plugin` prompt with its delivery `messageId`.
+  from a `plugin:<id>` client notes its `messageId` (the latest `PLUGIN_PROMPTS`, `turns.ts`). A text
+  a plugin delivers through S3 is a `plugin` prompt with its delivery `messageId`.
 
 - **`timeline`.** Upstream 0.16.0 took the deprecated `timeline` field out of `agent.turn.after`'s
   type, and S1 does not add it back. The daemon's runtime still adds `timeline: []` to every
@@ -171,11 +150,10 @@ and with S3 `plugins/turn-deliveries.e2e.test.ts`.
 
 ## S2: reload an agent's system prompt
 
-```ts
-handle.reload({ systemPrompt: string, requestId?: string }): Promise<{
-  appliedTo: "live_session" | "stored_agent";
-}>; // rejects with PaseoAgentReloadError { agentId, code: "agent_running" | null }
-```
+A plugin gives an agent a new system prompt, which it keeps, and learns whether a live session or
+only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
+`PaseoAgentReloadOptions`, `PaseoAgentReloadResult` and `PaseoAgentReloadError`, in
+`packages/client/src/index.ts`.
 
 - An open, idle agent: its session is closed and resumed with the new prompt. Agent id, provider
   session and timeline stay. Answers `live_session`.
@@ -189,8 +167,9 @@ handle.reload({ systemPrompt: string, requestId?: string }): Promise<{
   the provider sends a system prompt when it opens the session again. Upstream's ACP provider sends
   none; S10's `systemPromptMeta` makes it send one (see S10).
 
-Wire: `agent.reload.request { agentId, systemPrompt }` →
-`agent.reload.response { appliedTo | null, code | null, error | null }`, permission `workspace.write`.
+Wire: `agent.reload.request` → `agent.reload.response` (`AgentReloadRequestMessageSchema`,
+`AgentReloadResponseMessageSchema` in `packages/protocol/src/messages.ts`), permission
+`workspace.write`.
 
 **Why upstream does not give it.** Upstream's `reload({ requestId })` refreshes a session with the
 config it has and cancels a running turn; nothing changes a live agent's system prompt.
@@ -205,15 +184,10 @@ config it has and cancels a running turn; nothing changes a live agent's system 
 A plugin hands the daemon a text for an agent and says when it lands. The daemon keeps it until
 then, so the plugin neither polls the agent's state nor steers a running turn.
 
-```ts
-// @getpaseo/client, on the agent ref (agents.ref(id))
-deliver(text: string, options: { when: "idle" | "now"; messageId?: string }): Promise<{
-  messageId: string;
-  status: "dispatched" | "queued";
-}>; // refused: PaseoAgentDeliveryError { agentId, code: AgentDeliveryRefusal | null }
-type AgentDeliveryRefusal =
-  | "agent_not_found" | "agent_archived" | "agent_internal" | "queue_full" | "text_too_long";
-```
+The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDeliveryError` in
+`packages/client/src/index.ts`, `AgentDeliveryOptions` and `AgentDeliveryReceipt` in
+`packages/client/src/daemon-client.ts`, and the refusal codes, `AgentDeliveryRefusal`, in
+`packages/protocol/src/agent-delivery.ts`.
 
 - `idle` starts a turn when the agent is at rest; while a turn runs it waits for the turn to end and
   then starts its own. It never steers. Several waiting `idle` texts of one plugin go in one turn,
@@ -221,11 +195,12 @@ type AgentDeliveryRefusal =
 - `now` interrupts the running turn (a stop order) and starts a turn with the text.
 - The agent reads the text verbatim, as upstream's plugin `send` gives it. The sender is the
   plugin: the daemon takes its id from the plugin's session, never from the request.
-- Bounds: at most 50 waiting texts per agent and 32,000 characters per text. A text for an archived
-  or missing agent is refused, and archiving an agent drops its queue. A plugin reads a refusal by
-  its `code`.
-- A repeated `messageId` starts no turn and gets the first delivery's status back; the last 50
-  dispatched ids per agent are kept beside the waiting texts.
+- Bounds: waiting texts per agent and characters per text, `PLUGIN_DELIVERY_LIMITS` in
+  `agent/plugin-delivery/index.ts`. A text for an archived or missing agent is refused, and
+  archiving an agent drops its queue. A plugin reads a refusal by its `code`.
+- A repeated `messageId` starts no turn and gets the first delivery's status back; the last
+  dispatched ids per agent (`PLUGIN_DELIVERY_LIMITS.dispatchedPerAgent`) are kept beside the waiting
+  texts.
 - Waiting texts are kept in `$PASEO_HOME/plugin-deliveries.json` and survive a restart; a text
   leaves the file when a turn carrying it has started. No expiry and no withdrawal.
 
@@ -240,28 +215,20 @@ test stubs (`test-utils/session-stubs.ts`, `session.test.ts`, `session.workspace
 `session.workspace-resolution-invariants.test.ts`, `session.workspaces.test.ts`,
 `snapshot-mutation-ownership.test.ts`, `wire-compat.test.ts`). New:
 `packages/protocol/src/agent-delivery.ts`, `agent/plugin-delivery/index.ts`,
-`agent/plugin-delivery/store.ts`, `plugins/delivery.e2e.test.ts`.
+`agent/plugin-delivery/store.ts`, `plugins/delivery.e2e.test.ts` and, with S1,
+`plugins/turn-deliveries.e2e.test.ts`.
 
 ## S4: a plugin acts outside hooks
 
-```ts
-interface PluginServerContext {
-  paseo: PaseoApi; // the plugin's own connected client, the one hooks and handlers get
-  seams: readonly string[];
-}
-handle.update({ name?: string, labels?: Record<string, string> }): Promise<void>;
-handle.delete(): Promise<void>; // the agent and its stored records, as `paseo delete`
-paseo.projects.remove(projectId, requestId?): Promise<{ removedWorkspaceIds: string[] }>;
-paseo.schedules.list(): Promise<PaseoSchedule[]>; // heartbeats included
-paseo.schedules.delete(scheduleId): Promise<void>;
-```
+A plugin gets its client and the seam list from its start, and the agent, project and schedule
+calls it needs there. The contract: `PluginServerContext` (`paseo`, the plugin's own client, the one
+hooks and handlers get; `seams`) in `packages/plugin/src/server/contracts.ts`;
+`PaseoAgentHandle.update` (`PaseoAgentUpdateOptions`) and `.delete`, `PaseoProjectActions.remove`,
+and `PaseoScheduleActions` (heartbeats included) in `packages/client/src/index.ts`.
 
 - `update` sets the name and adds labels as given.
 - `delete` sends `delete_agent_request`: the agent is closed, its record removed and its timeline
   dropped, archived or not.
-
-A plugin gets its client and the seam list from its start, and the agent, project and schedule
-calls it needs there.
 
 **Why upstream does not give it.** Upstream gives a plugin its client only inside hooks and
 handlers, and its SDK has no agent update or delete, project removal or schedule list.
@@ -273,22 +240,12 @@ handlers, and its SDK has no agent update or delete, project removal or schedule
 
 ## S5: the create hook knows the new agent; an opening keeps env
 
-```ts
-interface PluginAgentCreateRequest {
-  agentId: string; // the id the new agent will have
-  parentAgentId: string | null; // the agent creating it, from the paseo.parent-agent-id label
-  labels: Record<string, string>;
-  config: AgentSessionConfig;
-  env?: Record<string, string>;
-  metadata?: Record<string, JsonValue>; // upstream's
-  notifyOnFinish: boolean; // whether the creating agent hears when this one finishes
-  finishReportedBy?: string; // who reports the finish instead: a display name, 1-64 chars
-  promptSource?: "full" | "id"; // how the first prompt names its creator; "full" by default
-}
-interface PluginSessionOpenRequest {
-  /* as upstream */ persistEnv?: string[]; // keys of env Paseo keeps
-}
-```
+`agent.create.before` sees the new agent's id, its creator (from the `paseo.parent-agent-id` label),
+its labels and whether its creator hears of its finish, and may settle that notice and how the first
+prompt names the creator; `agent.open.before` may name keys of its env that Paseo keeps. The
+contract: `PluginAgentCreateRequest` and `PluginSessionOpenRequest` (`persistEnv`) in
+`packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
+the Seatwork fork's paragraph under "Hooks" and the field table of "agent.open.before".
 
 - A hook's result follows upstream's rule for these hooks: a field it leaves out is unchanged. A
   result may be the whole request with its changes, or only the fields it sets; the next hook and
@@ -325,17 +282,11 @@ and under `packages/server/src/server`: `plugins/lifecycle/index.ts` (the create
 A turn that ends with Claude's background shells, Monitors, sub-agents or workflows still running
 leaves the agent `running`, and plugins get one `agent.finish.after` when it is at rest.
 
-```ts
-"agent.finish.after": { agent: PluginHookAgent; outcome: PluginFinishOutcome }; // legacy name agent.finished
-type PluginFinishOutcome =
-  | { kind: "idle" }
-  | { kind: "stopped" } // a person's Stop
-  | { kind: "error"; error: { message: string } };
-
-// the daemon's session contract (agent/agent-sdk-types.ts)
-interface AgentSession { hasPendingBackgroundWork?(): boolean } // absent: never pending
-type AgentStreamEvent = /* … */ | { type: "background_work_settled"; provider: AgentProvider };
-```
+The contract: `PluginHookEvents["agent.finish.after"]` (legacy name `agent.finished`) and
+`PluginFinishOutcome` in `packages/plugin/src/server/lifecycle.ts`; for a plugin's author,
+`public-docs/plugins/hooks.md`, "agent.finish.after". The daemon's side: `AgentSession`'s optional
+`hasPendingBackgroundWork()` (absent: never pending) and `AgentStreamEvent`'s
+`background_work_settled`, in `packages/server/src/server/agent/agent-sdk-types.ts`.
 
 - **The hold.** Where the manager would make an agent idle after a turn, it keeps it `running`
   while `hasPendingBackgroundWork()` is true (`agent/finish-hold.ts`). So everything that means done
@@ -397,12 +348,10 @@ reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 
 ## S7: an agent tool may load up front, and on Codex run without approval
 
-```ts
-interface AgentToolDefinition {
-  /* … */ alwaysLoad?: boolean;
-  preapproved?: boolean;
-}
-```
+A plugin's agent tool may be marked to load up front and, on Codex, to run without asking. The
+contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
+`packages/plugin/src/server/agent-tools.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
+"Attach tools to agents".
 
 - **`alwaysLoad`.** The tool is listed on Paseo's MCP server with `_meta["anthropic/alwaysLoad"]`,
   so Claude Code loads it up front instead of deferring it behind its tool search, while Paseo's
@@ -459,10 +408,10 @@ change. The test that lists every kind (`satisfies Record<SDKAssistantMessageErr
 type-checked: the server's typecheck leaves test files out, so its list is read against `sdk.d.ts` at
 each SDK change.
 
-```ts
-// agent.turn.after, for a turn Claude Code ended on an API error
-outcome: { kind: "failed"; error: { message: string; code?: string } } // code: the kind, else upstream's
-```
+The contract is S1's `PluginTurnOutcome` (`packages/plugin/src/server/lifecycle.ts`): a turn Claude
+Code ended on an API error has `outcome.kind` `failed` and the kind as `outcome.error.code`, else
+upstream's code; for a plugin's author, `public-docs/plugins/hooks.md`, the Seatwork fork's
+paragraph under "Hooks".
 
 - The kind comes from the last main-thread assistant frame before the result, as Claude Code's own
   result does: Claude Code sets the result's `is_error` and error text from its last main-thread
@@ -489,8 +438,9 @@ refused account or a passing fault by its words. Texts read differently by words
 import, a field, one call where each main-thread frame is read, and, where upstream builds the
 failed turn, the kind taken and laid on it; the logic is in `api-error-kind.ts`.
 
-**Upstream files:** `agent/providers/claude/agent.ts`, `plugins/agent-finished.e2e.test.ts` (with S6).
-New: `agent/providers/claude/api-error-kind.ts`, `agent/providers/claude/agent.api-error-kind.test.ts`.
+**Upstream files:** `agent/providers/claude/agent.ts`, `plugins/agent-finished.e2e.test.ts` (with S6);
+`public-docs/plugins/hooks.md`. New: `agent/providers/claude/api-error-kind.ts`,
+`agent/providers/claude/agent.api-error-kind.test.ts`.
 
 ## S10: a custom ACP provider's session options
 
@@ -500,28 +450,9 @@ An ACP provider may set four more keys in its `options` (or the older `params`),
 provider that extends one of them, because the registry hands every provider's configured options to
 its sessions. They serve any ACP agent; Paseo's code names none.
 
-```ts
-systemPromptMeta?: string; // a dotted path of non-empty keys in a session request's `_meta`
-sessionMeta?: Record<string, unknown>; // merged into that `_meta`
-failOnStopReasons?: string[]; // stop reasons that fail the turn; "cancelled" is refused
-additionalDirectories?: string[]; // absolute paths, the session's additional workspace roots
-```
-
-```json
-"providers": {
-  "example-acp": {
-    "extends": "acp",
-    "label": "Example ACP agent",
-    "command": ["example-agent", "--acp"],
-    "options": {
-      "systemPromptMeta": "example.systemPrompt",
-      "sessionMeta": { "example": { "disabledTools": ["run_workflow"] } },
-      "failOnStopReasons": ["refusal"],
-      "additionalDirectories": ["/srv/agent-folders/reviewer"]
-    }
-  }
-}
-```
+The keys and what each accepts: `ACPSessionOptionsShape` in
+`packages/server/src/server/agent/providers/acp-session-options.ts`, which `acp-options.ts` takes
+into the ACP options schema. They go under a provider entry's `options`, as upstream's do.
 
 - `systemPromptMeta`: the agent's system prompt goes at that path in the `_meta` of the agent's
   `session/new`, `session/load` and `session/resume`, composed as other providers compose it: the
@@ -557,17 +488,10 @@ additionalDirectories?: string[]; // absolute paths, the session's additional wo
   The SDK this tree pins (0.17.1) predates the field: its client sends the key as given and its
   agent side keeps it (`looseObject`); its types do not name it.
 
-```ts
-// agent.turn.after, for a turn that ended on a listed stop reason
-outcome: {
-  kind: "failed";
-  error: {
-    message: string;
-    code: "acp.refusal";
-  }
-}
-// agent.finish.after: { kind: "error", error: { message } }, no code, as for any failed turn
-```
+A turn that ended on a listed stop reason reaches plugins in S1's `PluginTurnOutcome` as `failed`
+with `code` `acp.<stopReason>`, and its `agent.finish.after` as `{ kind: "error" }` with no code, as
+for any failed turn (S6's `PluginFinishOutcome`; both in `packages/plugin/src/server/lifecycle.ts`;
+for a plugin's author, `public-docs/plugins/hooks.md`, the Seatwork fork's paragraph under "Hooks").
 
 - With none of the four set, every request is upstream's to the byte (no `_meta` and no
   `additionalDirectories` key) and every stop reason takes upstream's path. Upstream's ACP tests
@@ -609,25 +533,9 @@ A provider that `extends: "acp"` may give its modes in its config, beside `model
 its catalogue is what the config says, and nothing of a lay, a listing, a warm-up or a refresh starts
 its program, however many folders the daemon knows. Paseo's code names no agent.
 
-```ts
-// ProviderOverrideSchema (packages/protocol/src/provider-config.ts), beside models
-modes?: Array<{ id: string; label: string; description?: string; isDefault?: boolean }>; // id, label non-empty
-```
-
-```json
-"providers": {
-  "example-acp": {
-    "extends": "acp",
-    "label": "Example ACP agent",
-    "command": ["example-agent", "--acp"],
-    "models": [{ "id": "example-large", "label": "Example large", "isDefault": true }],
-    "modes": [
-      { "id": "careful", "label": "Careful", "description": "asks before it edits" },
-      { "id": "free", "label": "Free", "isDefault": true }
-    ]
-  }
-}
-```
+The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSchema`, in
+`packages/protocol/src/provider-config.ts`; for a provider's author, `public-docs/custom-providers.md`,
+"ACP providers".
 
 - **What upstream does.** A provider whose config gives replacement `models` skips model discovery,
   but a provider with no static modes still has its catalogue made by the client's `fetchCatalog`
@@ -676,18 +584,11 @@ modes?: Array<{ id: string; label: string; description?: string; isDefault?: boo
 
 **A plugin's listing of an ACP program.** With its lists declared, a provider is never started to
 list them, so a plugin learns what an agent offers today only by asking for it. One call starts an
-ACP program once and answers what one session of it gives:
-
-```ts
-const answer = await paseo.providers.probeAcp({
-  command: ["example-agent", "--acp"], // program and arguments, as a provider entry gives them
-  env: { EXAMPLE_HOME: "/home/me/.example" }, // optional, over the daemon's environment
-  cwd: "/home/me/project", // optional, absolute; the daemon's home folder when absent
-  options: {}, // optional, a custom ACP provider's session options (S10), checked as a create checks them
-});
-// answer: { requestId, models: AgentModelDefinition[], modes: AgentMode[], defaultModeId: string | null,
-//           code: "invalid_input" | "program_not_found" | "timed_out" | "failed" | null, error: string | null }
-```
+ACP program once and answers what one session of it gives. The contract:
+`PaseoProviderActions.probeAcp` with `PaseoAcpProbeInput` and `PaseoAcpProbeResult` in `packages/client/src/index.ts`, from
+`ProviderAcpProbeRequestMessageSchema` and `ProviderAcpProbeResponseMessageSchema` in
+`packages/protocol/src/messages.ts` (`env` goes over the daemon's environment; `options` are S10's);
+for a plugin's author, `public-docs/sdk/reference.md`, its row.
 
 - **What it does.** The ACP client's own catalogue read, as `fetchCatalog` makes it: the program
   started once, `initialize`, one `session/new` in the folder, the session's models and modes read,
@@ -701,9 +602,10 @@ const answer = await paseo.providers.probeAcp({
   what S11 exists to stop. What any provider's config declares does not change the answer.
 - **It keeps nothing.** No catalogue of the snapshot manager is read, written or dropped, no
   `providers_snapshot_update` is sent, the config is not touched.
-- **Bounds.** The limit is the daemon's catalogue refresh limit (`catalogRefreshTimeoutMs`, default
-  120 s, env `PASEO_PROVIDER_REFRESH_TIMEOUT_MS`). The program is ended on every path: the answer,
-  a refusal, the limit. One probe runs at a time in a daemon; a second call waits for the first to
+- **Bounds.** The limit is the daemon's catalogue refresh limit (`catalogRefreshTimeoutMs`; its
+  default and its environment variable are `DEFAULT_REFRESH_TIMEOUT_MS` and
+  `PROVIDER_REFRESH_DEADLINE_ENV` in `agent/provider-snapshot-manager.ts`). The program is ended on
+  every path: the answer, a refusal, the limit. One probe runs at a time in a daemon; a second call waits for the first to
   end, then has its own limit.
 - **Failures come back in the answer**, with empty lists: `invalid_input` (no program, a folder not
   absolute, options a create would refuse), `program_not_found` (the command not found; nothing started),
@@ -724,7 +626,9 @@ that catalogue.
 `packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, the
 declared modes and default set where a custom ACP provider is built, and the static-modes path
 reading them); `docs/custom-providers.md` (a row of the field table) and
-`public-docs/custom-providers.md` (a paragraph under "ACP providers"). For the listing:
+`public-docs/custom-providers.md` (a paragraph under "ACP providers");
+`packages/website/public/schemas/paseo.config.v1.json` (the entry in the published config schema).
+For the listing:
 `packages/protocol/src/messages.ts` (the request and response and their types, in the session's
 unions); `packages/client/src/daemon-client.ts` and `packages/client/src/index.ts` (the call and
 `paseo.providers.probeAcp`); `packages/server/src/server/session.ts` (one case of the provider
