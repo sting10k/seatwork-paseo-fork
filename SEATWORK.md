@@ -7,9 +7,9 @@ touches and why upstream alone does not give it.
 Every seam of this list is on branch `seatwork-016`. Git says the rest:
 `git describe --tags --abbrev=0 --exclude='*-*' seatwork-016` prints the upstream tag it sits on;
 `git log --oneline --reverse <that tag>..seatwork-016` lists the stack, a commit per seam (`S11` has
-three) beside the carried fixes and the test and document commits; `git tag --points-at seatwork-016`
-names the release at its tip, and `git tag --contains <a seam's commit>` every release that carries
-that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
+three) beside the carried fixes and the test and document commits;
+`git describe --tags --abbrev=0 seatwork-016` names the newest release on it, and
+`git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
 `server.on`/`server.before` still reach the same hooks, the fork's `agent.finished` included.
