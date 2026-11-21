@@ -198,6 +198,8 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
 - Bounds: waiting texts per agent and characters per text, `PLUGIN_DELIVERY_LIMITS` in
   `agent/plugin-delivery/index.ts`. A text for an archived or missing agent is refused, and
   archiving an agent drops its queue. A plugin reads a refusal by its `code`.
+  The bound of characters per text also caps the waiting texts one turn joins (`fitted`, not
+  counting the blank lines between them); the text that would pass it waits for the turn after.
 - A repeated `messageId` starts no turn and gets the first delivery's status back; the last
   dispatched ids per agent (`PLUGIN_DELIVERY_LIMITS.dispatchedPerAgent`) are kept beside the waiting
   texts.
