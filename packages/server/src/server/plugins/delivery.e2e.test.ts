@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
-import type { AgentPromptInput } from "../agent/agent-sdk-types.js";
+import { AgentTurnStartCanceledError, type AgentPromptInput } from "../agent/agent-sdk-types.js";
 import { PLUGIN_DELIVERY_LIMITS } from "../agent/plugin-delivery/index.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
@@ -69,19 +69,51 @@ function promptText(prompt: AgentPromptInput): string {
   return prompt.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 }
 
-/** A daemon whose fake provider records every prompt that starts a turn; "HOLD" turns wait for release. */
-async function startRoom(options: { paseoHomeRoot?: string } = {}) {
+/** A daemon whose fake provider records every prompt that starts a turn; "HOLD" turns wait for release, and a "SLOW" turn starts only at its release, or never when it is interrupted first; `slowStartBegins` resolves when the first "SLOW" start begins. */
+async function startRoom(options: { paseoHomeRoot?: string; steers?: string[] } = {}) {
   const prompts: string[] = [];
   let release!: () => void;
   let held = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let releaseSlowStart!: () => void;
+  const slowStart = new Promise<void>((resolve) => {
+    releaseSlowStart = resolve;
+  });
+  const slowStarting: string[] = [];
+  let slowStartBegan!: () => void;
+  const slowStartBegins = new Promise<void>((resolve) => {
+    slowStartBegan = resolve;
+  });
+  let cutSlowStart: ((error: AgentTurnStartCanceledError) => void) | null = null;
   const daemon = await createTestPaseoDaemon({
     ...(options.paseoHomeRoot ? { paseoHomeRoot: options.paseoHomeRoot, cleanup: false } : {}),
     agentClients: createTestAgentClients({
+      beforeStartTurn: async (prompt) => {
+        if (!promptText(prompt).includes("SLOW")) return;
+        slowStarting.push(promptText(prompt));
+        slowStartBegan();
+        await new Promise<void>((resolve, reject) => {
+          cutSlowStart = reject;
+          void slowStart.then(resolve);
+        });
+      },
       onStartTurn: (prompt) => prompts.push(promptText(prompt)),
       beforeTurnComplete: (prompt) =>
         promptText(prompt).includes("HOLD") ? held : Promise.resolve(),
+      onInterrupt: () => {
+        cutSlowStart?.(new AgentTurnStartCanceledError());
+        cutSlowStart = null;
+        if (options.steers) release();
+      },
+      ...(options.steers
+        ? {
+            steerActiveTurn: async (prompt: AgentPromptInput) => {
+              options.steers!.push(promptText(prompt));
+              return { status: "accepted" as const };
+            },
+          }
+        : {}),
     }),
   });
   const client = new DaemonClient({
@@ -94,6 +126,9 @@ async function startRoom(options: { paseoHomeRoot?: string } = {}) {
     daemon,
     client,
     prompts,
+    slowStarting,
+    slowStartBegins,
+    releaseSlowStart,
     releaseHeldTurn() {
       release();
       held = new Promise<void>((resolve) => {
@@ -189,6 +224,89 @@ test("a now delivery interrupts a turn that waits on a permission", async () => 
     expect(room.prompts).toEqual(["Run rm -f permission.txt", MAIL]);
   } finally {
     room.releaseHeldTurn();
+    await room.close();
+  }
+}, 60_000);
+
+test("a now delivery cuts a running turn whose provider takes steers, and starts its own turn", async () => {
+  const steers: string[] = [];
+  const room = await startRoom({ steers });
+  try {
+    await installPlugin(room.client);
+    const agentId = await createIdleAgent(room.daemon, room.client);
+    await room.client.sendMessage(agentId, "HOLD this turn");
+    await expect.poll(() => lifecycleOf(room.daemon, agentId)).toBe("running");
+
+    await expect(room.deliver({ agentId, text: MAIL, when: "now" })).resolves.toMatchObject({
+      status: "dispatched",
+    });
+    expect(room.prompts).toEqual(["HOLD this turn", MAIL]);
+    expect(steers).toEqual([]);
+  } finally {
+    room.releaseHeldTurn();
+    await room.close();
+  }
+}, 60_000);
+
+test("a now delivery reaches the agent bare and before an outside agent's waiting message, which follows in a turn of its own", async () => {
+  const steers: string[] = [];
+  const room = await startRoom({ steers });
+  try {
+    await installPlugin(room.client);
+    const agentId = await createIdleAgent(room.daemon, room.client);
+    const sender = await createIdleAgent(room.daemon, room.client);
+    await room.client.sendMessage(agentId, "HOLD this turn");
+    await expect.poll(() => lifecycleOf(room.daemon, agentId)).toBe("running");
+    await expect(
+      room.client.sendMessage(agentId, "A note from another agent", {
+        sourceAgentId: sender,
+        activeTurnBehavior: "queue",
+      }),
+    ).resolves.toMatchObject({ deliveryStatus: "queued", activeTurnBehavior: "queue" });
+
+    await expect(room.deliver({ agentId, text: MAIL, when: "now" })).resolves.toMatchObject({
+      status: "dispatched",
+    });
+    await expect.poll(() => room.prompts.length, { timeout: 10_000 }).toBe(3);
+    expect(room.prompts[1]).toBe(MAIL);
+    expect(room.prompts[2]).toContain("A note from another agent");
+    expect(room.prompts[2]).not.toContain("npm test");
+    expect(steers).toEqual([]);
+  } finally {
+    room.releaseHeldTurn();
+    await room.close();
+  }
+}, 60_000);
+
+test("a now delivery whose own turn is cut before it starts is refused, and its repeat under the same id reaches the agent once", async () => {
+  const room = await startRoom();
+  try {
+    await installPlugin(room.client);
+    const agentId = await createIdleAgent(room.daemon, room.client);
+    const stop = { agentId, text: "SLOW STOP", when: "now", messageId: "stop-8" } as const;
+
+    const cut = room.deliver(stop);
+    await room.slowStartBegins;
+    expect(room.slowStarting).toEqual(["SLOW STOP"]);
+    await room.client.cancelAgent(agentId);
+    // An error that is no refusal: the plugin may send it again.
+    await expect(cut).resolves.toEqual({ refused: null });
+    room.releaseSlowStart();
+    await expect.poll(() => lifecycleOf(room.daemon, agentId)).toBe("idle");
+    expect(room.prompts).toEqual([]);
+
+    await expect(room.deliver(stop)).resolves.toEqual({
+      messageId: "stop-8",
+      status: "dispatched",
+    });
+    await expect.poll(() => lifecycleOf(room.daemon, agentId)).toBe("idle");
+    await expect(room.deliver(stop)).resolves.toEqual({
+      messageId: "stop-8",
+      status: "dispatched",
+    });
+    expect(room.prompts).toEqual(["SLOW STOP"]);
+  } finally {
+    room.releaseSlowStart();
     await room.close();
   }
 }, 60_000);
