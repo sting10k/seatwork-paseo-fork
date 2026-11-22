@@ -1023,6 +1023,59 @@ test("a text sent now to a turn that started background work replaces it without
     .toEqual([expect.objectContaining({ outcome: { kind: "idle" } })]);
 }, 60_000);
 
+test("a text sent now to a held agent is no Stop: the messages other agents left for it start their turn once it comes to rest", async () => {
+  const room = await startRoom("finish-seam-send-queue-");
+  const agentId = await createHeldAgent(room);
+  const session = room.provider.sessionOf(BACKGROUND_PROMPT);
+  const sender = await room.client.createAgent({
+    provider: "claude",
+    cwd: room.workspace,
+    title: "Sender",
+  });
+  await expect(
+    room.client.sendMessage(agentId, "A note from another agent", {
+      sourceAgentId: sender.id,
+      activeTurnBehavior: "queue",
+    }),
+  ).resolves.toMatchObject({ deliveryStatus: "queued", activeTurnBehavior: "queue" });
+
+  await room.client.invokePluginRpc(PLUGIN_ID, "deliver", {
+    agentId,
+    text: "Next task",
+    when: "now",
+  });
+  await expect
+    .poll(() => turnEndsOf(room.log, agentId, "Next task"), { timeout: 10_000 })
+    .toHaveLength(1);
+
+  session.wake();
+  await expect
+    .poll(() => turnEndsOf(room.log, agentId, "A note from another agent"), { timeout: 10_000 })
+    .toHaveLength(1);
+}, 60_000);
+
+test("a rewind of a turn that started background work stops it first: the agent comes to rest reported stopped, not held by that work", async () => {
+  const room = await startRoom("finish-seam-rewind-turn-");
+  const agent = await room.client.createAgent({
+    provider: "claude",
+    cwd: room.workspace,
+    title: "Seat",
+    initialPrompt: STOPPABLE_PROMPT,
+  });
+  await expect
+    .poll(async () => (await hooks(room.log, agent.id, "agent.turn_started")).length, {
+      timeout: 20_000,
+    })
+    .toBe(1);
+
+  const targetMessageId = await firstUserMessageId(room.client, agent.id);
+  await room.client.rewindAgent(agent.id, targetMessageId, "conversation");
+  expect(lifecycleOf(room.daemon, agent.id)).toBe("idle");
+  await expect
+    .poll(() => hooks(room.log, agent.id, "agent.finished"), { timeout: 10_000 })
+    .toEqual([expect.objectContaining({ outcome: { kind: "stopped" } })]);
+}, 60_000);
+
 test("a reload of a held agent stops it first: one finish comes, reported stopped, and the next one is the next turn's", async () => {
   const room = await startRoom("finish-seam-reload-");
   const agentId = await createHeldAgent(room);
