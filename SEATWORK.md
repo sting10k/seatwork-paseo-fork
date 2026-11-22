@@ -4,11 +4,11 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Every seam of this list is on branch `seatwork-016`. Git says the rest:
-`git describe --tags --abbrev=0 --exclude='*-*' seatwork-016` prints the upstream tag it sits on;
-`git log --oneline --reverse <that tag>..seatwork-016` lists the stack, a commit per seam (`S11` has
+Every seam of this list is on branch `seatwork-017`. Git says the rest:
+`git describe --tags --abbrev=0 --exclude='*-*' seatwork-017` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..seatwork-017` lists the stack, a commit per seam (`S11` has
 three) beside the carried fixes and the test and document commits;
-`git describe --tags --abbrev=0 seatwork-016` names the newest release on it, and
+`git describe --tags --abbrev=0 seatwork-017` names the newest release on it, and
 `git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
@@ -20,26 +20,26 @@ This stack carries eleven seams, `S1` to `S11`: `S1` to `S9` with the ids `v0.15
 and `S10` and `S11`, new. This table is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon
 reads one.
 
-| v0.15.4-sw.1 | v0.15.4-sw.3                                                  | This stack                                      |
-| ------------ | ------------------------------------------------------------- | ----------------------------------------------- |
-| S0           | gone: upstream's install-origin check refuses the update      | gone                                            |
-| S1           | S1, without `result.toolCalls`                                | S1, without the `timeline` field (see S1)       |
-| S2           | S2                                                            | S2                                              |
-| S3           | S3                                                            | S3                                              |
-| S4           | S4                                                            | S4                                              |
-| S5           | S5                                                            | S5, on upstream's results that leave fields out |
-| S7           | gone: the generic config patch ignores the skill selection    | gone                                            |
-| S8           | gone                                                          | gone                                            |
-| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, Claude only (see S6)                        |
-| S11          | gone: upstream's reload stops the old instance, then builds   | gone                                            |
-| S13          | gone: `extraArgs.settings`                                    | gone                                            |
-| S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                              |
-| S15          | S8                                                            | S8                                              |
-| S16          | gone                                                          | gone                                            |
-| S18          | gone: `extraArgs.settings`                                    | gone                                            |
-| S19          | S9                                                            | S9, cut to the kind (see S9)                    |
-| none         | none                                                          | S10, new (see S10)                              |
-| none         | none                                                          | S11, new (see S11)                              |
+| v0.15.4-sw.1 | v0.15.4-sw.3                                                  | This stack                                                                 |
+| ------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| S0           | gone: upstream's install-origin check refuses the update      | gone                                                                       |
+| S1           | S1, without `result.toolCalls`                                | S1, without the `timeline` field (see S1)                                  |
+| S2           | S2                                                            | S2                                                                         |
+| S3           | S3                                                            | S3                                                                         |
+| S4           | S4                                                            | S4                                                                         |
+| S5           | S5                                                            | S5, on upstream's results that leave fields out                            |
+| S7           | gone: the generic config patch ignores the skill selection    | gone                                                                       |
+| S8           | gone                                                          | gone                                                                       |
+| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, Claude only (see S6)                                                   |
+| S11          | gone: upstream's reload stops the old instance, then builds   | gone                                                                       |
+| S13          | gone: `extraArgs.settings`                                    | gone                                                                       |
+| S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                                                         |
+| S15          | S8                                                            | S8                                                                         |
+| S16          | gone                                                          | gone                                                                       |
+| S18          | gone: `extraArgs.settings`                                    | gone                                                                       |
+| S19          | S9                                                            | S9, cut to the kind (see S9)                                               |
+| none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see S10) |
+| none         | none                                                          | S11, new (see S11)                                                         |
 
 ## The seam list
 
@@ -57,7 +57,7 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   an Update button for the host; pressing it gets that refusal.
 - **Claude Code settings.** A Claude provider passes Claude Code settings (`attribution`,
   `enabledPlugins`, any key) as inline JSON in `extraArgs.settings`. They reach the CLI as
-  `--settings`, merged with what Paseo adds (`fastMode`, which 0.16 takes from `providerOptions.fast_mode`,
+  `--settings`, merged with what Paseo adds (`fastMode`, which Paseo takes from `providerOptions.fast_mode`,
   `ultracode`, `disableAllHooks`), on a new and a resumed session alike. `providerOptions.settings` still takes only `permissions` and
   `sandbox`. Tested at the CLI's arguments in `claude/agent.settings-route.test.ts`.
 - **Asks under Bypass.** Upstream 0.16.1 (#9927, `claude/bypass-approval.ts`) approves unasked, in
@@ -87,7 +87,7 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
     recovers by putting a source that builds in place (the fix, or the last good checkout) and
     reloading again; the plugin is then `running` with the new instance.
   - **How long no instance runs.** From "Stopping plugin" to "Plugin ready" in the daemon's own log,
-    measured on `v0.15.4-sw.3` and not again on 0.16: on the Linux box, that stack's built daemon reloading Seatwork 2.4.0 in a fresh home (its setup
+    measured on `v0.15.4-sw.3` and not again since: on the Linux box, that stack's built daemon reloading Seatwork 2.4.0 in a fresh home (its setup
     screen only, no room) took 2.64 to 4.35 s over five reloads, of which the stop took 0.08 to 0.10 s
     and the build and start the rest. The build is inside the gap. Not measured on Windows.
   - **What a reload does in the gap.** From the old instance's stop until the new one is ready, the
@@ -192,7 +192,16 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
 - `idle` starts a turn when the agent is at rest; while a turn runs it waits for the turn to end and
   then starts its own. It never steers. Several waiting `idle` texts of one plugin go in one turn,
   joined by a blank line, with the first one's `messageId`.
-- `now` interrupts the running turn (a stop order) and starts a turn with the text.
+- `now` interrupts the running turn (a stop order) and starts a turn with the text. It goes around
+  upstream's queue of agent messages (`agent-messages/delivery.ts`): the agent reads the plugin's text
+  alone, never joined with a message waiting there, and the queue delivers those in turns of their
+  own after it, unless a Stop holds them (S6).
+- A text whose own turn is cut before it starts (by a Stop, an archive, a reload, a rewind or a close
+  while the provider starts it, by the provider's own cancel of the start, or by a later prompt once
+  the start outlasts the manager's rescue timeout, `replaceRunWhenAdmitted` in
+  `agent/agent-manager.ts`) is not counted dispatched: a `now` is answered with an error, and its
+  repeat under the same id sends it again (tested); an `idle` batch stays waiting and is tried again
+  (tested across a restart; in a running daemon, after its retry wait, read).
 - The agent reads the text verbatim, as upstream's plugin `send` gives it. The sender is the
   plugin: the daemon takes its id from the plugin's session, never from the request.
 - Bounds: waiting texts per agent and characters per text, `PLUGIN_DELIVERY_LIMITS` in
@@ -206,16 +215,20 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
 - Waiting texts are kept in `$PASEO_HOME/plugin-deliveries.json` and survive a restart; a text
   leaves the file when a turn carrying it has started. No expiry and no withdrawal.
 
-**Why upstream does not give it.** Upstream's `send` steers or interrupts a running turn, and its
-agent-to-agent queue only steers and lives in memory: a plugin that must not cut a turn has to poll
-the agent's state.
+**Why upstream does not give it.** Upstream's `send` steers or interrupts a running turn. Its queue of
+agent messages waits for a turn's end, or steers or interrupts, by its sender's choice; it lives in
+memory, wraps each message in an envelope that names its sender, unarchives its recipient, and has
+no plugin sender, no bound and no refusal. A plugin that must not cut a turn has to poll the agent's
+state, and upstream's direct send of a text while another agent's message waits joins the two in one
+turn.
 
 **Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client.ts`,
 `packages/client/src/index.ts`, and under `packages/server/src/server`: `session.ts`,
 `websocket-server.ts`, `bootstrap.ts`, `authorization/operation-permissions.ts`, and the session
 test stubs (`test-utils/session-stubs.ts`, `session.test.ts`, `session.workspace-git-watch.test.ts`,
 `session.workspace-resolution-invariants.test.ts`, `session.workspaces.test.ts`,
-`snapshot-mutation-ownership.test.ts`, `wire-compat.test.ts`). New:
+`snapshot-mutation-ownership.test.ts`, `wire-compat.test.ts`), and the fake provider's
+`beforeStartTurn` (`test-utils/fake-agent-client.ts`), for a turn cut while it starts. New:
 `packages/protocol/src/agent-delivery.ts`, `agent/plugin-delivery/index.ts`,
 `agent/plugin-delivery/store.ts`, `plugins/delivery.e2e.test.ts` and, with S1,
 `plugins/turn-deliveries.e2e.test.ts`.
@@ -298,11 +311,15 @@ The contract: `PluginHookEvents["agent.finish.after"]` (legacy name `agent.finis
 - **The release.** The turn the work wakes ends with nothing pending; or the session sends
   `background_work_settled` and nothing is pending when the manager reads it (the session's events
   wait their turn, and new work may have started since); or the runtime exits (outcome `error`); or
-  a person stops the agent, which releases it at once (outcome `stopped`). A send that would
+  a person stops the agent, which releases it at once (outcome `stopped`). That Stop reaches the
+  manager's stop listeners as a Stop of a running turn does, so upstream's queue of agent messages
+  holds what waits for the agent; what opens it again is upstream's (`hold`, `admit`, `sendDirect`
+  and `close` in `agent/agent-messages/delivery.ts`). A send that would
   interrupt is no Stop: a held agent has no turn to cut, so its turn starts at once and the hold
   carries on past it. A rewind stops a held agent first, as it stops a running turn, so the agent
   comes to rest `stopped` before the provider retires the process that ran the work.
-- **A Stop** marks the agent's next finish `stopped` and holds nothing past its turn. A Stop that a
+- **A Stop**, and a reload or a rewind, which cancel first, mark the agent's next finish `stopped`
+  and hold nothing past its turn; a turn sent now in its place does not. A Stop that a
   close cuts short (`kill_agent`, a delete) ends with the session: a reopened agent's work holds
   it again.
 - **`agent.finish.after`** fires on each running→idle and running→error edge, never for internal
@@ -372,6 +389,13 @@ contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
 and Codex in code mode lists them only inside `exec`; Codex asks before every call to that server's
 tools, and `toolPolicy.preapproved` cannot name it.
 
+**Why a provider file changes.** What S7 carries on Codex lives in the Codex provider alone: it
+turns the injected `paseo` server into a Codex `mcp_servers` entry of the thread's config, and only
+it receives the launch context when it makes a session. In `codex-app-server-agent.ts`: two imports,
+two fields of the session's deps, two calls around the config where the session builds it
+(`buildCodexInnerConfig`), and the launch context's two fields handed on where the client makes a
+session, at both places. The logic is in `preapproved-tools.ts` and `eager-tool-meta.ts`.
+
 **Upstream files:** `packages/plugin/src/server/agent-tools.ts`, and under
 `packages/server/src/server`: `plugins/agent-tools.ts`, `agent/agent-manager.ts` (marked tools to the
 launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools/plugin-tools.ts`,
@@ -404,7 +428,8 @@ uses the frame only to withhold its text. S9 keeps the kind: the failed turn's `
 as the SDK's `SDKAssistantMessageError` names it, none mapped or judged: `authentication_failed`,
 `oauth_org_not_allowed`, `account_on_hold`, `verification_required`, `billing_error`, `rate_limit`,
 `overloaded`, `invalid_request`, `model_not_found`, `server_error`, `unknown`, `max_output_tokens`,
-`cloud_credential_error` (SDK 0.3.326, which 0.16.2 pins; 0.3.246 named the same less
+`cloud_credential_error` (the SDK the server pins, `@anthropic-ai/claude-agent-sdk` in
+`packages/server/package.json`; 0.3.246 named the same less
 `verification_required` and `cloud_credential_error`). A kind the SDK adds reaches the code with no
 change. The test that lists every kind (`satisfies Record<SDKAssistantMessageError, true>`) is not
 type-checked: the server's typecheck leaves test files out, so its list is read against `sdk.d.ts` at
@@ -444,90 +469,56 @@ failed turn, the kind taken and laid on it; the logic is in `api-error-kind.ts`.
 `public-docs/plugins/hooks.md`. New: `agent/providers/claude/api-error-kind.ts`,
 `agent/providers/claude/agent.api-error-kind.test.ts`.
 
-## S10: a custom ACP provider's session options
+## S10: a custom ACP provider's system prompt
 
-An ACP provider may set four more keys in its `options` (or the older `params`), beside upstream's
+An ACP provider may set one more key in its `options` (or the older `params`), beside upstream's
 `auto_accept`, `supportsMcpServers` and `clientCapabilities`: a custom provider that
 `extends: "acp"` (tested), and, read and not run, the built-in `copilot` and `cursor` providers and a
 provider that extends one of them, because the registry hands every provider's configured options to
-its sessions. They serve any ACP agent; Paseo's code names none.
+its sessions. It serves any ACP agent; Paseo's code names none.
 
-The keys and what each accepts: `ACPSessionOptionsShape` in
+The key and what it accepts: `ACPSessionOptionsShape` in
 `packages/server/src/server/agent/providers/acp-session-options.ts`, which `acp-options.ts` takes
-into the ACP options schema. They go under a provider entry's `options`, as upstream's do.
+into the ACP options schema. It goes under a provider entry's `options`, as upstream's keys do.
 
 - `systemPromptMeta`: the agent's system prompt goes at that path in the `_meta` of the agent's
-  `session/new`, `session/load` and `session/resume`, composed as other providers compose it: the
-  agent's `systemPrompt`, then the daemon's appended prompt, a blank line between (tested on all
-  three at the provider; that the daemon puts its appended prompt in a reopened session's config is
-  read, `prepareSessionConfig` in `agent-manager.ts`). An agent with no
-  system prompt gets nothing at the path. Whether the agent reads it there is the agent's: ACP names no
-  field for a system prompt.
+  `session/new`, `session/load` and `session/resume`: the agent's `systemPrompt`, then the daemon's
+  appended prompt, a blank line between (tested on all three at the provider; that the daemon puts
+  its appended prompt in a reopened session's config is read, `prepareSessionConfig` in
+  `agent-manager.ts`). A plugin's `appendSystemPrompt` from `agent.open.before`, which upstream's
+  `composeAgentSystemPrompt` adds for the providers that take a system prompt, is left out. An agent
+  with no system prompt gets nothing at the path. No probe (the catalog's, the draft controls', the
+  import list's, the diagnostic's) carries it, nor does any other request. Whether the agent reads it
+  there is the agent's: ACP names no field for a system prompt.
 - S2 then works for such an agent as for any: an open, idle agent's session is closed and loaded (or
   resumed) with the new prompt at the path; one that is not open takes it at its next open; a running
   one is refused with `agent_running`. Without `systemPromptMeta` a reload still answers as S2 says,
   but nothing the ACP agent reads changes.
-- `sessionMeta`: merged into `_meta` on every request that opens a session: the agent's new, load and
-  resume, and the probes' (the catalog's `session/new`, the draft controls' `session/new`, the import
-  list's `session/load`, the diagnostic's `session/new`). A probe has no system prompt and gets
-  `sessionMeta` alone. Where both name a key, the prompt's value wins; objects merge deeply, as
-  provider options do. Other requests (`session/prompt`, `session/cancel`, `session/set_*`,
-  `session/list`, `session/close`) carry no `_meta` of S10's. A custom provider whose id is `cursor`,
-  `kimi`, `kiro` or `traecli` gets upstream's class for that agent, which does not hand the configured
-  options to its diagnostic probe: that one probe goes without `sessionMeta`.
-- `failOnStopReasons`: a prompt response whose `stopReason` is listed ends the turn as `turn_failed`
-  with `code: "acp.<stopReason>"`. Its message is the turn's last assistant message, the text upstream
-  shows as the turn's answer, or `The agent stopped the turn: <stopReason>` when the turn wrote none;
-  its `diagnostic` is built as for upstream's failed ACP turns. Any other stop reason takes upstream's
-  path: `cancelled` cancels, the rest complete.
-- `additionalDirectories`: sent as ACP's top-level `additionalDirectories` field (additional workspace
-  roots; `cwd` stays the working folder) on the agent's own `session/new`, `session/load` and
-  `session/resume`, the requests of these three that take the field. A probe is no agent's session
-  and gets none, so nothing an agent loads from such a folder (hooks, agent definitions) runs for a
-  probe. Each path must be absolute (`path.isAbsolute`); an empty list sends nothing. It is sent as
-  set, whether or not the agent advertises `sessionCapabilities.additionalDirectories`: an agent that
-  does not take the field ignores it or refuses the request, as it does any field it does not know.
-  The SDK this tree pins (0.17.1) predates the field: its client sends the key as given and its
-  agent side keeps it (`looseObject`); its types do not name it.
-
-A turn that ended on a listed stop reason reaches plugins in S1's `PluginTurnOutcome` as `failed`
-with `code` `acp.<stopReason>`, and its `agent.finish.after` as `{ kind: "error" }` with no code, as
-for any failed turn (S6's `PluginFinishOutcome`; both in `packages/plugin/src/server/lifecycle.ts`;
-for a plugin's author, `public-docs/plugins/hooks.md`, the Seatwork fork's paragraph under "Hooks").
-
-- With none of the four set, every request is upstream's to the byte (no `_meta` and no
-  `additionalDirectories` key) and every stop reason takes upstream's path. Upstream's ACP tests
-  stand untouched.
+- Without `systemPromptMeta`, every request is upstream's to the byte (no `_meta`), before and after
+  a reload (tested). Upstream's ACP tests stand untouched. A key of the wider S10 that the tags on
+  0.16 read (`sessionMeta`, `failOnStopReasons`, `additionalDirectories`) passes the check and does
+  nothing.
 - A plugin lays such a provider through the config patch: `ProviderOverrideSchema` takes `options`
-  as a record of unknown values, so no protocol change. The keys are checked where they are used, in
-  the registry, which knows the provider's id: a bad value is accepted by the patch and refused with
-  `ACP provider "<id>": option "<key>" is not valid: <the validator's message>` (several, joined by
-  `; `). The provider's configured value is checked wherever it is read, so the providers snapshot
-  shows that error and a create is refused with it before any session opens; an agent's own value is
-  checked at its create. Upstream's own keys keep upstream's error.
+  as a record of unknown values, so no protocol change. The key is checked where it is used, in the
+  registry, which knows the provider's id: a bad value is accepted by the patch and refused with
+  `ACP provider "<id>": option "<key>" is not valid: <the validator's message>`. The provider's
+  configured value is checked wherever it is read, so the providers snapshot shows that error and a
+  create is refused with it before any session opens; an agent's own value is checked at its create.
+  Upstream's own keys keep upstream's error.
 
 **Why upstream does not give it.** Upstream's ACP provider opens sessions with `cwd` and `mcpServers`
-alone: an agent's system prompt never reaches an ACP agent, so S2's reload changes nothing it reads,
-and fields an agent takes in `_meta` cannot be set. It hands an ACP session no additional directory
-from anything (a workspace, a config field), so a folder an agent loads hooks or agent definitions
-from can only be the working folder. Every stop reason but `cancelled` completes the
-turn, so an agent that reports a refusal (an exhausted quota among them) by its stop reason gives a
-completed turn with its text as the answer.
+alone: an agent's system prompt never reaches an ACP agent, so S2's reload changes nothing it reads.
 
 **Why a provider file changes.** What S10 carries lives in the ACP provider alone: it builds the
-session requests and reads the prompt response. In `acp-agent.ts`: an import, `_meta` spread into
-the seven requests that open a session (with the additional directories on the agent's own three),
-the value handed down two private calls to the import probe's load, a field set from the options,
-one call where each event is pushed and one where the prompt response is read. In
-`generic-acp-agent.ts`: a field that carries the configured options to the diagnostic probe. In
-`acp-options.ts`: the schema entries. The logic is in `acp-session-options.ts`.
+session requests. In `acp-agent.ts`: an import and `_meta` spread into the agent's own three
+requests that open a session. In `acp-options.ts`: the schema entry. The logic is in
+`acp-session-options.ts`.
 
 **Upstream files:** under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
-`agent/providers/acp-options.ts`, `agent/providers/generic-acp-agent.ts`,
-`agent/provider-registry.ts` (the configured options to the ACP client, and S10's options checked by
-the provider's id); `public-docs/plugins/hooks.md`. New: `agent/providers/acp-session-options.ts`;
-tested in `agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a
-stub agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
+`agent/providers/acp-options.ts`, `agent/provider-registry.ts` (S10's option checked by the
+provider's id). New: `agent/providers/acp-session-options.ts`; tested in
+`agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a stub
+agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
 
 ## S11: a custom ACP provider may declare its modes; a plugin may list an ACP program once
 
@@ -589,7 +580,9 @@ list them, so a plugin learns what an agent offers today only by asking for it. 
 ACP program once and answers what one session of it gives. The contract:
 `PaseoProviderActions.probeAcp` with `PaseoAcpProbeInput` and `PaseoAcpProbeResult` in `packages/client/src/index.ts`, from
 `ProviderAcpProbeRequestMessageSchema` and `ProviderAcpProbeResponseMessageSchema` in
-`packages/protocol/src/messages.ts` (`env` goes over the daemon's environment; `options` are S10's);
+`packages/protocol/src/messages.ts` (`env` goes over the daemon's environment; `options` are checked as
+an ACP provider's are, S10's key among them, and upstream's own keys shape the probe's `initialize`
+as they do a provider's; S10's `systemPromptMeta` reaches no agent, a probe having no system prompt);
 for a plugin's author, `public-docs/sdk/reference.md`, its row.
 
 - **What it does.** The ACP client's own catalogue read, as `fetchCatalog` makes it: the program
@@ -651,7 +644,7 @@ Not seams: no id in `server.seams`, and a plugin checks nothing for them.
 `windowsHide: true`, so a node.exe daemon started by `paseo daemon start` shows no "Paseo Daemon"
 console. Upstream file: `packages/server/scripts/supervisor.ts`.
 
-**Agent-sent message bodies reach the model as written** (upstream's open PR #7523, author kept).
+**Agent-sent message bodies reach the model as written** (upstream's PR #7523, author kept).
 An agent's message and every notice go in the `<paseo-system>` envelope as the sender's bytes, marked
 `body="raw"`; only the envelope's own tag sequence is escaped, reversibly. Upstream files:
 `agent/agent-messages/envelope.ts`, `agent/agent-prompt.test.ts`,
@@ -671,9 +664,8 @@ both Vitest configs skip them unless `PASEO_REAL_E2E=1` / `PASEO_LOCAL_E2E=1`, w
 `test:integration:real` / `:local` and `test:e2e:all` scripts set through `cross-env`. Every test file
 runs in a throwaway home: `scripts/vitest-isolated-home.mjs`, the first setup file of the root and
 server Vitest configs, points HOME and USERPROFILE at a fresh temp folder before the file's modules
-load and clears `PASEO_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`,
-`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` (on Windows it sets
-`APPDATA` and `LOCALAPPDATA` under that folder).
+load and clears each variable of its list, so that each home falls back to a folder under it (on
+Windows it sets `APPDATA` and `LOCALAPPDATA` under that folder).
 `test-utils/isolated-home.ts` gives a test that folder, failing if it is the account's own. Upstream
 files: `vitest.config.ts`, `packages/server/vitest.config.ts`, `packages/server/package.json`,
 `docs/testing.md`, `daemon-e2e/models.e2e.test.ts` (the real agy test runs only with
