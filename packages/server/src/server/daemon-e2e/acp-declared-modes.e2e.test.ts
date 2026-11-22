@@ -382,6 +382,20 @@ test("S11: a probe of a program no provider names starts it once, in the home fo
   expect(isRunning(pids[0]!)).toBe(false);
 }, 90_000);
 
+test("S11: a probe whose options an ACP provider's create would refuse comes back invalid_input, and starts nothing", async () => {
+  const fixture = await createFixture();
+  const client = await startDaemon(fixture);
+
+  const answer = await client.probeAcpProgram({
+    command: probeCommand(fixture),
+    options: { systemPromptMeta: "stub..role" },
+  });
+
+  expect(answer).toMatchObject({ models: [], modes: [], code: "invalid_input" });
+  expect(answer.error).toContain('option "systemPromptMeta" is not valid');
+  expect(await startedPids(fixture)).toEqual([]);
+}, 90_000);
+
 test("S11: a probe the program refuses, a probe it never answers and a probe of a missing program come back as errors, with no process left", async () => {
   // The daemon's catalogue refresh limit, which the probe also keeps, read when the daemon starts.
   vi.stubEnv("PASEO_PROVIDER_REFRESH_TIMEOUT_MS", "1500");

@@ -306,6 +306,71 @@ test("a now delivery whose own turn is cut before it starts is refused, and its 
   }
 }, 60_000);
 
+test("an idle delivery whose own turn is cut before it starts stays waiting, and reaches the agent after a restart", async () => {
+  const paseoHomeRoot = await temporaryDirectory("paseo-delivery-home-");
+  const first = await startRoom({ paseoHomeRoot });
+  const mail = { text: "SLOW mail", when: "idle", messageId: "mail-9" } as const;
+  let agentId: string;
+  try {
+    await installPlugin(first.client);
+    agentId = await createIdleAgent(first.daemon, first.client);
+    await first.client.sendMessage(agentId, "HOLD this turn");
+    await expect
+      .poll(() => lifecycleOf(first.daemon, agentId), { timeout: 10_000 })
+      .toBe("running");
+    await expect(first.deliver({ agentId, ...mail })).resolves.toMatchObject({ status: "queued" });
+
+    first.releaseHeldTurn();
+    await first.slowStartBegins;
+    expect(first.slowStarting).toEqual(["SLOW mail"]);
+    await first.client.cancelAgent(agentId);
+    await expect.poll(() => lifecycleOf(first.daemon, agentId), { timeout: 10_000 }).toBe("idle");
+    expect(first.prompts).toEqual(["HOLD this turn"]);
+    await expect(first.deliver({ agentId, ...mail })).resolves.toEqual({
+      messageId: "mail-9",
+      status: "queued",
+    });
+  } finally {
+    first.releaseSlowStart();
+    await first.close();
+  }
+
+  const second = await startRoom({ paseoHomeRoot });
+  try {
+    second.releaseSlowStart();
+    await expect.poll(() => second.prompts, { timeout: 15_000 }).toEqual(["SLOW mail"]);
+  } finally {
+    await second.close();
+  }
+}, 90_000);
+
+test("an idle delivery reaches the agent bare while an outside agent's message waits held by a person's Stop", async () => {
+  const room = await startRoom({ steers: [] });
+  try {
+    await installPlugin(room.client);
+    const agentId = await createIdleAgent(room.daemon, room.client);
+    const sender = await createIdleAgent(room.daemon, room.client);
+    await room.client.sendMessage(agentId, "HOLD this turn");
+    await expect.poll(() => lifecycleOf(room.daemon, agentId), { timeout: 10_000 }).toBe("running");
+    await expect(
+      room.client.sendMessage(agentId, "A note from another agent", {
+        sourceAgentId: sender,
+        activeTurnBehavior: "queue",
+      }),
+    ).resolves.toMatchObject({ deliveryStatus: "queued", activeTurnBehavior: "queue" });
+    await room.client.cancelAgent(agentId);
+    await expect.poll(() => lifecycleOf(room.daemon, agentId), { timeout: 10_000 }).toBe("idle");
+
+    await expect(room.deliver({ agentId, text: MAIL, when: "idle" })).resolves.toMatchObject({
+      status: "dispatched",
+    });
+    expect(room.prompts).toEqual(["HOLD this turn", MAIL]);
+  } finally {
+    room.releaseHeldTurn();
+    await room.close();
+  }
+}, 60_000);
+
 test("an archived agent's waiting delivery never reaches a turn", async () => {
   const room = await startRoom();
   try {
