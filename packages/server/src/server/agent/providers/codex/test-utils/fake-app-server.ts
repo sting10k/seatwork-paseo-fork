@@ -35,6 +35,21 @@ interface FakeTerminalCommand {
   processId?: string;
   command: string;
 }
+/** A terminal command's end, as Codex reports it after its turn: under that turn's id. */
+interface FakeTerminalEnd extends FakeTerminalCommand {
+  processId: string;
+  status: "completed" | "failed";
+  exitCode: number;
+  output: string;
+  /** The output not yet streamed, sent as one delta before the item completes. */
+  tail: string;
+}
+interface FakeUserMessage {
+  threadId: string;
+  turnId: string;
+  itemId: string;
+  text: string;
+}
 interface FakeTerminalInput {
   threadId: string;
   turnId: string;
@@ -75,6 +90,7 @@ export interface FakeCodexAppServer {
   updatesPlan(params: { threadId: string; steps: string[] }): void;
   completeTurn(params?: {
     threadId?: string;
+    turnId?: string;
     status?: "completed" | "failed" | "interrupted";
     error?: { message: string; codexErrorInfo?: unknown } | null;
   }): void;
@@ -112,6 +128,8 @@ export interface FakeCodexAppServer {
   /** Codex settles a command or file change the user denied as `declined`. */
   declinesCommand(params: FakeTerminalCommand): void;
   declinesFileChange(params: FakeFileChange): void;
+  endsTerminalCommand(params: FakeTerminalEnd): void;
+  echoesUserMessage(params: FakeUserMessage): void;
   typesIntoTerminal(params: FakeTerminalInput): void;
   says(params: { threadId: string; itemId?: string; text: string; chunks?: string[] }): void;
   requestCommandApproval(params: {
@@ -490,6 +508,7 @@ export function createFakeCodexAppServer(
           params: {
             threadId: params.threadId ?? "thread-1",
             turn: {
+              ...(params.turnId ? { id: params.turnId } : {}),
               status: params.status ?? "completed",
               error: params.error ?? null,
             },
@@ -657,6 +676,40 @@ export function createFakeCodexAppServer(
             { path: params.path, kind: { type: "update", move_path: null }, diff: params.diff },
           ],
         },
+      });
+    },
+    endsTerminalCommand(params) {
+      writeNotification("item/commandExecution/outputDelta", {
+        threadId: params.threadId,
+        turnId: params.turnId,
+        itemId: params.itemId,
+        delta: params.tail,
+      });
+      writeNotification("item/completed", {
+        threadId: params.threadId,
+        turnId: params.turnId,
+        item: {
+          type: "commandExecution",
+          id: params.itemId,
+          command: params.command,
+          processId: params.processId,
+          status: params.status,
+          aggregatedOutput: params.output,
+          exitCode: params.exitCode,
+        },
+      });
+    },
+    echoesUserMessage(params) {
+      const item = {
+        type: "userMessage",
+        id: params.itemId,
+        content: [{ type: "text", text: params.text }],
+      };
+      writeNotification("item/started", { threadId: params.threadId, turnId: params.turnId, item });
+      writeNotification("item/completed", {
+        threadId: params.threadId,
+        turnId: params.turnId,
+        item,
       });
     },
     typesIntoTerminal(params) {
