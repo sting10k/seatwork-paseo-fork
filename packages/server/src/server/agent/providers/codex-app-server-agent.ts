@@ -10,6 +10,12 @@ import {
   type ResolvedCodexSkillMentions,
 } from "./codex/skill-mentions.js";
 import {
+  type BackgroundCommandsNotice,
+  CodexBackgroundCommands,
+  codexNotificationTurnId,
+  WAKE_INTERRUPT_BOUND_MS,
+} from "./codex/background-commands.js";
+import {
   AgentTurnStartCanceledError,
   getAgentStreamEventTurnId,
   type AgentCreateConfigUnattendedInput,
@@ -3876,8 +3882,13 @@ export class CodexAppServerAgentSession implements AgentSession {
     resolve: () => void;
     cancelRequested: boolean;
   } | null = null;
+  private stopWakeWait = (): void => undefined;
+  private wakeHold: ReturnType<typeof setTimeout> | null = null;
   private client: CodexAppServerClient | null = null;
   private readonly background = new CodexBackgroundInventory((event) => this.emitEvent(event));
+  private readonly backgroundCommands = new CodexBackgroundCommands(
+    () => this.providerOptions.holdBackgroundCommands === true,
+  );
   private threadRollbackAvailable = true;
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
   private startupEvents: AgentStreamEvent[] | null = null;
@@ -4276,6 +4287,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.client = null;
     this.connectionState = "disconnected";
     this.background.stop();
+    this.clearBackgroundCommands();
     this.runningShellTurnIds.clear();
     this.terminalProcessIdsByTurnId.clear();
     this.currentThreadId = this.savedCurrentThreadId();
@@ -4287,7 +4299,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.runningShellTurnIds.clear();
     const hasActiveRootTurn = this.activeForegroundTurnId !== null || this.currentTurnId !== null;
     this.clearPendingPermissions({ preservePlanApprovals: !hasActiveRootTurn });
-    if (hasActiveRootTurn) {
+    const heldByCommands = this.clearBackgroundCommands();
+    if (hasActiveRootTurn || heldByCommands) {
       this.settleStreamRetry({ status: "failed", error: error.message });
       this.emitEvent({
         type: "turn_failed",
@@ -5051,6 +5064,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (this.activeForegroundTurnId || this.pendingForegroundStart) {
       throw new Error("A foreground turn is already active");
     }
+    this.releaseWakeHold();
 
     let resolveStart!: () => void;
     const pendingStart = {
@@ -5065,6 +5079,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.dismissPendingPlanApprovals("Dismissed by a new prompt");
 
     try {
+      await this.cutWakeTurn(pendingStart);
       await this.pendingNotifications;
       await this.connect();
       if (!this.client) {
@@ -5489,6 +5504,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.cachedRuntimeInfo = null;
   }
 
+  hasPendingBackgroundWork(): boolean {
+    return this.backgroundCommands.isPending();
+  }
+
   getPendingPermissions(): AgentPermissionRequest[] {
     return [...this.pendingPermissions.values(), ...this.asyncQuestions.pending()];
   }
@@ -5857,8 +5876,10 @@ export class CodexAppServerAgentSession implements AgentSession {
   }
 
   async interrupt(): Promise<void> {
+    this.holdWakesForStart();
     this.activeInterrupt ??= this.interruptForegroundTurn().finally(() => {
       this.activeInterrupt = null;
+      this.holdWakesForStart();
     });
     return this.activeInterrupt;
   }
@@ -5874,7 +5895,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     const pendingStart = this.pendingForegroundStart;
     if (pendingStart) {
       pendingStart.cancelRequested = true;
+      this.stopWakeWait();
       await pendingStart.promise;
+    } else {
+      this.cutUnstartedWake();
     }
     const foregroundTurnId = this.activeForegroundTurnId;
     const nativeTurnId = this.currentTurnId;
@@ -6258,6 +6282,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.startupAbort.abort(this.createClosedError());
     this.connectAbort?.abort(this.createClosedError());
     this.background.stop();
+    this.releaseWakeHold();
+    this.backgroundCommands.clear();
     this.clearPendingPermissions();
     this.pendingToolCallDetails.clear();
     this.pendingSubAgentNotificationsByThreadId.clear();
@@ -6581,7 +6607,12 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   private buildCodexInnerConfig(): Record<string, unknown> | null {
     const innerConfig: Record<string, unknown> = {};
-    const { service_tier: _tier, plan_mode: _plan, ...codexConfig } = this.providerOptions;
+    const {
+      service_tier: _tier,
+      plan_mode: _plan,
+      holdBackgroundCommands: _hold,
+      ...codexConfig
+    } = this.providerOptions;
     Object.assign(innerConfig, codexConfig);
     if (this.deps.customCodexConfig) {
       Object.assign(innerConfig, this.deps.customCodexConfig);
@@ -6624,6 +6655,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   }
 
   private emitEvent(event: AgentStreamEvent): void {
+    if (this.backgroundCommands.isCutWakeTurn(this.currentTurnId)) return;
     if (this.historySubagentEvents && event.type === "provider_subagent") {
       this.historySubagentEvents.push(event);
       return;
@@ -6722,6 +6754,10 @@ export class CodexAppServerAgentSession implements AgentSession {
       }
       return;
     }
+    if (this.dropsCutWakeNotification(method, params)) {
+      this.wakeForEndedCommands();
+      return;
+    }
     const parsed = CodexNotificationSchema.parse({ method, params });
     this.traceParsedNotification(method, params, parsed);
     const route = this.resolveCodexThreadRoute(getCodexNotificationThreadId(parsed));
@@ -6747,7 +6783,150 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.settleStreamRetry({ status: "completed" });
     }
     this.observeBackgroundWork(parsed);
+    const endedTurnId = parsed.kind === "turn_completed" ? this.currentTurnId : null;
+    this.backgroundCommands.observe(parsed, {
+      threadId: this.currentThreadId,
+      turnId: this.currentTurnId,
+    });
     await this.dispatchParsedNotification(parsed);
+    this.backgroundCommands.forgetCutTurn(endedTurnId);
+    this.wakeForEndedCommands();
+  }
+
+  // S6: commands a turn left running have ended and no turn is open; a turn of the provider's
+  // own tells the agent, shown as a notice, as Claude's own wake-up turn is.
+  private wakeForEndedCommands(): void {
+    const client = this.client;
+    if (!client || this.closed || this.activeForegroundTurnId || this.currentTurnId) return;
+    if (this.pendingForegroundStart || this.wakeHold) return;
+    const notice = this.backgroundCommands.takeWake();
+    if (!notice) return;
+    this.emitEvent({ type: "turn_started", provider: CODEX_PROVIDER });
+    this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item: notice.item });
+    void this.waitForInterruptedTurnCleanup()
+      .then(() => this.buildTurnStartParams(notice.text))
+      .then((turnStart) => client.request("turn/start", turnStart.params, TURN_START_TIMEOUT_MS))
+      .then((answer) => this.nameWakeByAnswer(notice, answer))
+      .catch((error: unknown) => {
+        const owed = this.backgroundCommands.wakeFailed(notice);
+        if (owed && !this.closed) {
+          const message = error instanceof Error ? error.message : String(error);
+          this.emitEvent({ type: "turn_failed", provider: CODEX_PROVIDER, error: message });
+        }
+        this.wakeForEndedCommands();
+      });
+  }
+
+  // S6: the answer to the wake's own turn/start names its turn where it carries the turn's id; a
+  // wake already cut is interrupted when Codex announces it, as Codex refuses an interrupt before.
+  private nameWakeByAnswer(notice: BackgroundCommandsNotice, answer: unknown): void {
+    const turnId = codexNotificationTurnId(answer);
+    if (this.closed || !turnId) return;
+    this.backgroundCommands.wakeAnswered(notice, turnId);
+  }
+
+  // S6: a prompt that comes while the session's own wake turn starts or runs cuts that turn, as a
+  // prompt cuts any open turn, and starts once the wake has left the slot: it ended, or the cut's
+  // bound passed, or a Stop came and gave it up.
+  private async cutWakeTurn(pendingStart: { cancelRequested: boolean }): Promise<void> {
+    const ended = this.backgroundCommands.wakeEnded();
+    if (!ended) return;
+    this.cutWake();
+    const stopped = new Promise<false>((resolve) => {
+      this.stopWakeWait = () => resolve(false);
+    });
+    try {
+      const left = await Promise.race([ended.then(() => true), stopped]);
+      if (!left) this.giveUpWake();
+    } finally {
+      this.stopWakeWait = () => undefined;
+    }
+    if (pendingStart.cancelRequested) throw new AgentTurnStartCanceledError();
+  }
+
+  // S6: every cut of the wake, by a prompt's start or a Stop, interrupts it once Codex has announced
+  // it and starts the one bound, an interrupt's time; when it passes with the wake still in the
+  // slot, the wake is given up. A later cut starts no new bound. The timer ends when the wake
+  // leaves the slot.
+  private cutWake(): void {
+    const ended = this.backgroundCommands.wakeEnded();
+    const cut = this.backgroundCommands.cutWake();
+    if (!ended || !cut) return;
+    if (cut.announced) this.interruptWake(cut.announced);
+    const bound = setTimeout(() => this.giveUpWake(), WAKE_INTERRUPT_BOUND_MS);
+    void ended.then(() => clearTimeout(bound));
+  }
+
+  // S6: an interrupt may be followed by the start that replaces its turn, and the manager refuses a
+  // start that finds a run: no wake is taken until that start comes, or until the interrupt's bound
+  // passes with none and the owed notice is looked for. A later interrupt counts the bound again,
+  // and so does the interrupt's settling, which the manager's start follows.
+  private holdWakesForStart(): void {
+    if (this.providerOptions.holdBackgroundCommands !== true) return;
+    this.releaseWakeHold();
+    this.wakeHold = setTimeout(() => {
+      this.wakeHold = null;
+      this.wakeForEndedCommands();
+    }, WAKE_INTERRUPT_BOUND_MS);
+  }
+
+  // S6: the app-server is gone, and the processes it ran with it: nothing it counted is owed and no
+  // wake is held. Returns whether anything was counted.
+  private clearBackgroundCommands(): boolean {
+    this.releaseWakeHold();
+    return this.backgroundCommands.clear();
+  }
+
+  // S6: a start came, or the session closed or lost its app-server: the hold on wakes ends.
+  private releaseWakeHold(): void {
+    if (this.wakeHold === null) return;
+    clearTimeout(this.wakeHold);
+    this.wakeHold = null;
+  }
+
+  // S6: a wake given up holds the slot no more, and the next owed notice is looked for.
+  private giveUpWake(): void {
+    this.backgroundCommands.giveUpWake();
+    this.wakeForEndedCommands();
+  }
+
+  // S6: what Codex sends under a cut wake turn's id while it is not the session's turn reaches no
+  // run and is never taken as the session's turn; its announcement sends the interrupt, and the
+  // commands' count and the record of the turn's processes still read it. A turn's end by an id
+  // that is not the session's turn ends the wake it was and settles its commands.
+  private dropsCutWakeNotification(method: string, params: unknown): boolean {
+    if (!this.backgroundCommands.knowsWakeTurns()) return false;
+    const turnId = codexNotificationTurnId(params);
+    if (!turnId || turnId === this.currentTurnId) return false;
+    const cut = this.backgroundCommands.isCutWakeTurn(turnId);
+    if (method !== "turn/completed" && !cut) return false;
+    const parsed = CodexNotificationSchema.parse({ method, params });
+    if (parsed.kind === "turn_completed") {
+      this.backgroundCommands.turnCompleted(turnId, parsed.status === "interrupted");
+      return cut;
+    }
+    if (parsed.kind === "turn_started") this.interruptWake(turnId);
+    if (parsed.kind === "item_started" || parsed.kind === "item_completed") {
+      this.recordTurnTerminalProcess(parsed);
+    }
+    this.backgroundCommands.observe(parsed, { threadId: this.currentThreadId, turnId });
+    return cut;
+  }
+
+  // S6: a Stop of a wake turn Codex has not started cuts it: its run ends now, the turn once announced.
+  private cutUnstartedWake(): void {
+    if (!this.backgroundCommands.isWakeUnstarted(this.currentTurnId)) return;
+    this.cutWake();
+    this.emitEvent({ type: "turn_canceled", provider: CODEX_PROVIDER, reason: "interrupted" });
+  }
+
+  // S6: a cut wake turn is interrupted as a prompt interrupts any turn, and once Codex accepts, the
+  // commands it started are ended as any interrupted turn's; a refused interrupt ends nothing.
+  private interruptWake(turnId: string): void {
+    const client = this.client;
+    const threadId = this.currentThreadId;
+    if (!client || !threadId) return;
+    void this.sendTurnInterruptRequest({ client, threadId, turnId }).catch(() => undefined);
   }
 
   private observeBackgroundWork(parsed: ParsedCodexNotification): void {
@@ -7475,6 +7654,10 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.pendingForegroundTurnIdentification = null;
     }
     this.resetTurnTrackingState();
+    if (!this.activeForegroundTurnId && this.backgroundCommands.wakeStarted(parsed.turnId)) {
+      if (this.backgroundCommands.isCutWakeTurn(parsed.turnId)) this.interruptWake(parsed.turnId);
+      return;
+    }
     this.emitEvent({ type: "turn_started", provider: CODEX_PROVIDER });
   }
 
@@ -8302,6 +8485,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (!this.rememberCodexUserMessageTurn(timelineItem.messageId, parsed.turnId)) {
       return;
     }
+    if (!this.activeForegroundTurnId && this.backgroundCommands.isWakeEcho()) return;
     const clientMessageId = timelineItem.clientMessageId ?? this.activeClientMessageId;
     const item = clientMessageId ? { ...timelineItem, clientMessageId } : timelineItem;
     this.activeClientMessageId = null;
