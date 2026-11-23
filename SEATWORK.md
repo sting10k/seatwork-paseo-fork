@@ -30,7 +30,7 @@ reads one.
 | S5           | S5                                                            | S5, on upstream's results that leave fields out                            |
 | S7           | gone: the generic config patch ignores the skill selection    | gone                                                                       |
 | S8           | gone                                                          | gone                                                                       |
-| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, Claude only (see S6)                                                   |
+| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, on Claude, and by an option on Codex and custom ACP (see S6)           |
 | S11          | gone: upstream's reload stops the old instance, then builds   | gone                                                                       |
 | S13          | gone: `extraArgs.settings`                                    | gone                                                                       |
 | S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                                                         |
@@ -294,14 +294,22 @@ and under `packages/server/src/server`: `plugins/lifecycle/index.ts` (the create
 
 ## S6: an agent with background work still running is not finished
 
-A turn that ends with Claude's background shells, Monitors, sub-agents or workflows still running
-leaves the agent `running`, and plugins get one `agent.finish.after` when it is at rest.
+A turn that ends with work it started still running leaves the agent `running`, and plugins get one
+`agent.finish.after` when it is at rest. The work is Claude's background shells, Monitors,
+sub-agents or workflows; on a Codex provider whose options set `holdBackgroundCommands`, a command
+that outlived its turn; on a custom ACP provider whose options set `holdRunningTools`, a tool call
+its turn left running.
 
 The contract: `PluginHookEvents["agent.finish.after"]` (legacy name `agent.finished`) and
 `PluginFinishOutcome` in `packages/plugin/src/server/lifecycle.ts`; for a plugin's author,
 `public-docs/plugins/hooks.md`, "agent.finish.after". The daemon's side: `AgentSession`'s optional
 `hasPendingBackgroundWork()` (absent: never pending) and `AgentStreamEvent`'s
-`background_work_settled`, in `packages/server/src/server/agent/agent-sdk-types.ts`.
+`background_work_settled`, in `packages/server/src/server/agent/agent-sdk-types.ts`. The two
+provider keys: `CodexBackgroundCommandsOptionsShape` in
+`packages/server/src/server/agent/providers/codex/background-commands.ts`, which Codex's strict
+options schema takes, and `ACPRunningToolsOptionsShape` in
+`packages/server/src/server/agent/providers/acp-running-tools.ts`, which the ACP options schema and
+S10's check take.
 
 - **The hold.** Where the manager would make an agent idle after a turn, it keeps it `running`
   while `hasPendingBackgroundWork()` is true (`agent/finish-hold.ts`). So everything that means done
@@ -331,13 +339,19 @@ The contract: `PluginHookEvents["agent.finish.after"]` (legacy name `agent.finis
   holds. The hold ends only on facts, never on silence: a background shell that never ends (a dev
   server) holds the agent until a person's Stop, an archive, the runtime's exit or a daemon restart.
   The count resets at each query start, on runtime exit and on close.
+- **Codex and a custom ACP provider** hold when their provider entry's options ask: "S6 on Codex"
+  and "S6 on ACP" below. Without the key, each holds nothing, as upstream has it.
+- **A daemon of an earlier tag** advertises the same `S6` and holds Claude alone: its strict Codex
+  options schema refuses `holdBackgroundCommands` when a Codex agent is created, and its ACP options
+  schema passes `holdRunningTools` through and holds nothing. The id does not tell the two apart, so
+  a plugin that writes the keys is installed after the daemon that knows them.
 - **Other providers hold nothing.** A session without `hasPendingBackgroundWork` is never pending.
   Upstream from 0.16.0 keeps a background-work inventory for every provider (`agent/background-work/`,
   the `background_work` stream event) and holds nothing with it. Codex's lists one kind, a shell
-  process that outlived its turn (`thread/backgroundTerminals/list`, polled while not empty), and
-  cannot tell a build that will end from a server that never does; it is read by a request the turn's
-  end starts, so it is not current at that end; and nothing shows Codex starting a turn to report a
-  terminal's end. So a Codex agent is finished at its turn's end, as upstream has it.
+  process that outlived its turn (`thread/backgroundTerminals/list`, polled while not empty); it is
+  read by a request the turn's end starts, so it is not current at that end, and nothing in it starts
+  a turn to report a terminal's end. S6 on Codex counts from the app-server's own item events
+  instead.
 - The finish notice and S3 read the release: an idle state after a held turn end is the finish, and
   S3 looks again at a turn's end event.
 - Upstream's idle runtime release and stale plugin-session reopen both skip a held agent: it is
@@ -364,6 +378,105 @@ reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 `agent/providers/claude/agent.background-work.test.ts`,
 `agent/providers/claude/runtime-safety.pending-work.test.ts`, and the Claude 2.1.283 captures in
 `agent/providers/claude/test-fixtures/claude-2.1.283/` (from a project by sting8k, MIT, `NOTICE` beside them).
+
+### S6 on Codex
+
+A Codex provider's options may set `holdBackgroundCommands: true`.
+
+- **The count.** The session keeps its own map of the root thread's `commandExecution` items, by
+  item id, from `item/started` to any `item/completed`, whatever its status. One still open when its
+  turn ends outlived it and holds the agent. A turn that is interrupted, a person's Stop of a running
+  turn included, takes its own commands with it: Codex's interrupt ends them, and their end is owed
+  to no one. Sub-agent threads are not counted (Claude's count takes sub-agents in).
+- **The wake.** Each time counted commands have ended and no turn is open, the session starts one
+  turn of its own, whatever else still runs, with the session's own model, mode and instructions,
+  whose input is a notice of facts: each command that ended since the last notice, its exit code
+  and the tail of its output (how much: `BACKGROUND_COMMANDS_NOTICE_LIMITS`). It shows on the
+  timeline as a task notice, a tool item; the notice Codex echoes back as the turn's user message is
+  kept off it, so no person's message appears. Ends that come while a turn is open, a wake turn
+  included, wait for that turn's end and go in one notice. While other commands still run, the
+  agent stays held after the wake turn, and the next end wakes it again, as a Claude seat is woken
+  at each task's end. The wake does not read the hold: after a Stop released the agent, a command's
+  end still wakes one turn, which is a finish of its own.
+- **A prompt that races the wake.** The session marks the wake as a running turn before it sends
+  `turn/start`, so a prompt takes the manager's replace path. Whenever the prompt's own start comes,
+  it cuts the wake: it waits for Codex to name the wake's turn, interrupts it, and starts once that
+  turn has ended or an interrupt's time has passed, so one turn is open at a time on the wire. A
+  Stop of a wake Codex has not named ends its run at once; the turn is interrupted once named. What
+  a cut wake sends, a refusal of its start included, reaches no run: the run it was announced as is
+  over. The notice of a cut wake is not sent again.
+- **The release.** A wake turn's end with nothing counted; a person's Stop; the app-server's exit
+  while held, which emits a turn failure with no turn open and clears the count. Close clears it.
+- The key never reaches Codex's thread config.
+
+**Why upstream does not give it.** Upstream finishes a Codex agent at its turn's end while a
+command it left running still runs, and nothing starts a turn when that command ends: the agent
+hears of it only if a person writes to it.
+
+**Why a provider file changes.** Only the Codex provider reads the app-server's notifications and
+can start a turn. In `codex-app-server-agent.ts`: an import, a field, `hasPendingBackgroundWork()`,
+one-line calls where a notification is read, where a turn starts, where an event is emitted, where
+a user message item is read, in `interrupt`, `close`, the app-server's exit and the thread config,
+and the methods that start and cut the wake turn, because they use the session's own turn-start
+and interrupt paths. In `codex/options.ts`: the
+schema entry. The logic is in `codex/background-commands.ts`.
+
+**Upstream files**, under `packages/server/src/server`: `agent/providers/codex-app-server-agent.ts`,
+`agent/providers/codex/options.ts`, `agent/providers/codex/test-utils/fake-app-server.ts`. New:
+`agent/providers/codex/background-commands.ts`; tested in
+`plugins/codex-background-commands.e2e.test.ts`, on a real Codex session over the fake app-server.
+
+### S6 on ACP
+
+A custom ACP provider (`extends: "acp"`) may set `holdRunningTools: true` in its `options`, beside
+S10's key. It serves any ACP agent; whether an agent behaves as the rule below expects is that
+agent's, so an entry turns it on only for a program seen to.
+
+- **The count.** The session keeps its own set of tool calls, from live frames only: a call enters on
+  `pending` or `in_progress` after the session's first prompt, and leaves on `completed` or
+  `failed`. A history replayed at a load comes before any prompt and never counts.
+- **The hold.** A turn whose response is `end_turn` while a call is counted leaves the agent held. A
+  turn that ends any other way drops the calls it opened, which hold nothing, and keeps the calls of
+  earlier turns: a turn cut by a new prompt does not end the hold on an earlier build.
+- **Wire order.** The SDK hands the session a prompt's response and the frames after it without
+  waiting between them, so a frame sent just after the response could be read inside the turn it
+  ended. Frames that follow a prompt's response reach the session only once it has taken that
+  response.
+- **The agent's own turn.** While the agent is held, the first frame it sends with no prompt open,
+  other than a bare usage update, opens a turn of the session's own (`turn_started` with no
+  foreground turn, which the manager takes as it takes Claude's); its frames, and a permission
+  request in it, belong to it. It ends by upstream's settle rule for a deferred ACP turn, with
+  upstream's own times (`RUNNING_TOOLS_TURN_TIMES` names them): the settle delay after a usage
+  update that follows a reply, else the quiet time after the last frame, so the finish of an agent
+  that says nothing after its work ends is that late. Its end with nothing counted releases the
+  hold. A frame with no prompt open while the agent is not held stays as upstream has it.
+- **A prompt or a cancel** during that turn ends it in the session and sends the agent nothing
+  (`session/cancel` is sent only with a prompt open), so the prompt goes at once.
+- **The release.** That turn's end with nothing counted; a person's Stop; the agent's exit while
+  held, which emits a turn failure with no turn open and clears the count. While a counted call is
+  open, `canStopRuntime` answers no, so upstream's idle runtime release does not stop a process
+  whose work still runs after a Stop. Close clears everything.
+
+**Why upstream does not give it.** Upstream's ACP provider finishes the agent at the prompt's
+response. Upstream's plugin-package ACP connection can keep a turn open past `end_turn` instead
+(`deferTurnOnRunningTools`); this shape differs on purpose: there, an interrupt of the kept turn
+retires the session, and an agent that ends its task when its session closes loses its work to a
+word meant to steer it; a held agent here is in no turn, so a word, a Stop or a prompt leaves the
+work alive. The settle rule for the agent's tail is upstream's.
+
+**Why a provider file changes.** Only the ACP provider reads the agent's frames and owns its
+stream. In `acp-agent.ts`: an import, a field built in the constructor, `hasPendingBackgroundWork()`,
+one-line calls where a prompt is sent and its response taken, where a frame and a permission request
+are read, in `interrupt` with no prompt open, in `canStopRuntime`, `close` and the process's exit,
+and the stream passed through the session's tap. In `acp-options.ts`: the schema entry; in S10's
+`acp-session-options.ts`: the key in the check by the provider's id. The logic is in
+`acp-running-tools.ts`.
+
+**Upstream files**, under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
+`agent/providers/acp-options.ts`. The fork's own: `agent/providers/acp-session-options.ts`,
+`agent/providers/test-utils/fake-acp-session-agent.mjs`. New:
+`agent/providers/acp-running-tools.ts`; tested in `plugins/acp-running-tools.e2e.test.ts`, on the
+stub agent, with the frame kinds and order an ACP agent was seen to send.
 
 ## S7: an agent tool may load up front, and on Codex run without approval
 
