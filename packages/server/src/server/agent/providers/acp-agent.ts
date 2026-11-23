@@ -7,6 +7,7 @@ import {
 } from "@getpaseo/protocol/provider-line-reader";
 import { ACPProviderOptionsSchema } from "./acp-options.js";
 import { acpSessionMeta } from "./acp-session-options.js";
+import { ACPRunningTools } from "./acp-running-tools.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive } from "../provider-options.js";
 import { type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -2198,6 +2199,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private bootstrapThreadEventPending = false;
   private readonly interruptGraceMs: number;
   private readonly interruptKillGraceMs: number;
+  private readonly runningTools: ACPRunningTools;
   private readonly terminateProcess: ProcessTerminator;
 
   constructor(config: AgentSessionConfig, options: ACPAgentSessionOptions) {
@@ -2242,6 +2244,14 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.waitForInitialCommands = options.waitForInitialCommands ?? false;
     this.initialCommandsWaitTimeoutMs = options.initialCommandsWaitTimeoutMs ?? 1500;
     this.extensionCommandsParser = options.extensionCommandsParser;
+    this.runningTools = new ACPRunningTools(
+      () => this.config.providerOptions?.holdRunningTools === true,
+      {
+        provider: this.provider,
+        emit: (event) => this.pushEvent(event),
+        hasPendingPermissions: () => this.pendingPermissions.size > 0,
+      },
+    );
   }
 
   get nativeTitle(): string | null {
@@ -2453,6 +2463,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const child = this.child;
     const failOnDisconnect = () => void this.failDisconnectedTurn(turnId, child);
     connection.signal.addEventListener("abort", failOnDisconnect, { once: true });
+    this.runningTools.promptSent();
     void connection
       .prompt({
         sessionId: this.sessionId,
@@ -3136,6 +3147,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
     const turnId = this.activeForegroundTurnId;
     if (!turnId) {
+      this.runningTools.interrupt();
       return;
     }
 
@@ -3186,6 +3198,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       this.retiredAfterInterrupt = true;
       this.synthesizeCanceledToolCalls();
       this.toolCalls.clear();
+      this.runningTools.clear();
     } finally {
       this.retiringForInterrupt = false;
     }
@@ -3271,12 +3284,17 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
   }
 
+  hasPendingBackgroundWork(): boolean {
+    return this.runningTools.isPending();
+  }
+
   async canStopRuntime(): Promise<boolean> {
     return (
       this.activeForegroundTurnId === null &&
       this.pendingPermissions.size === 0 &&
       this.pendingUserMessage === null &&
-      !Array.from(this.terminalEntries.values()).some((terminal) => terminal.running)
+      !Array.from(this.terminalEntries.values()).some((terminal) => terminal.running) &&
+      this.runningTools.canStop()
     );
   }
 
@@ -3287,6 +3305,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.closed = true;
     this.activeTurn?.resolveSettled();
     this.activeTurn = null;
+    this.runningTools.clear();
 
     this.deliverTranslatedEvents(this.flushPendingUserMessage());
     this.settleCommandsReady();
@@ -3356,6 +3375,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         }),
     );
     const request = mapPermissionRequest(this.provider, requestId, params, toolSnapshot);
+    const turnId = this.activeForegroundTurnId ?? this.runningTools.permissionRequested();
 
     const promise = new Promise<RequestPermissionResponse>((resolve, reject) => {
       this.pendingPermissions.set(requestId, {
@@ -3363,7 +3383,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         options: params.options,
         resolve,
         reject,
-        turnId: this.activeForegroundTurnId,
+        turnId,
         toolCallId: params.toolCall.toolCallId,
       });
     });
@@ -3372,7 +3392,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       type: "permission_requested",
       provider: this.provider,
       request,
-      turnId: this.activeForegroundTurnId ?? undefined,
+      turnId: turnId ?? undefined,
     });
     return promise;
   }
@@ -3395,6 +3415,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       return;
     }
 
+    this.runningTools.frame(params.update, this.activeForegroundTurnId !== null);
     const events = this.translateSessionUpdate(params.update);
     this.logger.trace(
       {
@@ -3636,8 +3657,9 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       ) {
         return;
       }
+      const held = this.runningTools.clear();
       this.logger.warn(
-        { pid: child.pid, code, signal, idle: !this.activeForegroundTurnId },
+        { pid: child.pid, code, signal, idle: !this.activeForegroundTurnId && !held },
         "ACP agent process exited unexpectedly",
       );
       if (this.activeForegroundTurnId) {
@@ -3650,6 +3672,13 @@ export class ACPAgentSession implements AgentSession, ACPClient {
             `ACP agent exited unexpectedly (${code ?? "null"}${signal ? `, ${signal}` : ""})`,
           diagnostic: stderrChunks.join("").trim() || undefined,
           turnId: this.activeForegroundTurnId,
+        });
+      } else if (held) {
+        this.pushEvent({
+          type: "turn_failed",
+          provider: this.provider,
+          error: `ACP agent exited unexpectedly (${code ?? "null"}${signal ? `, ${signal}` : ""})`,
+          diagnostic: stderrChunks.join("").trim() || undefined,
         });
       }
     });
@@ -3675,7 +3704,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         },
       },
     );
-    const connection = new ClientSideConnection(() => this, stream);
+    const connection = new ClientSideConnection(() => this, this.runningTools.tap(stream));
     // Take ownership before initialize so the outer initialization guard can
     // close the process even when the ACP handshake itself rejects.
     this.child = child;
@@ -4199,6 +4228,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   }
 
   private handlePromptResponse(response: PromptResponse, turnId: string): void {
+    this.runningTools.answered(response.stopReason);
     this.currentTurnUsage = mapACPUsage(response.usage) ?? this.currentTurnUsage;
 
     switch (response.stopReason) {
