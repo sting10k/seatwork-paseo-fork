@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ACPRunningToolsOptionsShape } from "./acp-running-tools.js";
 import { ACPSessionOptionsShape } from "./acp-session-options.js";
 
 export const ACPProviderOptionsSchema = z
@@ -18,5 +19,6 @@ export const ACPProviderOptionsSchema = z
       })
       .optional(),
     ...ACPSessionOptionsShape,
+    ...ACPRunningToolsOptionsShape,
   })
   .passthrough();

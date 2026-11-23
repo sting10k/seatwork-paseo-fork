@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AgentSessionConfig } from "../agent-sdk-types.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { composeSystemPromptParts } from "../system-prompt.js";
+import { ACPRunningToolsOptionsShape } from "./acp-running-tools.js";
 
 /** The S10 keys of `ACPProviderOptionsSchema`; a provider that sets none sends what upstream sends. */
 export const ACPSessionOptionsShape = {
@@ -13,7 +14,9 @@ export const ACPSessionOptionsShape = {
     .optional(),
 };
 
-const ACPSessionOptionsSchema = z.object(ACPSessionOptionsShape).passthrough();
+const ACPSessionOptionsSchema = z
+  .object({ ...ACPSessionOptionsShape, ...ACPRunningToolsOptionsShape })
+  .passthrough();
 
 type ACPSessionMetaSource = Pick<
   AgentSessionConfig,
@@ -22,7 +25,7 @@ type ACPSessionMetaSource = Pick<
 
 /**
  * Returns an ACP client's session options unchanged, or throws an error that names the provider and
- * each of S10's options that is not valid, before the validator's own words.
+ * each of S10's and S6's options that is not valid, before the validator's own words.
  */
 export function checkACPSessionOptions(
   providerId: string,
