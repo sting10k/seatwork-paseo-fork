@@ -1,21 +1,94 @@
-// A stdio ACP agent for S10's tests. argv[2] is a JSON scenario:
+// A stdio ACP agent for S10's and S6's tests. argv[2] is a JSON scenario:
 //   log:         a file each request is appended to as { method, params }, one JSON line each;
 //                a session/new line also names the session it opened
 //   loadSession: the agent loads sessions (session/load); else it resumes them (session/resume)
+//   prompts:     by prompt text, { frames, stopReason, after }: the frames it sends, how the
+//                prompt ends (end_turn when absent), and frames sent in one write with the response
+//   replay:      frames a session/load sends before it answers
+//   control:     a file it reads lines from, each { frames } sent with no prompt open, or { exit }
+//   logCancels:  session/cancel is appended to the log too
+//   ignoreCancels: session/cancel ends no "hold" prompt, as an agent that hangs
+// A frame is "tool:<id>:<status>", "thought", "say:<text>" or "usage".
 // A prompt "hold" runs until cancelled; any other prompt answers one chunk and ends with end_turn.
-import { appendFileSync } from "node:fs";
-import { Readable, Writable } from "node:stream";
+import { appendFileSync, readFileSync } from "node:fs";
+import { Readable } from "node:stream";
 import { AgentSideConnection, ndJsonStream } from "@agentclientprotocol/sdk";
 
 const scenario = JSON.parse(process.argv[2] ?? "{}");
 let sessions = 0;
+let session = null;
 const held = new Map();
+const openedTools = new Set();
+let pendingWrite = null;
 
 function record(method, params, sessionId) {
   appendFileSync(scenario.log, JSON.stringify({ method, params, sessionId }) + "\n");
 }
 
-const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
+function frameUpdate(frame) {
+  const [kind, ...rest] = frame.split(":");
+  if (kind === "tool") {
+    const [toolCallId, status] = rest;
+    if (openedTools.has(toolCallId))
+      return { sessionUpdate: "tool_call_update", toolCallId, status };
+    openedTools.add(toolCallId);
+    return {
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "Run a command",
+      kind: "execute",
+      status,
+    };
+  }
+  if (kind === "thought") {
+    return {
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "Thinking." },
+    };
+  }
+  if (kind === "say") {
+    return {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: rest.join(":") },
+    };
+  }
+  return { sessionUpdate: "usage_update", used: 1000, size: 200000 };
+}
+
+async function send(sessionId, frames = []) {
+  for (const frame of frames) {
+    await connection.sessionUpdate({ sessionId, update: frameUpdate(frame) });
+  }
+}
+
+// Output written while pendingWrite is set goes out in one write when it is flushed.
+const output = new WritableStream({
+  write(chunk) {
+    if (pendingWrite) pendingWrite.push(chunk);
+    else process.stdout.write(chunk);
+  },
+});
+
+function flushPendingWrite() {
+  const chunks = pendingWrite ?? [];
+  pendingWrite = null;
+  process.stdout.write(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))));
+}
+
+let controlRead = 0;
+if (scenario.control) {
+  setInterval(() => {
+    const lines = readFileSync(scenario.control, "utf8").split("\n").filter(Boolean);
+    for (const line of lines.slice(controlRead)) {
+      const command = JSON.parse(line);
+      if (command.exit !== undefined) process.exit(command.exit);
+      void send(session, command.frames);
+    }
+    controlRead = lines.length;
+  }, 20).unref();
+}
+
+const stream = ndJsonStream(output, Readable.toWeb(process.stdin));
 export const connection = new AgentSideConnection(
   (agentConnection) => ({
     async initialize() {
@@ -30,11 +103,14 @@ export const connection = new AgentSideConnection(
     async newSession(params) {
       sessions += 1;
       const sessionId = `stub-session-${process.pid}-${sessions}`;
+      session = sessionId;
       record("session/new", params, sessionId);
       return { sessionId };
     },
     async loadSession(params) {
       record("session/load", params);
+      session = params.sessionId;
+      await send(params.sessionId, scenario.replay);
       return {};
     },
     async unstable_resumeSession(params) {
@@ -51,6 +127,15 @@ export const connection = new AgentSideConnection(
         await new Promise((resolve) => held.set(params.sessionId, resolve));
         return { stopReason: "cancelled" };
       }
+      const script = scenario.prompts?.[text];
+      if (script) {
+        await send(params.sessionId, script.frames);
+        if (script.after) {
+          pendingWrite = [];
+          setTimeout(() => void send(params.sessionId, script.after).then(flushPendingWrite), 0);
+        }
+        return { stopReason: script.stopReason ?? "end_turn" };
+      }
       await agentConnection.sessionUpdate({
         sessionId: params.sessionId,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } },
@@ -58,6 +143,8 @@ export const connection = new AgentSideConnection(
       return { stopReason: "end_turn" };
     },
     async cancel({ sessionId }) {
+      if (scenario.logCancels) record("session/cancel", { sessionId });
+      if (scenario.ignoreCancels) return;
       held.get(sessionId)?.();
       held.delete(sessionId);
     },
