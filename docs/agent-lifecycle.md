@@ -16,7 +16,10 @@ A turn that ends with background work it started still running leaves the agent 
 (`agent/finish-hold.ts`). The session says so through `hasPendingBackgroundWork()`; Claude's counts
 its background shells, Monitors, sub-agents and workflows from the `background_tasks_changed` roster
 until each one's task notification arrives, leaving out tasks Claude flags `ambient` or `awaited`,
-which bring no follow-up turn. Everything that means "done" waits with it: the finish
+which bring no follow-up turn. With an option of their provider entry, Codex's counts root-thread
+commands that outlived their turn and wakes the agent with a notice at each end, and a
+custom ACP provider's counts tool calls a turn left running and makes what the agent sends after
+one ends a turn of its own; see the fork's `SEATWORK.md`, S6. Everything that means "done" waits with it: the finish
 notice to the creator, `finished` attention, idle plugin deliveries and `wait_for_agent`. The hold
 ends when the turn that work wakes ends with nothing pending, when the session reports the work
 settled with no turn after it (Claude's `idle` report after the last notification), when the runtime exits, or at a person's Stop, which makes the agent

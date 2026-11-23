@@ -775,8 +775,11 @@ ended before it started.
 
 The agent is at rest, once per stretch of work: after the `agent.turn.after` that left it idle or in
 error, never while background work a turn started still runs. A turn that ends with a background
-shell, Monitor or sub-agent still running leaves the agent `running`; the finish comes after the turn
-that work wakes, or when the work ends with no turn after it. `outcome` is `{ kind: "idle" }`,
+shell, Monitor or sub-agent still running leaves the agent `running`; so does, on a Codex provider
+whose options set `holdBackgroundCommands: true`, a command that outlived its turn, and on a custom
+ACP provider whose options set `holdRunningTools: true`, a tool call its turn left running. Other
+providers hold nothing. The finish comes after the turn that work wakes, or when the work ends with
+no turn after it. `outcome` is `{ kind: "idle" }`,
 `{ kind: "stopped" }` after a person's Stop, which ends the wait for background work at once, or
 `{ kind: "error", error: { message } }`. Build one report per finish; keep per-turn bookkeeping on
 `agent.turn.after`.
