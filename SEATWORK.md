@@ -76,6 +76,17 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   from the app's skill settings (`agent.skills.save_selection.request`) or in `config.json`.
   Upstream's own case in `orchestration-skills/internal/selection-store.test.ts` ("does not expose
   selection through the generic config patch path") stands as upstream wrote it.
+- **The agent tools' endpoint.** Upstream serves `/mcp/agents` (`bootstrap.ts`: `createMcpHandler`
+  of `@modelcontextprotocol/server`, through `toNodeHandler` of `@modelcontextprotocol/node`) to a
+  client of protocol `2026-07-28` by that version's per-request envelope, and to a client of a 2025
+  version statelessly, the library's `legacy` serving. Each request builds the caller's server afresh
+  from its `callerAgentId`, so the tools it is offered, S7's `_meta` and its provider's tool policy are
+  the same in both. A call of a tool the caller is not offered is an error of the MCP call
+  (`Tool <name> not found`). A password-protected daemon refuses a request that carries neither the
+  capability token it gives its agents nor the password, with 401, before any MCP processing; one
+  with no password is open, as upstream's comment on `isAgentMcpRequestAuthorized` (`auth.ts`) says.
+  The fork adds nothing; its proofs that a client of either version gets the same are in
+  `plugins/agent-tools.e2e.test.ts`.
 - **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
   is upstream's (`reloadPlugin` in `plugins/index.ts`), in this order: the plugin's recorded error is
   cleared; the running instance is stopped (`shutdown`, then SIGTERM after 2 s and SIGKILL 2 s later,
@@ -97,7 +108,8 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
     gap is created as if the plugin were not installed, and a session opened in the gap gets none of
     the plugin's env or tools); a plugin RPC fails with `Plugin is not available: <id>`, and
     `paseo plugin ls` shows the plugin `failed` until the new instance is ready; an agent tool call
-    fails with `Tool <name> not found`, as the tools are bound to the old instance.
+    fails with `Tool <name> not found`, an error of the MCP call and not a tool's result, as the
+    tools are bound to the old instance.
   - **After ready.** Each open session is stale and reopens before its next prompt while it is at
     rest, with the new instance's `agent.open.before` and tools. A busy agent keeps no plugin tools
     until its turn ends and a prompt comes; a held agent (S6) keeps none until it is at rest and a
@@ -596,7 +608,8 @@ contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
 "Attach tools to agents".
 
 - **`alwaysLoad`.** The tool is listed on Paseo's MCP server with `_meta["anthropic/alwaysLoad"]`,
-  so Claude Code loads it up front instead of deferring it behind its tool search, while Paseo's
+  to a client of either protocol version the endpoint serves (see "What the fork leaves to
+  upstream"), so Claude Code loads it up front instead of deferring it behind its tool search, while Paseo's
   other tools stay deferred. Codex chooses exposure per MCP server only: when a session opens with a
   marked tool, Paseo hands the provider `eagerPaseoTools` in the launch context and Codex gets
   `omit_tools_from = ["code_mode"]` on the injected `paseo` server, so every tool of that server,
