@@ -2411,19 +2411,34 @@ export default function contribute(server) {
 /** The protocol eras the agent endpoint serves: 2026-07-28 by its per-request envelope, a 2025 version statelessly. */
 const ENDPOINT_ERAS: readonly VersionNegotiationMode[] = [{ pin: "2026-07-28" }, "legacy"];
 
-/** A client of the newer MCP library on the agent endpoint, at `mode`'s era, calling as `callerAgentId`. */
-async function eraClient(port: number, mode: VersionNegotiationMode, callerAgentId?: string) {
+/** A client of the newer MCP library on the agent endpoint, at `mode`'s era, sending `bearer` and naming `callerAgentId`. */
+async function eraClient(
+  port: number,
+  mode: VersionNegotiationMode,
+  { bearer, callerAgentId }: { bearer: string | null; callerAgentId?: string },
+) {
   const url = new URL("/mcp/agents", `http://127.0.0.1:${port}`);
   if (callerAgentId) url.searchParams.set("callerAgentId", callerAgentId);
   const client = new StandardMcpClient(
     { name: "agent-endpoint-test", version: "1" },
     { versionNegotiation: { mode } },
   );
-  await client.connect(new StandardMcpHttpTransport(url));
+  const headers: Record<string, string> = bearer ? { Authorization: `Bearer ${bearer}` } : {};
+  await client.connect(new StandardMcpHttpTransport(url, { requestInit: { headers } }));
   expect(client.getNegotiatedProtocolVersion()).toMatch(
     mode === "legacy" ? /^2025-/ : /^2026-07-28$/,
   );
   return client;
+}
+
+/** How `caller` reaches the agent endpoint: an agent by its own token, anyone else by the daemon's local credential, naming `caller`. */
+function credentialOf(
+  daemon: Awaited<ReturnType<typeof createTestPaseoDaemon>>,
+  caller: string | undefined,
+) {
+  const agentToken = caller ? daemon.daemon.agentManager.getAgentMcpToken(caller) : null;
+  if (agentToken) return { bearer: agentToken };
+  return { bearer: readLocalCredential(daemon.paseoHome), callerAgentId: caller };
 }
 
 test("S7: a 2026-07-28 client and a 2025 client of the agent endpoint both get alwaysLoad's meta", async () => {
@@ -2441,7 +2456,7 @@ export default function contribute`,
   try {
     const agent = await h.create({ x: "y" });
     for (const mode of ENDPOINT_ERAS) {
-      const mcp = await eraClient(h.daemon.port, mode, agent.id);
+      const mcp = await eraClient(h.daemon.port, mode, credentialOf(h.daemon, agent.id));
       try {
         const { tools } = await mcp.listTools();
         expect(tools.find((tool) => tool.name === "eager_echo")?._meta).toEqual({
@@ -2450,6 +2465,114 @@ export default function contribute`,
         expect(tools.find((tool) => tool.name === "plugin_echo")?._meta).toBeUndefined();
       } finally {
         await mcp.close();
+      }
+    }
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+/** What a client gets of a tool on the agent endpoint: whether it is listed, and the text of a call that ran. */
+async function toolReach(mcp: StandardMcpClient, name: string, args: Record<string, unknown>) {
+  const listed = (await mcp.listTools()).tools.some((tool) => tool.name === name);
+  const ran = await mcp.callTool({ name, arguments: args }).then(
+    (result) => (result.isError ? null : ((result.content as { text?: string }[])[0]?.text ?? "")),
+    () => null,
+  );
+  return { listed, ran };
+}
+
+test("the agent endpoint offers and runs a plugin tool only for the agent it is attached to, on either protocol era", async () => {
+  const h = await setup();
+  try {
+    const attached = await h.create({ x: "y" });
+    const other = await h.create();
+    for (const mode of ENDPOINT_ERAS) {
+      for (const caller of [attached.id, other.id, "not-an-agent", undefined]) {
+        const mcp = await eraClient(h.daemon.port, mode, credentialOf(h.daemon, caller));
+        try {
+          const { listed, ran } = await toolReach(mcp, "plugin_echo", { text: "hello" });
+          const ranAs = ran === null ? null : JSON.parse(ran).agent.id;
+          expect({ mode, caller, listed, ranAs }).toEqual({
+            mode,
+            caller,
+            listed: caller === attached.id,
+            ranAs: caller === attached.id ? attached.id : null,
+          });
+        } finally {
+          await mcp.close();
+        }
+      }
+    }
+    const mcp = await eraClient(h.daemon.port, "legacy", credentialOf(h.daemon, attached.id));
+    try {
+      const result = await mcp.callTool({ name: "plugin_echo", arguments: { text: "count" } });
+      const content = result.content as { type: string; text: string }[];
+      expect(JSON.parse(content[0]!.text).calls).toBe(ENDPOINT_ERAS.length + 1);
+    } finally {
+      await mcp.close();
+    }
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("the agent endpoint withholds the tools its provider disables from the agent, on either protocol era", async () => {
+  const h = await setup(false, pluginSource, { disabledTools: ["plugin_echo", "list_agents"] });
+  try {
+    const attached = await h.create({ x: "y" });
+    for (const mode of ENDPOINT_ERAS) {
+      const mcp = await eraClient(h.daemon.port, mode, credentialOf(h.daemon, attached.id));
+      try {
+        expect(await toolReach(mcp, "plugin_echo", { text: "hello" })).toEqual({
+          listed: false,
+          ran: null,
+        });
+        expect(await toolReach(mcp, "list_agents", {})).toEqual({ listed: false, ran: null });
+        const allowed = await toolReach(mcp, "list_workspaces", {});
+        expect(allowed.listed).toBe(true);
+        expect(allowed.ran).not.toBeNull();
+      } finally {
+        await mcp.close();
+      }
+    }
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
+test("the agent endpoint refuses a client of either era with neither an agent's token nor the local credential, and holds an agent's token to its own id", async () => {
+  const h = await setup();
+  try {
+    const attached = await h.create({ x: "y" });
+    const other = await h.create();
+    const token = h.daemon.daemon.agentManager.getAgentMcpToken(attached.id);
+    expect(typeof token).toBe("string");
+    const cases = [
+      { bearer: null, callerAgentId: attached.id, want: /Unauthorized|HTTP 401/ },
+      { bearer: "not-the-token", callerAgentId: attached.id, want: /Unauthorized|HTTP 401/ },
+      { bearer: token, callerAgentId: other.id, want: /does not match|HTTP 403/ },
+      { bearer: token, callerAgentId: attached.id, want: true },
+      { bearer: token, callerAgentId: undefined, want: true },
+    ];
+    for (const mode of ENDPOINT_ERAS) {
+      for (const { bearer, callerAgentId, want } of cases) {
+        const served = await eraClient(h.daemon.port, mode, { bearer, callerAgentId }).then(
+          async (mcp) => {
+            try {
+              return (await mcp.listTools()).tools.some((tool) => tool.name === "plugin_echo");
+            } finally {
+              await mcp.close();
+            }
+          },
+          (error: unknown) => String(error),
+        );
+        expect({ mode, bearer, callerAgentId, served }).toEqual({
+          mode,
+          bearer,
+          callerAgentId,
+          served: want === true ? true : expect.stringMatching(want),
+        });
       }
     }
   } finally {
