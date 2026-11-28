@@ -4,11 +4,11 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Every seam of this list is on branch `seatwork-017`. Git says the rest:
-`git describe --tags --abbrev=0 --exclude='*-*' seatwork-017` prints the upstream tag it sits on;
-`git log --oneline --reverse <that tag>..seatwork-017` lists the stack, a commit or more per seam
+Every seam of this list is on branch `seatwork-018`. Git says the rest:
+`git describe --tags --abbrev=0 --exclude='*-*' seatwork-018` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..seatwork-018` lists the stack, a commit or more per seam
 beside the carried fixes and the test and document commits;
-`git describe --tags --abbrev=0 seatwork-017` names the newest release on it, and
+`git describe --tags --abbrev=0 seatwork-018` names the newest release on it, and
 `git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
@@ -110,11 +110,14 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
     `paseo plugin ls` shows the plugin `failed` until the new instance is ready; an agent tool call
     fails with `Tool <name> not found`, an error of the MCP call and not a tool's result, as the
     tools are bound to the old instance.
-  - **After ready.** Each open session is stale and reopens before its next prompt while it is at
-    rest, with the new instance's `agent.open.before` and tools. A busy agent keeps no plugin tools
-    until its turn ends and a prompt comes; a held agent (S6) keeps none until it is at rest and a
-    prompt comes, a text sent while it is held included. So reload a plugin only while the room it
-    serves is quiet, with a source that builds.
+  - **After ready.** Upstream's session attachments (#10106, `plugins/session-attachments.ts`)
+    rerun the new instance's `agent.open.before`, with `reason: "refresh"`, for each live session
+    at its next tool listing, plugin tool call or prompt, and swap in that instance's tools at once:
+    a busy agent, and one S6 holds, gets them at its next call without reopening. An agent's
+    session reopens before its next prompt while it is at rest, and only when the provider launch
+    the rerun gives differs from the running one (`launchesMatch`, which compares
+    `launchContract`); a held agent is `running`, so it reopens only once at rest. The gap above
+    stays, so reload a plugin only while the room it serves is quiet, with a source that builds.
 
 ## S1: a turn's result, structured
 
@@ -298,17 +301,26 @@ the Seatwork fork's paragraph under "Hooks" and the field table of "agent.open.b
   a result that leaves `persistEnv` out keeps the keys the request came with. Paseo stores them as
   `persistedEnv` in the agent's record and gives them back in `request.env` on resume and refresh. A
   hook names no secret in `persistEnv`: the record is a plain JSON file.
+- **A plugin restarted while the agent lives** is handed, in its `reason: "refresh"` open, the env
+  the running launch kept and these keys (`launched` in `plugins/session-attachments.ts`, from the
+  manager's `sessionLaunched`), while the agent is busy and while it is idle. `persistEnv` is part
+  of the launch contract the refresh compares (`chainedFields`): a restarted plugin that keeps one
+  more key reopens the idle session at its next prompt, and the key comes back after a daemon
+  restart.
 
 **Why upstream does not give it.** Upstream's create hook sees `config`, `env` and `metadata`, so it
 cannot tell who creates or settle the finish notice; upstream keeps a create's env (`launchEnv`) but
-none of an opening's. Upstream's rule that a result may leave fields out (`PluginHookRequestResults`)
+none of an opening's, and its refresh replays a plugin's open from the request the session was
+opened with, without the env the open kept. Upstream's rule that a result may leave fields out (`PluginHookRequestResults`)
 took the place of S5's own read-only fields: S5 puts its fields under that rule and adds none beside it.
 
 **Upstream files:** `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
 and under `packages/server/src/server`: `plugins/lifecycle/index.ts` (the create and open entries of
 `validateBeforeResult`), `agent/agent-manager.ts`, `agent/agent-prompt.ts`, `agent/agent-storage.ts`,
 `agent/agent-projections.ts`, `agent/create-agent/create.ts`, `agent/tools/paseo-tools.ts`,
-`agent/mcp-server.test.ts`; `public-docs/plugins/hooks.md`. New: `plugins/lifecycle/session-env.ts`,
+`agent/mcp-server.test.ts`, `plugins/session-attachments.ts` (the refresh base and `persistEnv` in
+the launch contract), `plugins/agent-tools.ts` and `plugins/index.ts` (`sessionLaunched` hands the
+base on); `public-docs/plugins/hooks.md`. New: `plugins/lifecycle/session-env.ts`,
 `agent/create-agent/prompt-source.ts`, `plugins/lifecycle/agent-create-results.test.ts`,
 `plugins/agent-create-hook.e2e.test.ts`.
 
@@ -380,6 +392,16 @@ S10's check take.
   S3 looks again at a turn's end event.
 - Upstream's idle runtime release and stale plugin-session reopen both skip a held agent: it is
   `running`.
+- **Upstream's following of a creator** (#10864, `hasPendingWakeup` on `AgentSession`): when an
+  agent's turn ends while work will start its next turn by itself, upstream's finish notice tells
+  the creator the work is pending and keeps following the agent for its later finishes. On Claude
+  the work is a live background task (`liveTasks`), a task notification not yet delivered
+  (`awaitingNotifications`) or delivered with its turn not yet opened (`notificationTurnId`), or a
+  one-shot `ScheduleWakeup`; a recurring cron is left out. It holds nothing: the agent goes idle at
+  its turn's end, and no `agent.finish.after` waits for it. With S6 the creator's notice waits for
+  the hold's release; at that release a one-shot `ScheduleWakeup` or a notification whose turn has
+  not opened still makes upstream's notice name pending work and follow on. The counts stay apart in
+  `runtime-safety.ts`: S6's quiet tasks beside upstream's one-shot wakeups.
 
 **Why upstream does not give it.** Upstream's Claude provider reports its background tasks as an
 inventory, and the agent still goes idle, and its creator hears it finished, while work it started
@@ -619,7 +641,10 @@ contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
   `mcp_servers.paseo.tools.<name>.approval_mode = "approve"`, one entry per marked tool, so the tool
   runs without Codex's approval prompt, and under approval policy `never` runs at all. Paseo's own
   tools and unmarked plugin tools keep Codex's rules. Other providers ignore it.
-- Both are taken when a session opens.
+- Both are taken when a session opens, and both are part of the launch contract upstream's refresh
+  compares (`launchContract` in `plugins/session-attachments.ts`; see "After ready"): a plugin
+  restarted to mark a tool reopens the idle session at its next prompt with the new grants, and a
+  busy agent's MCP lists the new mark at its next listing without reopening.
 
 **Why upstream does not give it.** Claude Code defers every tool of the injected `paseo` server,
 and Codex in code mode lists them only inside `exec`; Codex asks before every call to that server's
@@ -635,6 +660,7 @@ session, at both places. The logic is in `preapproved-tools.ts` and `eager-tool-
 **Upstream files:** `packages/plugin/src/server/agent-tools.ts`, and under
 `packages/server/src/server`: `plugins/agent-tools.ts`, `agent/agent-manager.ts` (marked tools to the
 launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools/plugin-tools.ts`,
+`plugins/session-attachments.ts` (the two marks in the launch contract),
 `agent/tools/types.ts`, `agent/providers/codex-app-server-agent.ts`,
 `agent/providers/codex-app-server-agent.test.ts`, `plugins/agent-tools.e2e.test.ts`;
 `public-docs/plugins/hooks.md`. New: `agent/tools/eager-tool-meta.ts`,
@@ -770,9 +796,11 @@ The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSc
   but a provider with no static modes still has its catalogue made by the client's `fetchCatalog`
   ("if modes are dynamic, probe for modes"), which for an ACP client starts the program, sends
   `initialize` and `session/new`, and closes it. A custom ACP provider is built with `modes: []`
-  and its config had no way to give any, so it was always probed. The snapshot manager keeps an ACP
-  provider's catalogue per folder (the ACP client gives no shared key) and, at a config change, warms
-  the changed provider in every folder it knows, four at a time: one start per folder at each lay.
+  and its config had no way to give any, so it was always probed. Upstream's ACP client is
+  `catalogRefresh: "on_demand"` (#10992): its catalogue is kept under one key for every folder (the
+  command, its arguments and env: `getCatalogCacheKey` in `providers/acp-agent.ts`) and left out of
+  the background refresh, and it is read again when a config change lays the provider and at each
+  Refresh.
 - **With `modes` and `models`:** the provider's modes are the declared ones, `{ id, label }` plus
   `description` when given; its default mode is the first marked `isDefault`, else none. The
   registry takes the static-modes path it already has for providers with static modes: the
@@ -783,22 +811,21 @@ The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSc
   nothing more, and the ACP client gives no catalogue key. Proven by a stand-in
   program that counts its starts as an agent, through a test daemon and the config patch a plugin sends: 0 starts
   at the lay, the listings and models and modes of six folders, a refresh of one folder and one of
-  the settings; the same provider without `modes`, 13.
+  the settings; the same provider without `modes` is started at the lay and again at each refresh.
 - **With `modes` and no `models`:** the program is still probed, for its models, as upstream; the
   catalogue's modes are then the probe's, as for any provider with static modes and no replacement
   models, and the default mode shown is the declared one.
 - **With `modes: []`:** the config declares that the agent has none. With `models` too, nothing
   starts the program, as above; the catalogue's modes are empty, and a create that names a mode is
   refused (`Invalid mode`), as for any mode not declared. Upstream's create already reads an empty
-  list as "none" and an absent one as "unknown". Proven on the same stand-in: 0 starts, the same
-  provider without `modes` 13.
-- **Upstream's background refresh** (every enabled provider's catalogue, at an interval) leaves out a
-  provider with both lists given: the registry marks its definition (`catalogFromConfig`), and the
-  snapshot manager schedules only the others (`backgroundRefreshedProviders` in
-  `agent/acp-declared-modes.ts`). A config change, a listing, a status call and a Refresh still
-  read it as above. Proven at the snapshot manager with upstream's injected timers and a stand-in
-  that is the provider's command itself, so its `--version` counts too: no start over several
-  intervals; a provider that gives only `models` is refreshed at each.
+  list as "none" and an absent one as "unknown". Proven on the same stand-in: 0 starts, where the
+  same provider without `modes` is started.
+- **Upstream's background refresh** (every enabled provider's catalogue, at an interval) leaves out
+  every custom ACP provider, declared or not, by `catalogRefresh: "on_demand"`; S11 adds nothing to
+  it. Proven at the snapshot manager with upstream's injected timers and stand-ins that are the
+  providers' commands themselves, so their `--version` counts too: no start of a custom ACP
+  provider over several intervals, at construction and after a config change lays one, while a
+  provider derived from a built-in beside them is read at each.
 - **Without `modes`:** upstream's behaviour; upstream's registry, snapshot and ACP tests stand
   untouched.
 - **A live agent is not changed.** An agent created on such a provider starts its program once, opens
@@ -837,7 +864,7 @@ for a plugin's author, `public-docs/sdk/reference.md`, its row.
   its `isDefault`. The request is `provider.acp_probe.request` (permission `daemon.manage`),
   answered by `provider.acp_probe.response`.
 - **It takes the program, not a provider id**, so it holds for an agent no provider is laid for. A
-  provider laid without its lists, to be read, is probed in every folder the daemon knows, which is
+  provider laid without its lists, to be read, is started at the lay and at each Refresh, which is
   what S11 exists to stop. What any provider's config declares does not change the answer.
 - **It keeps nothing.** No catalogue of the snapshot manager is read, written or dropped, no
   `providers_snapshot_update` is sent, the config is not touched.
@@ -856,17 +883,16 @@ for a plugin's author, `public-docs/sdk/reference.md`, its row.
   call times out), so a plugin checks `S11` first.
 
 **Why upstream does not give it.** A custom ACP provider's config can give its models but not its
-modes, and a provider with no modes is probed for them: each lay of such a provider starts the
-agent's program once per folder the daemon knows, and an agent that signs in to a service does so
-at every start. Upstream lists an agent only through a provider's catalogue, kept per folder and
+modes, and a provider with no modes is probed for them: each lay and each Refresh of such a
+provider starts the agent's program, and an agent that signs in to a service does so at every
+start. Upstream lists an agent only through a provider's catalogue, kept by the snapshot manager and
 sent to the app; no call reads a program once on request without laying a provider and touching
 that catalogue.
 
 **Upstream files:** `packages/protocol/src/provider-config.ts` (the schema entry and its type);
-`packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, a mark
-on the definition where both lists are known (`catalogFromConfig`), the
-declared modes and default set where a custom ACP provider is built, and the static-modes path
-reading them); `docs/custom-providers.md` (a row of the field table) and
+`packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, the
+declared modes and default set where a custom ACP provider is built, and the static-modes path of
+`fetchRawCatalog` and `applyCatalogConfig` reading them); `docs/custom-providers.md` (a row of the field table) and
 `public-docs/custom-providers.md` (a paragraph under "ACP providers");
 `packages/website/public/schemas/paseo.config.v1.json` (the entry in the published config schema).
 For the listing:
@@ -875,14 +901,14 @@ unions); `packages/client/src/daemon-client.ts` and `packages/client/src/index.t
 `paseo.providers.probeAcp`); `packages/server/src/server/session.ts` (one case of the provider
 dispatch); `authorization/operation-permissions.ts` (its permission);
 `agent/provider-snapshot-manager.ts` (the probe it owns, beside the catalogue limit it shares and
-the shutdown it joins, and a filter on the background refresh's two schedule lines);
+the shutdown it joins);
 `agent/providers/acp-agent.ts`, a provider file, because the catalogue read the probe reuses lives
 in the ACP client alone: `fetchCatalog`'s body moves to `readCatalog`, which also gives the mode the
 session opened in, and `fetchCatalog` calls it; `public-docs/sdk/reference.md` (a row). New:
 `agent/acp-declared-modes.ts` and `agent/acp-probe.ts`; tested in
 `daemon-e2e/acp-declared-modes.e2e.test.ts` on a stand-in program,
 `agent/providers/test-utils/fake-acp-modes-agent.mjs`, and `agent/acp-declared-modes.snapshot.test.ts`
-(the background refresh and the shutdown).
+(upstream's background refresh leaving custom ACP providers out, and the shutdown).
 
 ## Carried fixes
 
