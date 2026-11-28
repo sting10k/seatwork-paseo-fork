@@ -385,3 +385,44 @@ test("a plugin restarted to keep one more env key reopens the idle session at it
     await second.close();
   }
 }, 90_000);
+
+/** Drops the key the create kept, and keeps none. */
+const CLEARING_SOURCE = `export default function contribute(server) {
+  server.addHook("agent.open.before", async ({ request }) => {
+    const { reason, env, persistEnv } = request;
+    console.log(JSON.stringify({ hook: "open", reason, env, persistEnv }));
+    const { SEAT_HOME: _dropped, ...rest } = env;
+    return { ...request, env: rest, persistEnv: [] };
+  });
+  return () => undefined;
+}`;
+
+test("a plugin restarted after an earlier one cleared the kept env is handed none of it, and the idle session stays open", async () => {
+  const pluginDirectory = await pluginOf(CREATE_ONLY_SOURCE);
+  const room = await startDaemon({ pluginDirectory });
+  const refreshes = async () =>
+    (await room.hookLog("open")).filter((entry) => entry.reason === "refresh");
+  try {
+    const agent = await room.client.createAgent({
+      provider: "claude",
+      cwd: room.daemon.staticDir,
+      title: "Seat",
+      modeId: "bypassPermissions",
+    });
+    await writePlugin(pluginDirectory, CLEARING_SOURCE);
+    await room.client.reloadPlugin(PLUGIN_ID);
+    await room.client.sendMessage(agent.id, "Cleared");
+    await expect.poll(() => room.prompts, { timeout: 15_000 }).toEqual(["Cleared"]);
+    expect(room.launches).toEqual(["create", "resume"]);
+
+    await writePlugin(pluginDirectory, CREATE_ONLY_SOURCE);
+    await room.client.reloadPlugin(PLUGIN_ID);
+    await room.client.sendMessage(agent.id, "After");
+    await expect.poll(() => room.prompts, { timeout: 15_000 }).toEqual(["Cleared", "After"]);
+    // The third refresh is the restarted plugin's rerun, after the clear's own rerun and reopen.
+    expect((await refreshes())[2]).toEqual({ hook: "open", reason: "refresh", env: {} });
+    expect(room.launches).toEqual(["create", "resume"]);
+  } finally {
+    await room.close();
+  }
+}, 60_000);
