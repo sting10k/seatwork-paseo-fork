@@ -637,6 +637,20 @@ test("S7: a plugin restarted to mark a tool preapproved, then alwaysLoad, reopen
   }
 }, 60_000);
 
+test("S7: a plugin restarted to give its tool's marks as false launches the session as it runs: no mark is no reopen", async () => {
+  const h = await setup(false, markedToolSource({}));
+  try {
+    const a = await h.create();
+
+    await writeToolsTestPlugin(h, markedToolSource({ alwaysLoad: false, preapproved: false }));
+    await h.client.reloadPlugin("tools-test");
+    await sendAndFinish(h, a.id, "after false marks");
+    expect(h.launches).toHaveLength(1);
+  } finally {
+    await h.close();
+  }
+}, 60_000);
+
 test("built-in plugins attach and execute tools while configured plugins are disabled", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paseo-builtin-tools-"));
   const directory = path.join(root, "builtin-tools");
