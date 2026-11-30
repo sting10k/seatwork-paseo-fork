@@ -928,6 +928,15 @@ An agent's message and every notice go in the `<paseo-system>` envelope as the s
 `agent/agent-messages/delivery.test.ts`, `connected-hosts/hosts.e2e.test.ts`. It leaves the stack when
 upstream fixes issue #7520.
 
+**An ACP agent's `session/set_model` failure is reported, not passed over.** Upstream swallows any
+rejection of `session/set_model` and goes on to the model select in `configOptions`, or to the
+provider's default model with a warning, so a session opens on a model nobody chose. The fork goes
+that way only when the agent answers JSON-RPC `-32601` (`Method not found`); any other failure
+rejects with the agent's message, a session being created or resumed closes its process, and a live
+model switch fails. A resume that only replays an archived session's history releases its process
+before the configured mode, model and options are applied, so it does not fail on them. Upstream
+files: `agent/providers/acp-agent.ts`, `agent/providers/acp-agent.test.ts`.
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
