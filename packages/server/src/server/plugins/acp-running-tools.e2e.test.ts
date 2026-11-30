@@ -580,3 +580,21 @@ test("S6 on ACP: a session title and a usage update the agent sends with nothing
     "Still here.",
   );
 }, 60_000);
+
+test("S6 on ACP: what the history replays when the session is loaded again is no turn of the agent's own", async () => {
+  const room = await startRoom("acp-running-tools-replay-own-", {
+    loadSession: true,
+    replay: ["thought", "say:Done before.", "usage"],
+  });
+  const agentId = await createAgent(room, QUIET);
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+  await expect(room.client.invokePluginRpc(PLUGIN_ID, "reload", { agentId })).resolves.toEqual({
+    appliedTo: "live_session",
+  });
+  expect(await room.methods()).toContain("session/load");
+
+  await new Promise((resolve) => setTimeout(resolve, RUNNING_TOOLS_TURN_TIMES.settleDelayMs * 2));
+  expect(await hooks(room, agentId, "agent.turn.after")).toHaveLength(1);
+  expect(await hooks(room, agentId, "agent.finish.after")).toHaveLength(1);
+  expect(room.lifecycle(agentId)).toBe("idle");
+}, 60_000);

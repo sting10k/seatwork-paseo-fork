@@ -2153,3 +2153,30 @@ test("S6 on Codex: a given-up wake whose command yielded and ended before Codex 
   await expect.poll(() => room.lifecycle(agentId), { timeout: 10_000 }).toBe("idle");
   expect(await settledWakes(codex, 2_500)).toHaveLength(1);
 }, 60_000);
+
+test("S6 on Codex: a given-up wake's late model step reads none of the ends of the turn that cut it: a command of that turn that yielded and ended, with one step of its own after, is owed at that turn's end", async () => {
+  const { holdWake, release } = heldWake();
+  const room = await startRoom("codex-commands-cut-wake-late-step-", {
+    holdWake,
+    answersWakeId: true,
+    laterWakesPlay: true,
+    wakeStartsCommand: { processId: "4480", endsInStep: true, andTurnEnds: true },
+  });
+  const { agentId, codex } = await createAgent(room, ONE);
+  promptBesideTheWake(room, agentId, SLOW);
+  codex.ends(codex.commands[0]!, { status: "completed", exitCode: 0, output: "built\n" });
+  await expect.poll(() => codex.turnStarts(), { timeout: 20_000 }).toHaveLength(3);
+  await expect.poll(() => codex.open, { timeout: 10_000 }).toBe("turn-3");
+  const check = codex.startsCommandIn("turn-3", "check", "4490");
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId: "turn-3" });
+  codex.ends(check, { status: "completed", exitCode: 0, output: "ok\n" });
+
+  release();
+  await expect.poll(() => codex.wire, { timeout: 10_000 }).toContain("interrupt-refused:turn-2");
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId: "turn-3" });
+  codex.completes("turn-3");
+
+  await expect.poll(() => wakesOf(codex), { timeout: 10_000 }).toHaveLength(2);
+  expect(wakesOf(codex)[1]).toContain(check.command);
+  await expect.poll(() => room.lifecycle(agentId), { timeout: 10_000 }).toBe("idle");
+}, 60_000);
