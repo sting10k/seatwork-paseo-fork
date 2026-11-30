@@ -213,6 +213,10 @@ function isACPInvalidParams(error: unknown): boolean {
   return isACPError(error) && error.code === -32602;
 }
 
+function isACPMethodNotFound(error: unknown): boolean {
+  return isACPError(error) && error.code === -32601;
+}
+
 function extractACPErrorDataMessage(data: unknown): string | null {
   if (typeof data === "string") {
     return data.trim() || null;
@@ -2303,11 +2307,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         throw new Error(`${this.provider} does not support ACP session resume`);
       }
 
-      await this.applyConfiguredOverrides();
-
       if (this.resumePurpose === "history") {
         await this.releaseHistoryRuntime();
+        return;
       }
+
+      await this.applyConfiguredOverrides();
     } catch (error) {
       await this.closeAfterInitializationFailure(error);
     }
@@ -2752,11 +2757,14 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       selection.availableModel &&
       typeof this.connection.unstable_setSessionModel === "function"
     ) {
+      const { connection, sessionId } = this;
       try {
-        await this.connection.unstable_setSessionModel({
-          sessionId: this.sessionId,
-          modelId,
-        });
+        await this.runACPRequest(() =>
+          connection.unstable_setSessionModel({
+            sessionId,
+            modelId,
+          }),
+        );
         this.currentModel = modelId;
         this.pushEvent({
           type: "model_changed",
@@ -2764,7 +2772,10 @@ export class ACPAgentSession implements AgentSession, ACPClient {
           runtimeInfo: this.runtimeInfo(),
         });
         return;
-      } catch {
+      } catch (error) {
+        if (!isACPMethodNotFound(error)) {
+          throw error;
+        }
         // Fall through to config option path.
       }
     }
