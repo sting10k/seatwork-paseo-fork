@@ -31,15 +31,34 @@ export interface CodexCommandNotification {
   /** A turn's end status. */
   status?: string;
   item?: { id?: string; type?: string; [key: string]: unknown };
+  /** A terminal interaction's command: its item id, and its process id, each null when Codex gave none. */
+  callId?: string | null;
+  processId?: string | null;
 }
 
 interface RunningCommand {
   turnId: string;
   command: string;
+  /** Null when Codex gave none. */
+  processId: string | null;
+  /** Its tool call yielded while it ran in its turn: a model step ended, or the model wrote. */
+  detached: boolean;
   /** Its turn ended while it ran. */
   outlived: boolean;
   /** Codex gave its process id, by which the session ends an interrupted turn's commands. */
   endable: boolean;
+}
+
+/** A detached command that ended in its turn, owed at that turn's end unless its model read the end first. */
+interface StagedCommand {
+  turnId: string;
+  itemId: string;
+  /** Null when Codex gave none. */
+  processId: string | null;
+  endable: boolean;
+  ended: EndedCommand;
+  /** The model steps of its turn that ended after it did. */
+  tokenUpdatesAfter: number;
 }
 
 interface EndedCommand {
@@ -76,15 +95,19 @@ interface WakeTurn {
  * still open when its turn ends (not interrupted) outlived it: the agent has background work until
  * it ends, and its end is owed to the agent as a notice, which a wake turn of the provider's own
  * carries as soon as no turn is open, whatever else still runs; ends that come while a turn is open
- * go in one notice after it. Codex's interrupt does not end a turn's commands: the session ends
- * them, by their process id, as it ends any interrupted turn's, so their end is owed to no one;
- * one Codex gave no process id stays counted, and its end is owed. A wake's ends are told once Codex
- * has recorded its notice as the turn's user message; a wake Codex ends interrupted with no such
- * record gives them back, owed again ahead of later ones. Nothing is inferred from silence.
+ * go in one notice after it. One whose tool call yielded while it ran, and that ends in its turn
+ * with no later model step having read its end (fewer than two steps end after it, and no terminal
+ * interaction names it), is owed at its turn's end as one still open then. Codex's interrupt does
+ * not end a turn's commands: the session ends them, by their process id, as it ends any
+ * interrupted turn's, so their end is owed to no one; one Codex gave no process id stays counted,
+ * and its end is owed. A wake's ends are told once Codex has recorded its notice as the turn's user
+ * message; a wake Codex ends interrupted with no such record gives them back, owed again ahead of
+ * later ones. Nothing is inferred from silence.
  */
 export class CodexBackgroundCommands {
   private readonly running = new Map<string, RunningCommand>();
   private readonly ended: EndedCommand[] = [];
+  private readonly finishingInTurn: StagedCommand[] = [];
   private wake: WakeTurn | null = null;
   /** A wake given up before Codex named it, kept so that a late name is still known as the wake's. */
   private unnamedGivenUp: WakeTurn | null = null;
@@ -106,19 +129,81 @@ export class CodexBackgroundCommands {
       return;
     }
     if (this.readsRecordedNotice(parsed, root)) return;
-    const item = parsed.item;
+    if (parsed.threadId && parsed.threadId !== root.threadId) return;
+    const activeTurnId = parsed.turnId ?? root.turnId;
+    if (parsed.kind === "token_usage_updated") {
+      this.detachRunning(activeTurnId);
+      if (activeTurnId !== null) this.countStepAfter(activeTurnId);
+      return;
+    }
+    if (parsed.kind === "agent_message_delta" || parsed.kind === "reasoning_delta") {
+      this.detachRunning(activeTurnId);
+      return;
+    }
+    if (parsed.kind === "terminal_interaction") {
+      this.readsInteraction(parsed, activeTurnId);
+      return;
+    }
     if (
       (parsed.kind !== "item_started" && parsed.kind !== "item_completed") ||
       parsed.source !== "item" ||
-      !item?.id ||
       !root.threadId ||
-      parsed.threadId !== root.threadId ||
-      !COMMAND_ITEM_TYPES.has(String(item.type))
+      parsed.threadId !== root.threadId
     ) {
       return;
     }
+    this.readsItem(parsed, activeTurnId);
+  }
+
+  /** A root thread item's start or end: the model wrote, so the turn's commands yielded, or a command started or ended. */
+  private readsItem(parsed: CodexCommandNotification, activeTurnId: string | null): void {
+    const item = parsed.item;
+    const itemType = typeof item?.type === "string" ? item.type.toLowerCase() : "";
+    if (itemType === "agentmessage" || itemType === "reasoning") {
+      this.detachRunning(activeTurnId);
+      return;
+    }
+    if (!item?.id || !COMMAND_ITEM_TYPES.has(String(item.type))) return;
     if (parsed.kind === "item_started") this.started(item.id, parsed.turnId, item);
     else this.completed(item.id, item.exitCode, item.aggregatedOutput);
+  }
+
+  /** A model step of the turn ended: its running commands yielded, and a staged end two steps old was read. */
+  private countStepAfter(turnId: string): void {
+    let write = 0;
+    for (const entry of this.finishingInTurn) {
+      if (entry.turnId === turnId) entry.tokenUpdatesAfter += 1;
+      if (entry.tokenUpdatesAfter < 2) this.finishingInTurn[write++] = entry;
+    }
+    this.finishingInTurn.length = write;
+  }
+
+  /** The model wrote to a command's terminal, by its item id or process id: it yielded if running, and its end was read if staged. */
+  private readsInteraction(parsed: CodexCommandNotification, turnId: string | null): void {
+    const matches = (itemId: string, processId: string | null): boolean =>
+      (typeof parsed.callId === "string" && parsed.callId !== "" && itemId === parsed.callId) ||
+      (typeof parsed.processId === "string" &&
+        parsed.processId !== "" &&
+        processId !== null &&
+        processId === parsed.processId);
+    for (const [itemId, command] of this.running) {
+      if (command.outlived || (turnId && command.turnId !== turnId)) continue;
+      if (matches(itemId, command.processId)) command.detached = true;
+    }
+    let write = 0;
+    for (const entry of this.finishingInTurn) {
+      const read = (!turnId || entry.turnId === turnId) && matches(entry.itemId, entry.processId);
+      if (!read) this.finishingInTurn[write++] = entry;
+    }
+    this.finishingInTurn.length = write;
+  }
+
+  /** The turn's commands still running, of none an earlier turn left, yielded their tool calls. */
+  private detachRunning(turnId: string | null): void {
+    if (!turnId) return;
+    for (const command of this.running.values()) {
+      if (!command.outlived && command.turnId === turnId) command.detached = true;
+    }
   }
 
   /** A user message item of the root thread: Codex recorded the input of the turn it names, a wake's notice if that turn is a wake's. */
@@ -140,11 +225,15 @@ export class CodexBackgroundCommands {
     item: { [key: string]: unknown },
   ): void {
     if (!turnId || this.running.has(itemId)) return;
+    const processId =
+      typeof item.processId === "string" && item.processId !== "" ? item.processId : null;
     this.running.set(itemId, {
       turnId,
       command: typeof item.command === "string" ? item.command : "",
+      processId,
+      detached: false,
       outlived: false,
-      endable: typeof item.processId === "string" && item.processId !== "",
+      endable: processId !== null,
     });
   }
 
@@ -152,12 +241,37 @@ export class CodexBackgroundCommands {
     const command = this.running.get(itemId);
     if (!command) return;
     this.running.delete(itemId);
-    if (!command.outlived) return;
-    this.ended.push({
+    const ended: EndedCommand = {
       command: command.command,
       exitCode: typeof exitCode === "number" ? exitCode : null,
       output: typeof output === "string" ? output : "",
+    };
+    if (command.outlived) {
+      this.ended.push(ended);
+      return;
+    }
+    if (!command.detached) return;
+    this.finishingInTurn.push({
+      turnId: command.turnId,
+      itemId,
+      processId: command.processId,
+      endable: command.endable,
+      ended,
+      tokenUpdatesAfter: 0,
     });
+  }
+
+  /** The turn ended: its staged ends are owed, but on an interrupt, those the session ends by process id. All turns' with no id. */
+  private settleStaged(turnId: string | null, interrupted: boolean): void {
+    let write = 0;
+    for (const entry of this.finishingInTurn) {
+      if (turnId !== null && entry.turnId !== turnId) {
+        this.finishingInTurn[write++] = entry;
+        continue;
+      }
+      if (!interrupted || !entry.endable) this.ended.push(entry.ended);
+    }
+    this.finishingInTurn.length = write;
   }
 
   isPending(): boolean {
@@ -214,11 +328,13 @@ export class CodexBackgroundCommands {
   /**
    * Codex ended a turn, by its id, that is not the session's current turn: a wake's ends it and
    * settles what it carried, that turn's own commands are ended by the session if it was
-   * interrupted or else outlive it, and a cut wake's id is forgotten.
+   * interrupted or else outlive it, its staged ends are settled as at any turn's end, and a cut
+   * wake's id is forgotten.
    */
   turnCompleted(turnId: string, interrupted: boolean): void {
     if (!this.enabled()) return;
     this.settleCarried(turnId, interrupted);
+    this.settleStaged(turnId, interrupted);
     if (this.wake && this.wake.turnId === turnId) this.endWake();
     for (const [itemId, command] of this.running) {
       if (command.turnId !== turnId) continue;
@@ -316,8 +432,13 @@ export class CodexBackgroundCommands {
 
   /** The app-server is gone, and every command with it. Whether anything was counted. */
   clear(): boolean {
-    const counted = this.running.size > 0 || this.ended.length > 0 || this.wake !== null;
+    const counted =
+      this.running.size > 0 ||
+      this.finishingInTurn.length > 0 ||
+      this.ended.length > 0 ||
+      this.wake !== null;
     this.running.clear();
+    this.finishingInTurn.length = 0;
     this.ended.length = 0;
     this.cutTurn = null;
     this.unnamedGivenUp = null;
@@ -327,6 +448,7 @@ export class CodexBackgroundCommands {
 
   private turnEnded(turnId: string | null, interrupted: boolean): void {
     if (turnId !== null) this.settleCarried(turnId, interrupted);
+    this.settleStaged(turnId, interrupted);
     if (this.wake && this.wake.turnId === turnId) this.endWake();
     for (const [itemId, command] of this.running) {
       if (interrupted && command.turnId === turnId && command.endable) this.running.delete(itemId);
