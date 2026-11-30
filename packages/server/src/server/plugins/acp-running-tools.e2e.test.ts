@@ -55,6 +55,7 @@ interface Recorded {
     outcome?: { kind: string };
     result?: {
       prompts: Array<{ text: string }>;
+      items: Array<{ item: { type: string } }>;
       finalText: string | null;
     } | null;
   };
@@ -462,4 +463,119 @@ test("S6 on ACP: a provider entry without the option holds nothing, as upstream"
   await expect.poll(() => room.said(agentId), { timeout: 10_000 }).toContain("The build passed.");
   expect(await hooks(room, agentId, "agent.turn.before")).toHaveLength(1);
   expect(await hooks(room, agentId, "agent.finish.after")).toHaveLength(1);
+}, 60_000);
+
+test("S6 on ACP: what the agent sends of its own accord with no prompt open and nothing held, as a timer's wake, is one turn of its own from its first frame, and one finish follows its reply", async () => {
+  const room = await startRoom("acp-running-tools-own-wake-");
+  const agentId = await createAgent(room, QUIET);
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+
+  await room.agentSends({
+    frames: [
+      "thought",
+      "usage",
+      "tool:timer:in_progress",
+      "tool:timer:completed",
+      "say:Timer handled.",
+      "usage",
+    ],
+  });
+  const finishes = await waitForHooks(room, agentId, "agent.finish.after", 2);
+  expect(finishes[1]!.outcome).toEqual({ kind: "idle" });
+  const ends = await hooks(room, agentId, "agent.turn.after");
+  expect(ends).toHaveLength(2);
+  expect(ends[1]!.result!.prompts).toEqual([]);
+  expect(ends[1]!.result!.finalText).toBe("Timer handled.");
+  expect(ends[1]!.result!.items[0]!.item.type).toBe("reasoning");
+  expect(room.lifecycle(agentId)).toBe("idle");
+}, 60_000);
+
+test("S6 on ACP: a plan the agent sends of its own accord with nothing held opens a turn of its own, which closes after upstream's quiet time when nothing follows", async () => {
+  const room = await startRoom("acp-running-tools-own-plan-");
+  const agentId = await createAgent(room, QUIET);
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout"],
+    shouldAdvanceTime: true,
+  });
+  onTestFinished(() => void vi.useRealTimers());
+
+  await room.agentSends({ frames: ["plan"] });
+  await waitForHooks(room, agentId, "agent.turn.before", 2);
+  expect(room.lifecycle(agentId)).toBe("running");
+  await vi.advanceTimersByTimeAsync(RUNNING_TOOLS_TURN_TIMES.quietLimitMs);
+  const finishes = await waitForHooks(room, agentId, "agent.finish.after", 2);
+  expect(finishes[1]!.outcome).toEqual({ kind: "idle" });
+}, 60_000);
+
+test("S6 on ACP: a permission request the agent sends of its own accord with nothing held opens a turn of its own, which waits for the answer; one finish follows its reply", async () => {
+  const room = await startRoom("acp-running-tools-own-permission-");
+  const agentId = await createAgent(room, QUIET);
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+
+  await room.agentSends({ frames: ["perm:fix", "say:Fixed it.", "usage"] });
+  await waitForHooks(room, agentId, "agent.turn.before", 2);
+  const pending = () => [...(room.manager.getAgent(agentId)?.pendingPermissions.keys() ?? [])];
+  await expect.poll(pending, { timeout: 10_000 }).toHaveLength(1);
+  await new Promise((resolve) => setTimeout(resolve, RUNNING_TOOLS_TURN_TIMES.settleDelayMs * 2));
+  expect(room.lifecycle(agentId)).toBe("running");
+
+  await room.manager.respondToPermission(agentId, pending()[0]!, { behavior: "allow" });
+  const finishes = await waitForHooks(room, agentId, "agent.finish.after", 2);
+  expect(finishes[1]!.outcome).toEqual({ kind: "idle" });
+  expect((await hooks(room, agentId, "agent.turn.after"))[1]!.result!.finalText).toBe("Fixed it.");
+}, 60_000);
+
+test("S6 on ACP: a turn of the agent's own, opened with nothing held, that leaves its tool call running holds the agent; the call's end opens one more turn, and one finish follows it", async () => {
+  const room = await startRoom("acp-running-tools-own-holds-");
+  const agentId = await createAgent(room, QUIET);
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+
+  await room.agentSends({ frames: ["tool:bg2:in_progress", "say:Started bg2.", "usage"] });
+  const ends = await waitForHooks(room, agentId, "agent.turn.after", 2);
+  expect(ends[1]!.result!.items.map(({ item }) => item.type)).toContain("tool_call");
+  await new Promise((resolve) => setTimeout(resolve, RUNNING_TOOLS_TURN_TIMES.settleDelayMs));
+  expect(room.lifecycle(agentId)).toBe("running");
+  expect(await hooks(room, agentId, "agent.finish.after")).toHaveLength(1);
+
+  await room.agentSends({ frames: ["tool:bg2:completed", "say:bg2 done.", "usage"] });
+  const finishes = await waitForHooks(room, agentId, "agent.finish.after", 2);
+  expect(finishes[1]!.outcome).toEqual({ kind: "idle" });
+  const later = await hooks(room, agentId, "agent.turn.after");
+  expect(later).toHaveLength(3);
+  expect(later[2]!.result!.finalText).toBe("bg2 done.");
+}, 60_000);
+
+test("S6 on ACP: a session title and a usage update the agent sends while held open no turn", async () => {
+  const room = await startRoom("acp-running-tools-passive-held-");
+  const agentId = await createAgent(room, BUILD);
+
+  await room.agentSends({ frames: ["info", "usage"] });
+  // The stub reads its control file every 20 ms.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(await hooks(room, agentId, "agent.turn.before")).toHaveLength(1);
+  expect(room.lifecycle(agentId)).toBe("running");
+
+  await room.agentSends({ frames: BUILD_ENDS });
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(await hooks(room, agentId, "agent.turn.before")).toHaveLength(2);
+}, 60_000);
+
+test("S6 on ACP: a session title and a usage update the agent sends with nothing held open no turn; a reply after them opens one", async () => {
+  const room = await startRoom("acp-running-tools-passive-idle-");
+  const agentId = await createAgent(room, QUIET);
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+
+  await room.agentSends({ frames: ["info", "usage"] });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(await hooks(room, agentId, "agent.turn.before")).toHaveLength(1);
+  expect(await hooks(room, agentId, "agent.finish.after")).toHaveLength(1);
+  expect(room.lifecycle(agentId)).toBe("idle");
+
+  await room.agentSends({ frames: ["say:Still here.", "usage"] });
+  const finishes = await waitForHooks(room, agentId, "agent.finish.after", 2);
+  expect(finishes[1]!.outcome).toEqual({ kind: "idle" });
+  expect((await hooks(room, agentId, "agent.turn.after"))[1]!.result!.finalText).toBe(
+    "Still here.",
+  );
 }, 60_000);

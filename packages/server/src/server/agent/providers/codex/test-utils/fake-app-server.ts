@@ -131,6 +131,8 @@ export interface FakeCodexAppServer {
   endsTerminalCommand(params: FakeTerminalEnd): void;
   echoesUserMessage(params: FakeUserMessage): void;
   typesIntoTerminal(params: FakeTerminalInput): void;
+  /** A model step ended, as Codex reports each one: `thread/tokenUsage/updated` under the turn's id. */
+  updatesTokenUsage(params: { threadId: string; turnId?: string }): void;
   says(params: { threadId: string; itemId?: string; text: string; chunks?: string[] }): void;
   requestCommandApproval(params: {
     itemId: string;
@@ -719,6 +721,21 @@ export function createFakeCodexAppServer(
         itemId: params.itemId,
         processId: params.processId,
         stdin: params.text,
+      });
+    },
+    updatesTokenUsage(params) {
+      const step = {
+        totalTokens: 11,
+        inputTokens: 10,
+        cachedInputTokens: 0,
+        cacheWriteInputTokens: 0,
+        outputTokens: 1,
+        reasoningOutputTokens: 0,
+      };
+      writeNotification("thread/tokenUsage/updated", {
+        threadId: params.threadId,
+        ...(params.turnId ? { turnId: params.turnId } : {}),
+        tokenUsage: { total: step, last: step, modelContextWindow: 258400 },
       });
     },
     says(params) {

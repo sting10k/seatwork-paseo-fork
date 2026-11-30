@@ -329,8 +329,8 @@ base on); `public-docs/plugins/hooks.md`. New: `plugins/lifecycle/session-env.ts
 A turn that ends with work it started still running leaves the agent `running`, and plugins get one
 `agent.finish.after` when it is at rest. The work is Claude's background shells, Monitors,
 sub-agents or workflows; on a Codex provider whose options set `holdBackgroundCommands`, a command
-that outlived its turn; on a custom ACP provider whose options set `holdRunningTools`, a tool call
-its turn left running.
+that outlived its turn, or ended in it unread by its model; on a custom ACP provider whose options
+set `holdRunningTools`, a tool call its turn left running.
 
 The contract: `PluginHookEvents["agent.finish.after"]` (legacy name `agent.finished`) and
 `PluginFinishOutcome` in `packages/plugin/src/server/lifecycle.ts`; for a plugin's author,
@@ -441,6 +441,17 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   its end is told. A person's Stop of a running turn is such an interrupt. On the recorded Codex
   the terminate ended the process, which Codex then reported failed. Sub-agent threads are not
   counted (Claude's count takes sub-agents in).
+- **An end its model did not read.** A command whose tool call yielded while it ran (a model step
+  of its turn ended, `thread/tokenUsage/updated`, or the model wrote: a message or reasoning, or a
+  terminal interaction naming it) and that ends before its turn's end is owed at that end as one
+  still open then, unless a later step read it: two steps of the turn ended after it, or a terminal
+  interaction named it after, by its item id or process id. The step that ends the turn counts once,
+  so an end that came during the last step is owed. On an interrupted turn, such an end with a
+  process id is owed to no one, as above. Each is the turn's own: what Codex sends under another
+  turn's id, a given-up wake's late steps included, marks none of the session's turn's commands,
+  and a command an earlier turn left running is owed whatever steps follow its end. The wire does
+  not tell a call that waited on its command from one that yielded, but by when a step ended: a
+  quick command a step's end outran, as the last call of its turn, is owed and wakes one turn more.
 - **The wake.** Each time counted commands have ended and no turn is open, the session starts one
   turn of its own, whatever else still runs, with the session's own model, mode and instructions,
   whose input is a notice of facts: each command that ended since the last notice, its exit code
@@ -586,14 +597,17 @@ agent's, so an entry turns it on only for a program seen to.
   waiting between them, so a frame sent just after the response could be read inside the turn it
   ended. Frames that follow a prompt's response reach the session only once it has taken that
   response.
-- **The agent's own turn.** While the agent is held, the first frame it sends with no prompt open,
-  other than a bare usage update, opens a turn of the session's own (`turn_started` with no
-  foreground turn, which the manager takes as it takes Claude's); its frames, and a permission
-  request in it, belong to it. It ends by upstream's settle rule for a deferred ACP turn, with
-  upstream's own times (`RUNNING_TOOLS_TURN_TIMES` names them): the settle delay after a usage
-  update that follows a reply, else the quiet time after the last frame, so the finish of an agent
-  that says nothing after its work ends is that late. Its end with nothing counted releases the
-  hold. A frame with no prompt open while the agent is not held stays as upstream has it.
+- **The agent's own turn.** After the session's first prompt, with no prompt open, a frame of the
+  agent's work (a reply or a thought, a plan, a tool call opened or still open, and while the agent
+  is held any tool call) or a permission request opens a turn of the session's own (`turn_started`
+  with no foreground turn, which the manager takes as it takes Claude's), held or not, so an agent
+  that wakes itself (a timer, a sub-agent) after its turn ended is in a turn again; its frames, and
+  a permission request in it, belong to it. A frame of session state (a usage update, the session's
+  title, its commands, options or mode) opens none. It ends by upstream's settle rule for a
+  deferred ACP turn, with upstream's own times (`RUNNING_TOOLS_TURN_TIMES` names them): the settle
+  delay after a usage update that follows a reply, else the quiet time after the last frame, so the
+  finish of an agent that says nothing after its work ends is that late. At its end the agent is
+  held while a counted call is open, a call that turn opened included, and released otherwise.
 - **A prompt or a cancel** during that turn ends it in the session and sends the agent nothing
   (`session/cancel` is sent only with a prompt open), so the prompt goes at once.
 - **The release.** That turn's end with nothing counted; a person's Stop; the agent's exit while
@@ -602,7 +616,8 @@ agent's, so an entry turns it on only for a program seen to.
   whose work still runs after a Stop. Close clears everything.
 
 **Why upstream does not give it.** Upstream's ACP provider finishes the agent at the prompt's
-response. Upstream's plugin-package ACP connection can keep a turn open past `end_turn` instead
+response, and what the agent sends with no prompt open reaches the timeline in no turn. Upstream's
+plugin-package ACP connection can keep a turn open past `end_turn` instead
 (`deferTurnOnRunningTools`); this shape differs on purpose: there, an interrupt of the kept turn
 retires the session, and an agent that ends its task when its session closes loses its work to a
 word meant to steer it; a held agent here is in no turn, so a word, a Stop or a prompt leaves the
