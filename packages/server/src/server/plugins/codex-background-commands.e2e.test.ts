@@ -74,8 +74,12 @@ interface Script {
   wakeNoticeItem?: "lostIfInterruptedFirst" | "afterInterrupt" | "never";
   /** With `holdWake` and `answersWakeId`, the wake's answer is held too; its announcement follows the answer by a few milliseconds, as recorded. */
   holdsWakeAnswer?: boolean;
-  /** Once announced, the held wake turn starts this command and stays at work. */
-  wakeStartsCommand?: { processId?: string };
+  /**
+   * Once announced, the held wake turn starts this command and stays at work. With `endsInStep`, the
+   * command's call yields and the command ends before the turn's end; with `andTurnEnds`, the turn
+   * then ends as its model ends it, before any interrupt of it reaches Codex.
+   */
+  wakeStartsCommand?: { processId?: string; endsInStep?: boolean; andTurnEnds?: boolean };
   /** Only the first wake turn is held or refused; later ones play. */
   laterWakesPlay?: boolean;
 }
@@ -138,7 +142,12 @@ class FakeCodex {
           const announces = () => {
             this.opens(turnId, text, true);
             const command = this.script.wakeStartsCommand;
-            if (command) this.startsCommand(turnId, "/bin/bash -lc 'run the wake step'", command);
+            if (!command) return;
+            const step = this.startsCommand(turnId, "/bin/bash -lc 'run the wake step'", command);
+            if (!command.endsInStep) return;
+            this.server.updatesTokenUsage({ threadId: THREAD, turnId });
+            this.ends(step, { status: "completed", exitCode: 0, output: "stepped\n" });
+            if (command.andTurnEnds) this.completes(turnId);
           };
           if (this.script.answersWakeId && this.script.holdsWakeAnswer) {
             return held.then(() => {
@@ -211,6 +220,28 @@ class FakeCodex {
     });
   }
 
+  /** The turn it has open, null with none. */
+  get open(): string | null {
+    return this.openTurn;
+  }
+
+  /** A command the open turn starts; Codex gives it a process id unless `processId` is empty. */
+  startsCommandIn(turnId: string, name: string, processId: string): Command {
+    const command: Command = {
+      turnId,
+      itemId: `exec-${turnId}-${name}`,
+      processId,
+      command: `/bin/bash -lc 'run ${name}'`,
+    };
+    this.commands.push(command);
+    this.server.startsTerminalCommand({
+      threadId: THREAD,
+      ...command,
+      processId: processId === "" ? undefined : processId,
+    });
+    return command;
+  }
+
   turnStarts(): string[] {
     return this.server
       .requests()
@@ -255,7 +286,7 @@ class FakeCodex {
   }
 
   /** A command the turn starts and leaves running. */
-  private startsCommand(turnId: string, command: string, ids: { processId?: string }): void {
+  private startsCommand(turnId: string, command: string, ids: { processId?: string }): Command {
     const entry = {
       turnId,
       itemId: `exec-${turnId}-wake`,
@@ -264,6 +295,7 @@ class FakeCodex {
     };
     this.commands.push(entry);
     this.server.startsTerminalCommand({ threadId: THREAD, ...entry, processId: ids.processId });
+    return entry;
   }
 
   private play(turnId: string, text: string, scripted = false): void {
@@ -1918,4 +1950,206 @@ test("S6 on Codex: without the option, a person's Stop of a turn leaves no timer
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(setTimers()).toBe(0);
   expect(codex.turnStarts()).toEqual([QUIET, SLOW]);
+}, 60_000);
+
+/** A held Codex agent whose first turn, on a prompt that starts nothing, is open on the wire. */
+async function agentAtWork(room: Room) {
+  const agent = await room.client.createAgent({
+    config: { provider: "codex", cwd: room.workspace, providerOptions: HELD },
+    initialPrompt: SLOW,
+  });
+  await expect.poll(() => room.provider.codex.at(-1)?.open, { timeout: 10_000 }).toBe("turn-1");
+  return { agentId: agent.id, codex: room.provider.codex.at(-1)!, turnId: "turn-1" };
+}
+
+/** Whether the agent was woken: the notices of the wake turns Codex was asked to start, once a moment has passed for a late one. */
+async function settledWakes(codex: FakeCodex, waitMs = 500): Promise<string[]> {
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
+  return wakesOf(codex);
+}
+
+test("S6 on Codex: a command whose call yielded and that ends in its turn's last model step, before the turn's end, is owed as one still running then: its end wakes one turn, and one finish follows it", async () => {
+  const room = await startRoom("codex-commands-final-step-");
+  const { agentId, codex, turnId } = await agentAtWork(room);
+  const build = codex.startsCommandIn(turnId, "build", "4501");
+  // The step that started it ends: its call yielded with the command still running.
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId });
+  codex.ends(build, { status: "completed", exitCode: 0, output: "built\nall done\n" });
+  codex.server.says({ threadId: THREAD, itemId: "reply-final", text: "The build runs on." });
+  // The last step, which never read the command's end, ends; then the turn.
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId });
+  codex.done();
+
+  const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(finish!.outcome).toEqual({ kind: "idle" });
+  const entries = await recorded(room.log, agentId);
+  const ends = entries.filter((entry) => entry.hook === "agent.turn.after");
+  expect(ends).toHaveLength(2);
+  const wake = ends[1]!.event.result!;
+  expect(wake.prompts).toEqual([]);
+  const notice = wake.items
+    .map((entry) => entry.item)
+    .find((item) => item.type === "tool_call" && item.name === "task_notification");
+  expect(notice?.detail?.text).toContain(build.command);
+  expect(notice?.detail?.text).toContain("Exit code: 0");
+  expect(notice?.detail?.text).toContain("all done");
+  const finishAt = entries.findIndex((entry) => entry.hook === "agent.finish.after");
+  expect(finishAt).toBeGreaterThan(entries.indexOf(ends[1]!));
+  expect(await settledFinishes(room, agentId)).toHaveLength(1);
+  expect(room.lifecycle(agentId)).toBe("idle");
+}, 60_000);
+
+test("S6 on Codex: a command whose call yielded and that ends with two model steps after it in its turn was read by its model: it owes nothing, and no wake turn starts", async () => {
+  const room = await startRoom("codex-commands-read-in-turn-");
+  const { agentId, codex, turnId } = await agentAtWork(room);
+  const build = codex.startsCommandIn(turnId, "build", "4501");
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId });
+  codex.ends(build, { status: "completed", exitCode: 0, output: "built\n" });
+  // A step that polls the ended command, then the step that answers.
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId });
+  codex.server.says({ threadId: THREAD, itemId: "reply-read", text: "It built." });
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId });
+  codex.done();
+
+  const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(finish!.outcome).toEqual({ kind: "idle" });
+  expect(await settledWakes(codex)).toEqual([]);
+  expect(await hooks(room.log, agentId, "agent.finish.after")).toHaveLength(1);
+}, 60_000);
+
+test("S6 on Codex: a command that ends before its turn's end, after its model wrote while it ran, is owed as one still running then: its end wakes one turn", async () => {
+  const room = await startRoom("codex-commands-wrote-while-running-");
+  const { agentId, codex, turnId } = await agentAtWork(room);
+  const build = codex.startsCommandIn(turnId, "build", "4501");
+  codex.server.says({ threadId: THREAD, itemId: "reply-started", text: "The build runs." });
+  codex.ends(build, { status: "completed", exitCode: 0, output: "built\n" });
+  codex.done();
+
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+  const wakes = await settledWakes(codex);
+  expect(wakes).toHaveLength(1);
+  expect(wakes[0]).toContain(build.command);
+  expect(await hooks(room.log, agentId, "agent.turn.after")).toHaveLength(2);
+}, 60_000);
+
+test("S6 on Codex: a command its model wrote to after it ended in its turn, by its item id or by its process id, owes nothing, and no wake turn starts", async () => {
+  const room = await startRoom("codex-commands-polled-in-turn-");
+  const { agentId, codex, turnId } = await agentAtWork(room);
+  const build = codex.startsCommandIn(turnId, "build", "4501");
+  const tests = codex.startsCommandIn(turnId, "tests", "4502");
+  codex.server.says({ threadId: THREAD, itemId: "reply-started", text: "Both run." });
+  codex.ends(build, { status: "completed", exitCode: 0, output: "built\n" });
+  codex.ends(tests, { status: "completed", exitCode: 0, output: "tested\n" });
+  codex.server.typesIntoTerminal({
+    threadId: THREAD,
+    turnId,
+    itemId: build.itemId,
+    processId: "9901",
+    text: "",
+  });
+  codex.server.typesIntoTerminal({
+    threadId: THREAD,
+    turnId,
+    itemId: "poll-tests",
+    processId: tests.processId,
+    text: "",
+  });
+  codex.server.says({ threadId: THREAD, itemId: "reply-read", text: "Both passed." });
+  codex.done();
+
+  const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(finish!.outcome).toEqual({ kind: "idle" });
+  expect(await settledWakes(codex)).toEqual([]);
+}, 60_000);
+
+test("S6 on Codex: a command an earlier turn left running that ends in a later turn is owed at that turn's end, however many model steps follow it there", async () => {
+  const room = await startRoom("codex-commands-outlived-read-later-");
+  const { agentId, codex } = await createAgent(room, ONE);
+  await room.client.sendMessage(agentId, SLOW);
+  await waitForHooks(room, agentId, "agent.turn.before", 2);
+  await expect.poll(() => codex.open, { timeout: 10_000 }).toBe("turn-2");
+
+  codex.ends(codex.commands[0]!, { status: "completed", exitCode: 0, output: "built\n" });
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId: "turn-2" });
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId: "turn-2" });
+  codex.server.says({ threadId: THREAD, itemId: "reply-slow", text: "Thought it over." });
+  codex.done();
+
+  const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(finish!.outcome).toEqual({ kind: "idle" });
+  const wakes = wakesOf(codex);
+  expect(wakes).toHaveLength(1);
+  expect(wakes[0]).toContain(codex.commands[0]!.command);
+}, 60_000);
+
+test("S6 on Codex: of two commands whose calls yielded and that ended before a person's Stop interrupted their turn, the one Codex gave a process id owes nothing, and the other's end wakes the agent once the interrupt's bound has passed", async () => {
+  const room = await startRoom("codex-commands-stop-after-step-");
+  const { agentId, codex, turnId } = await agentAtWork(room);
+  const build = codex.startsCommandIn(turnId, "build", "4501");
+  const server = codex.startsCommandIn(turnId, "server", "");
+  codex.server.updatesTokenUsage({ threadId: THREAD, turnId });
+  codex.ends(build, { status: "completed", exitCode: 0, output: "built\n" });
+  codex.ends(server, { status: "completed", exitCode: 0, output: "served\n" });
+
+  await room.client.cancelAgent(agentId);
+  const [stopped] = await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(stopped!.outcome).toEqual({ kind: "stopped" });
+  const finishes = await waitForHooks(room, agentId, "agent.finish.after", 2);
+  expect(finishes[1]!.outcome).toEqual({ kind: "idle" });
+  const wakes = await settledWakes(codex);
+  expect(wakes).toHaveLength(1);
+  expect(wakes[0]).toContain(server.command);
+  expect(wakes[0]).not.toContain(build.command);
+}, 60_000);
+
+test("S6 on Codex: a given-up wake whose command yielded and ended before Codex ended the wake on its own, refusing its interrupt, is owed that command once the prompt's turn ends; a late step of the wake marks none of that turn's commands", async () => {
+  const { holdWake, release } = heldWake();
+  const room = await startRoom("codex-commands-cut-wake-step-ends-", {
+    holdWake,
+    answersWakeId: true,
+    laterWakesPlay: true,
+    wakeStartsCommand: { processId: "4480", endsInStep: true, andTurnEnds: true },
+  });
+  const { agentId, codex } = await createAgent(room, ONE);
+  promptBesideTheWake(room, agentId, SLOW);
+  codex.ends(codex.commands[0]!, { status: "completed", exitCode: 0, output: "built\n" });
+  await expect.poll(() => codex.turnStarts(), { timeout: 20_000 }).toHaveLength(3);
+  await expect.poll(() => codex.open, { timeout: 10_000 }).toBe("turn-3");
+  const check = codex.startsCommandIn("turn-3", "check", "4490");
+
+  release();
+  await expect.poll(() => codex.wire, { timeout: 10_000 }).toContain("interrupt-refused:turn-2");
+  codex.ends(check, { status: "completed", exitCode: 0, output: "ok\n" });
+  codex.completes("turn-3");
+
+  await expect.poll(() => wakesOf(codex), { timeout: 10_000 }).toHaveLength(2);
+  const wakes = await settledWakes(codex);
+  expect(wakes).toHaveLength(2);
+  expect(wakes[1]).toContain("run the wake step");
+  expect(wakes[1]).not.toContain(check.command);
+  await expect.poll(() => room.lifecycle(agentId), { timeout: 10_000 }).toBe("idle");
+}, 60_000);
+
+test("S6 on Codex: a given-up wake whose command yielded and ended before Codex accepted the wake's interrupt owes that command to no one, as any interrupted turn's", async () => {
+  const { holdWake, release } = heldWake();
+  const room = await startRoom("codex-commands-cut-wake-step-interrupted-", {
+    holdWake,
+    answersWakeId: true,
+    laterWakesPlay: true,
+    wakeStartsCommand: { processId: "4480", endsInStep: true },
+  });
+  const { agentId, codex } = await createAgent(room, ONE);
+  promptBesideTheWake(room, agentId, SLOW);
+  codex.ends(codex.commands[0]!, { status: "completed", exitCode: 0, output: "built\n" });
+  await expect.poll(() => codex.turnStarts(), { timeout: 20_000 }).toHaveLength(3);
+  await expect.poll(() => codex.open, { timeout: 10_000 }).toBe("turn-3");
+
+  release();
+  await expect
+    .poll(() => codex.wire.slice(codex.wire.indexOf("announced:turn-2")), { timeout: 10_000 })
+    .toEqual(["announced:turn-2", "interrupt:turn-2", "completed:turn-2"]);
+  codex.completes("turn-3");
+
+  await expect.poll(() => room.lifecycle(agentId), { timeout: 10_000 }).toBe("idle");
+  expect(await settledWakes(codex, 2_500)).toHaveLength(1);
 }, 60_000);

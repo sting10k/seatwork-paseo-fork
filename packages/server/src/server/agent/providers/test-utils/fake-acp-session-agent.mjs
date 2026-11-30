@@ -8,7 +8,9 @@
 //   control:     a file it reads lines from, each { frames } sent with no prompt open, or { exit }
 //   logCancels:  session/cancel is appended to the log too
 //   ignoreCancels: session/cancel ends no "hold" prompt, as an agent that hangs
-// A frame is "tool:<id>:<status>", "thought", "say:<text>" or "usage".
+// A frame is "tool:<id>:<status>", "thought", "say:<text>", "plan", "info" (a session title) or
+// "usage"; "perm:<id>" asks permission for tool call <id>, and the frames after it wait for the
+// answer.
 // A prompt "hold" runs until cancelled; any other prompt answers one chunk and ends with end_turn.
 import { appendFileSync, readFileSync } from "node:fs";
 import { Readable } from "node:stream";
@@ -52,11 +54,30 @@ function frameUpdate(frame) {
       content: { type: "text", text: rest.join(":") },
     };
   }
+  if (kind === "plan") {
+    return {
+      sessionUpdate: "plan",
+      entries: [{ content: "Look at the build.", priority: "medium", status: "pending" }],
+    };
+  }
+  if (kind === "info") return { sessionUpdate: "session_info_update", title: "Stub session" };
   return { sessionUpdate: "usage_update", used: 1000, size: 200000 };
 }
 
 async function send(sessionId, frames = []) {
   for (const frame of frames) {
+    const [kind, toolCallId] = frame.split(":");
+    if (kind === "perm") {
+      await connection.requestPermission({
+        sessionId,
+        toolCall: { toolCallId, title: "Run a command", kind: "execute" },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      continue;
+    }
     await connection.sessionUpdate({ sessionId, update: frameUpdate(frame) });
   }
 }

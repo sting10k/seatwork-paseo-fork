@@ -1,5 +1,5 @@
 // S6 on ACP: tool calls a turn left running hold the agent, and what the agent sends of its own
-// accord once one ends is a turn of its own. See SEATWORK.md.
+// accord after its first prompt is a turn of its own. See SEATWORK.md.
 import { randomUUID } from "node:crypto";
 import type { AnyMessage, SessionUpdate, Stream } from "@agentclientprotocol/sdk";
 import { z } from "zod";
@@ -44,10 +44,12 @@ const ENDED_STATUSES = new Set(["completed", "failed"]);
  * replayed at a load comes before any prompt, so it never counts). A turn that ends with
  * `end_turn` while one is open leaves the agent held; one that ends any other way drops the calls
  * it opened, which hold nothing, and keeps those of earlier turns.
- * While held, the first frame the agent sends with no prompt open, other than a bare usage
- * update, opens a turn of the provider's own, which ends by upstream's settle rule; at its end
- * with nothing counted the hold is released. Frames that follow a prompt's response on the wire
- * reach the session only once it has taken that response, so they are read in wire order.
+ * With no prompt open, a frame of the agent's work (a reply, a thought, a plan, an open tool call,
+ * or while held any tool call) or a permission request opens a turn of the provider's own, which
+ * ends by upstream's settle rule; a frame of session state opens none. At that turn's end the
+ * agent is held while a counted call is open, and released otherwise. Frames that follow a
+ * prompt's response on the wire reach the session only once it has taken that response, so they
+ * are read in wire order.
  */
 export class ACPRunningTools {
   /** Each counted call, by tool call id, with the number of the prompt it was opened under. */
@@ -106,11 +108,11 @@ export class ACPRunningTools {
   frame(update: SessionUpdate, foreground: boolean): void {
     if (!this.enabled() || this.prompts === 0) return;
     const counted = this.counted.size;
-    if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-      this.countToolCall(update);
-    }
+    const isToolFrame =
+      update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update";
+    if (isToolFrame) this.countToolCall(update);
     if (foreground) return;
-    if (!this.turn && (!this.held || update.sessionUpdate === "usage_update")) return;
+    if (!this.turn && !startsAutonomousTurn(update) && !(this.held && isToolFrame)) return;
     const turn = this.openTurn();
     turn.reply = nextReply(turn.reply, update, {
       open: this.counted.size > 0,
@@ -119,10 +121,9 @@ export class ACPRunningTools {
     this.schedule(turn);
   }
 
-  /** A permission request with no prompt open: the autonomous turn it belongs to, opened if the agent is held. */
+  /** A permission request with no prompt open: the autonomous turn it belongs to, opened if none is. */
   permissionRequested(): string | null {
     if (!this.enabled() || this.prompts === 0) return null;
-    if (!this.turn && !this.held) return null;
     const turn = this.openTurn();
     this.schedule(turn);
     return turn.turnId;
@@ -205,7 +206,7 @@ export class ACPRunningTools {
       return;
     }
     this.turn = null;
-    if (this.counted.size === 0) this.held = false;
+    this.held = this.counted.size > 0;
     this.host.emit({
       type: "turn_completed",
       provider: this.host.provider,
@@ -221,6 +222,23 @@ export class ACPRunningTools {
   private openWire(): void {
     this.releaseWire?.();
     this.releaseWire = null;
+  }
+}
+
+/** Whether a frame with no turn open is the agent at work: a reply, a thought, a plan or an open tool call. */
+function startsAutonomousTurn(update: SessionUpdate): boolean {
+  switch (update.sessionUpdate) {
+    case "agent_message_chunk":
+    case "agent_thought_chunk":
+    case "plan":
+      return true;
+    case "tool_call":
+    case "tool_call_update": {
+      const status = update.status ?? (update.sessionUpdate === "tool_call" ? "pending" : null);
+      return status !== null && OPEN_STATUSES.has(status);
+    }
+    default:
+      return false;
   }
 }
 
