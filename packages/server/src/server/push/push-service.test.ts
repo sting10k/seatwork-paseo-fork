@@ -177,6 +177,23 @@ describe("PushService", () => {
     expect(requests).toHaveLength(2);
   });
 
+  test.each([
+    ["a failed name lookup", "ENOTFOUND"],
+    ["a name lookup to try again", "EAI_AGAIN"],
+  ])("Seatwork fork: %s is tried again", async (_label, code) => {
+    vi.useFakeTimers();
+    const { service, requests } = serviceAnswering([
+      () => fetchFailed(coded(code)),
+      (body) => ticketsFor(body, { status: "ok", id: "ticket" }),
+    ]);
+
+    const sending = service.sendPush([TOKEN], PAYLOAD);
+    await vi.runAllTimersAsync();
+    await sending;
+
+    expect(requests).toHaveLength(2);
+  });
+
   test("Seatwork fork: three failed connects are three sends and one logged failure", async () => {
     vi.useFakeTimers();
     const refused = () => fetchFailed(coded("ECONNREFUSED"));
@@ -202,6 +219,10 @@ describe("PushService", () => {
     [
       "an unreachable network, which a written request's socket can raise too",
       () => fetchFailed(coded("ENETUNREACH")),
+    ],
+    [
+      "an unreachable host, which a written request's socket can raise too",
+      () => fetchFailed(coded("EHOSTUNREACH")),
     ],
     ["an answer of 502", () => new Response("Bad gateway", { status: 502 })],
   ])("Seatwork fork: %s is sent once", async (_label, answer) => {

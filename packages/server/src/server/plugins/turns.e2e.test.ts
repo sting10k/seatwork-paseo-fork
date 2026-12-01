@@ -415,7 +415,11 @@ test("Seatwork fork (S1): a named child's finish notice opens its creator's turn
 
   const [opened] = await endedTurns(log, lead.id);
   expect(opened!.result!.prompts).toEqual([
-    expect.objectContaining({ source: { kind: "agent", agentId: childId, event: "finished" } }),
+    expect.objectContaining({
+      // The prompt carries the notice's text, which names the child.
+      text: expect.stringContaining(childId),
+      source: { kind: "agent", agentId: childId, event: "finished" },
+    }),
   ]);
 }, 60_000);
 
