@@ -49,6 +49,11 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 
 ## What the fork leaves to upstream
 
+- **Agent messages the fork wrote raw.** While the fork carried upstream's PR #7523, it wrote an
+  agent's message into the leading envelope marked `body="raw"`. Upstream's own form of that fix
+  (#11175, a trailing marker) does not read that mark: where a timeline is rebuilt from a provider's
+  history, such a message holding `<`, `>` or a bare `&` shows as a person's message holding the
+  envelope. No reader is carried for it; the owner chose no compatibility code.
 - **Self-update.** A daemon run from a git worktree never installs the official CLI over itself:
   upstream's install-origin check (`session/daemon/install-origin.ts`) refuses the update when no
   global npm install of `@getpaseo/cli` exists ("is not installed with npm -g on this host") and when
@@ -85,6 +90,9 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   (`Tool <name> not found`). A password-protected daemon refuses a request that carries neither the
   capability token it gives its agents nor the password, with 401, before any MCP processing; one
   with no password is open, as upstream's comment on `isAgentMcpRequestAuthorized` (`auth.ts`) says.
+  Agents reach it at a loopback address the daemon owns (`loopback-agent-endpoint.ts`, #11144): the
+  primary listener when it is loopback TCP, else a server of its own on `127.0.0.1` that serves only
+  `/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a loopback host.
   The fork adds nothing; its proofs that a client of either version gets the same are in
   `plugins/agent-tools.e2e.test.ts`.
 - **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
@@ -146,6 +154,14 @@ The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`
 - A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
   from a `plugin:<id>` client notes its `messageId` (the latest `PLUGIN_PROMPTS`, `turns.ts`). A text
   a plugin delivers through S3 is a `plugin` prompt with its delivery `messageId`.
+- A notice about another agent (its finish, error, permission request or close) that opens a turn
+  is an `agent` prompt from that agent, by its id. Upstream projects such a notice as a tool call
+  named by its event, labelled with the agent's title or id; the fork keeps the agent's id and the
+  event on that item as `agentNotice` where it is projected (`agent/agent-messages/notice-source.ts`),
+  and S1 builds the prompt from it, never from the label or the text. The field stays in the
+  daemon: the wire schema drops it, so clients see upstream's item. A plugin that builds its record
+  from a turn's `items` reads such a notice as a tool call by its name and label, without its text;
+  the prompt carries the text.
 
 - **`timeline`.** Upstream 0.16.0 took the deprecated `timeline` field out of `agent.turn.after`'s
   type, and S1 does not add it back. The daemon's runtime still adds `timeline: []` to every
@@ -160,8 +176,9 @@ has no end.
 `packages/plugin/src/boundaries.test.ts`, and under `packages/server/src/server`:
 `plugins/lifecycle/index.ts` (`publishAgentStream` moved to `turns.ts`), `agent/agent-manager.ts`,
 `agent/agent-storage.ts`, `agent/agent-projections.ts`, `bootstrap.ts` (`emitInterruptedTurns`),
-`session.ts` (a plugin session's message id), `agent/agent-manager.test.ts`;
-`public-docs/plugins/hooks.md`. New: `plugins/lifecycle/turns.ts`, `plugins/turns.e2e.test.ts`,
+`session.ts` (a plugin session's message id), `agent/agent-manager.test.ts`,
+`agent/agent-messages/envelope.ts` (the notice's source on its item), `agent/agent-messages/envelope.test.ts`;
+`public-docs/plugins/hooks.md`. New: `plugins/lifecycle/turns.ts`, `agent/agent-messages/notice-source.ts`, `plugins/turns.e2e.test.ts`,
 and with S3 `plugins/turn-deliveries.e2e.test.ts`.
 
 ## S2: reload an agent's system prompt
@@ -190,7 +207,7 @@ Wire: `agent.reload.request` → `agent.reload.response` (`AgentReloadRequestMes
 **Why upstream does not give it.** Upstream's `reload({ requestId })` refreshes a session with the
 config it has and cancels a running turn; nothing changes a live agent's system prompt.
 
-**Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client.ts`,
+**Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
 `packages/client/src/index.ts`, and under `packages/server/src/server`: `agent/agent-manager.ts`
 (`refuseInFlightRun`), `session.ts`, `authorization/operation-permissions.ts`. New:
 `agent/agent-reload.ts`; tested in `plugins/plugin-sdk-seams.e2e.test.ts`.
@@ -202,7 +219,7 @@ then, so the plugin neither polls the agent's state nor steers a running turn.
 
 The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDeliveryError` in
 `packages/client/src/index.ts`, `AgentDeliveryOptions` and `AgentDeliveryReceipt` in
-`packages/client/src/daemon-client.ts`, and the refusal codes, `AgentDeliveryRefusal`, in
+`packages/client/src/daemon-client-core.ts`, and the refusal codes, `AgentDeliveryRefusal`, in
 `packages/protocol/src/agent-delivery.ts`.
 
 - `idle` starts a turn when the agent is at rest; while a turn runs it waits for the turn to end and
@@ -218,7 +235,9 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
   `agent/agent-manager.ts`) is not counted dispatched: a `now` is answered with an error, and its
   repeat under the same id sends it again (tested); an `idle` batch stays waiting and is tried again
   (tested across a restart; in a running daemon, after its retry wait, read).
-- The agent reads the text verbatim, as upstream's plugin `send` gives it. The sender is the
+- The agent reads the text verbatim, as upstream's plugin `send` gives it. A text that itself holds
+  `<paseo-message` or `<paseo-system` is the one exception: it reaches the agent with upstream's
+  trailing marker after it (#11175) and without its leading whitespace. The sender is the
   plugin: the daemon takes its id from the plugin's session, never from the request.
 - Bounds: waiting texts per agent and characters per text, `PLUGIN_DELIVERY_LIMITS` in
   `agent/plugin-delivery/index.ts`. A text for an archived or missing agent is refused, and
@@ -231,15 +250,16 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
 - Waiting texts are kept in `$PASEO_HOME/plugin-deliveries.json` and survive a restart; a text
   leaves the file when a turn carrying it has started. No expiry and no withdrawal.
 
-**Why upstream does not give it.** Upstream's `send` steers or interrupts a running turn. Its queue of
-agent messages waits for a turn's end, or steers or interrupts, by its sender's choice
-(`queue`, `steer`, `interrupt`), and that sender is an agent: a plugin has no such choice. The queue lives in
-memory, wraps each message in an envelope that names its sender, unarchives its recipient, and has
-no plugin sender, no bound and no refusal. A plugin that must not cut a turn has to poll the agent's
-state, and upstream's direct send of a text while another agent's message waits joins the two in one
-turn.
+**Why upstream does not give it.** Upstream's `send` with `activeTurnBehavior: "queue"` (#11169) lets
+a sender that is no agent, a plugin among them, wait behind a running turn instead of steering it,
+through its queue of agent messages. That queue lives in memory, so a waiting text is lost with a
+restart; it has no bound per agent or per text and no refusal a plugin reads by its code; it
+unarchives its recipient; and a text sent now that should not wait goes through it, joined with
+what waits there. S3 keeps its waiting texts on disk, bounds them and refuses by code, answers a
+repeated id with the first delivery's status from a record kept with its queue, never unarchives,
+and its `now` goes around upstream's queue.
 
-**Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client.ts`,
+**Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
 `packages/client/src/index.ts`, and under `packages/server/src/server`: `session.ts`,
 `websocket-server.ts`, `bootstrap.ts`, `authorization/operation-permissions.ts`, and the session
 test stubs (`test-utils/session-stubs.ts`, `session.test.ts`, `session.workspace-git-watch.test.ts`,
@@ -350,7 +370,9 @@ S10's check take.
   held.
 - **The release.** The turn the work wakes ends with nothing pending; or the session sends
   `background_work_settled` and nothing is pending when the manager reads it (the session's events
-  wait their turn, and new work may have started since); or the runtime exits (outcome `error`); or
+  wait their turn, and new work may have started since); or the runtime exits (outcome `error`; on
+  Claude a clean exit at rest that comes after the last notification and before Claude's `idle`
+  report releases it as that report would, through upstream's early return in `handleRuntimeExit`); or
   a person stops the agent, which releases it at once (outcome `stopped`). That Stop reaches the
   manager's stop listeners as a Stop of a running turn does, so upstream's queue of agent messages
   holds what waits for the agent; what opens it again is upstream's (`hold`, `admit`, `sendDirect`
@@ -374,7 +396,8 @@ S10's check take.
   cron or a `ScheduleWakeup` is not in the roster and holds nothing. A CLI that sends no roster never
   holds. The hold ends only on facts, never on silence: a background shell that never ends (a dev
   server) holds the agent until a person's Stop, an archive, the runtime's exit or a daemon restart.
-  The count resets at each query start, on runtime exit and on close.
+  The count resets at each query start, on runtime exit and on close; a settlement the count owed
+  when the runtime exits is still announced (`exited()` in `pending-work.ts`).
 - **Codex and a custom ACP provider** hold when their provider entry's options ask: "S6 on Codex"
   and "S6 on ACP" below. Without the key, each holds nothing, as upstream has it.
 - **A daemon of an earlier tag** advertises the same `S6` and holds Claude alone: its strict Codex
@@ -392,16 +415,22 @@ S10's check take.
   S3 looks again at a turn's end event.
 - Upstream's idle runtime release and stale plugin-session reopen both skip a held agent: it is
   `running`.
-- **Upstream's following of a creator** (#10864, `hasPendingWakeup` on `AgentSession`): when an
-  agent's turn ends while work will start its next turn by itself, upstream's finish notice tells
-  the creator the work is pending and keeps following the agent for its later finishes. On Claude
-  the work is a live background task (`liveTasks`), a task notification not yet delivered
+- **Upstream's following of a creator** (`hasPendingWakeup` on `AgentSession`;
+  `finish-subscriptions/internal/following.ts`): each turn end of a child reports `finished` to its
+  creator at once; when work will start the child's next turn by itself, the notice names it and the
+  subscription follows the child, reporting each later turn end, until the child settles with
+  nothing pending or a follow limit passes, which sends a final `finished`. On Claude the work is a
+  live background task (`liveTasks`), a task notification not yet delivered
   (`awaitingNotifications`) or delivered with its turn not yet opened (`notificationTurnId`), or a
   one-shot `ScheduleWakeup`; a recurring cron is left out. It holds nothing: the agent goes idle at
-  its turn's end, and no `agent.finish.after` waits for it. With S6 the creator's notice waits for
-  the hold's release; at that release a one-shot `ScheduleWakeup` or a notification whose turn has
-  not opened still makes upstream's notice name pending work and follow on. The counts stay apart in
-  `runtime-safety.ts`: S6's quiet tasks beside upstream's one-shot wakeups.
+  its turn's end, and no `agent.finish.after` waits for it. With S6 a held turn end reaches no
+  creator (`internal/observation.ts` keeps it for the release), and a follow limit that passes while
+  the child is held waits for the child's own outcome (`held`), a following kept from before a
+  restart included: the creator hears `finished` at the hold's release. At that release a one-shot
+  `ScheduleWakeup` or a notification whose turn has not opened still makes upstream's notice name
+  pending work and follow on. The counts stay apart in `runtime-safety.ts`: S6's quiet tasks beside
+  upstream's one-shot wakeups. Tested in `agent/mcp-server.test.ts` and
+  `plugins/agent-finished.e2e.test.ts`.
 
 **Why upstream does not give it.** Upstream's Claude provider reports its background tasks as an
 inventory, and the agent still goes idle, and its creator hears it finished, while work it started
@@ -415,7 +444,8 @@ reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 
 **Upstream files**, under `packages/server/src/server` unless named: `agent/agent-manager.ts`,
 `agent/agent-sdk-types.ts`, `agent/provider-registry.ts`, `agent/plugin-delivery/index.ts`,
-`agent/finish-subscriptions/internal/observation.ts`, `agent/providers/claude/agent.ts`,
+`agent/finish-subscriptions/internal/observation.ts`, `agent/finish-subscriptions/internal/following.ts`,
+`agent/finish-subscriptions/index.ts`, `agent/mcp-server.test.ts`, `agent/providers/claude/agent.ts`,
 `agent/providers/claude/agent.runtime-exit.test.ts`, `agent/providers/claude/runtime-safety.ts`,
 `plugins/lifecycle/turns.ts`, `plugins/lifecycle/handlers.test.ts` (the legacy name),
 `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
@@ -606,12 +636,16 @@ agent's, so an entry turns it on only for a program seen to.
   title, its commands, options or mode) opens none. It ends by upstream's settle rule for a
   deferred ACP turn, with upstream's own times (`RUNNING_TOOLS_TURN_TIMES` names them): the settle
   delay after a usage update that follows a reply, else the quiet time after the last frame, so the
-  finish of an agent that says nothing after its work ends is that late. At its end the agent is
+  finish of an agent that says nothing after its work ends is that late. A usage update settles a
+  reply even while calls it opened run, and a call that ends after it takes the turn back to the
+  quiet time, as upstream's own rule does. At its end the agent is
   held while a counted call is open, a call that turn opened included, and released otherwise.
 - **A prompt or a cancel** during that turn ends it in the session and sends the agent nothing
   (`session/cancel` is sent only with a prompt open), so the prompt goes at once.
 - **The release.** That turn's end with nothing counted; a person's Stop; the agent's exit while
-  held, which emits a turn failure with no turn open and clears the count. While a counted call is
+  held, which emits a turn failure with no turn open and clears the count; upstream's retirement of a
+  hung turn after its cancel, which kills the process, clears it too, before the retirement's end is
+  handled. While a counted call is
   open, `canStopRuntime` answers no, so upstream's idle runtime release does not stop a process
   whose work still runs after a Stop. Close clears everything.
 
@@ -670,7 +704,10 @@ turns the injected `paseo` server into a Codex `mcp_servers` entry of the thread
 it receives the launch context when it makes a session. In `codex-app-server-agent.ts`: two imports,
 two fields of the session's deps, two calls around the config where the session builds it
 (`buildCodexInnerConfig`), and the launch context's two fields handed on where the client makes a
-session, at both places. The logic is in `preapproved-tools.ts` and `eager-tool-meta.ts`.
+session, at both places. The logic is in `preapproved-tools.ts` and `eager-tool-meta.ts`. Upstream
+gives Codex each server under a dotted key, `mcp_servers.<name>`, and a whole `mcp_servers` table
+only where a server's name holds a dot or the config already carries one; both edit the `paseo`
+entry where it is (`codex-paseo-server.ts`).
 
 **Upstream files:** `packages/plugin/src/server/agent-tools.ts`, and under
 `packages/server/src/server`: `plugins/agent-tools.ts`, `agent/agent-manager.ts` (marked tools to the
@@ -679,7 +716,7 @@ launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools
 `agent/tools/types.ts`, `agent/providers/codex-app-server-agent.ts`,
 `agent/providers/codex-app-server-agent.test.ts`, `plugins/agent-tools.e2e.test.ts`;
 `public-docs/plugins/hooks.md`. New: `agent/tools/eager-tool-meta.ts`,
-`agent/tools/preapproved-tools.ts`, `plugins/agent-tool-approval.e2e.test.ts` and, with S8,
+`agent/tools/preapproved-tools.ts`, `agent/tools/codex-paseo-server.ts`, `plugins/agent-tool-approval.e2e.test.ts` and, with S8,
 `plugins/codex-offered-tools.e2e.test.ts` (both run a real Codex app-server on a stub Responses
 endpoint and skip without `codex`).
 
@@ -912,7 +949,7 @@ declared modes and default set where a custom ACP provider is built, and the sta
 `packages/website/public/schemas/paseo.config.v1.json` (the entry in the published config schema).
 For the listing:
 `packages/protocol/src/messages.ts` (the request and response and their types, in the session's
-unions); `packages/client/src/daemon-client.ts` and `packages/client/src/index.ts` (the call and
+unions); `packages/client/src/daemon-client-core.ts` and `packages/client/src/index.ts` (the call and
 `paseo.providers.probeAcp`); `packages/server/src/server/session.ts` (one case of the provider
 dispatch); `authorization/operation-permissions.ts` (its permission);
 `agent/provider-snapshot-manager.ts` (the probe it owns, beside the catalogue limit it shares and
@@ -936,12 +973,19 @@ the same option: a node child of the console-less daemon would open one too. Tha
 rests on reading: no test runs it on Linux. Upstream files: `packages/server/scripts/supervisor.ts`,
 `packages/server/src/server/plugins/compiler.ts`.
 
-**Agent-sent message bodies reach the model as written** (upstream's PR #7523, author kept).
-An agent's message and every notice go in the `<paseo-system>` envelope as the sender's bytes, marked
-`body="raw"`; only the envelope's own tag sequence is escaped, reversibly. Upstream files:
-`agent/agent-messages/envelope.ts`, `agent/agent-prompt.test.ts`,
-`agent/agent-messages/delivery.test.ts`, `connected-hosts/hosts.e2e.test.ts`. It leaves the stack when
-upstream fixes issue #7520.
+**A push that could not connect is sent again.** Upstream posts a batch of pushes once and logs a
+failure, so a push lost to a connection that timed out never reaches the person. The fork sends it
+again after 5 s and then 15 s, three tries at most, only when `fetch` threw because its connection
+failed: a connect timeout, a refused connect, a failed name lookup, or Node's error for a connect
+whose every address attempt failed (whatever code that copies from its first attempt). Nothing else
+is sent again: not `ENETUNREACH`, `EHOSTUNREACH` or a bare `ETIMEDOUT`, which the dispatcher hands
+with the same codes to a request already written, nor another throw, an HTTP status or a ticket
+error, after which the service may hold the push already. What it does not bound: each batch is
+tried by itself, so a batch already sent is not sent again; two pushes can arrive out of order;
+nothing bounds how many sends wait at once but their callers' own rate; a waiting try is lost when
+the worker exits; and the waits come on top of each try's own time. Fork only: nothing of it is
+sent upstream. Upstream file: `push/push-service.ts`. New: `push/connect-retry.ts`, tested in
+`push/push-service.test.ts`, also through the daemon's own `fetch` against loopback servers.
 
 **An ACP agent's `session/set_model` failure is reported, not passed over.** Upstream swallows any
 rejection of `session/set_model` and goes on to the model select in `configOptions`, or to the

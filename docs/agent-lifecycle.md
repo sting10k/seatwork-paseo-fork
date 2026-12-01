@@ -25,7 +25,9 @@ ends when the turn that work wakes ends with nothing pending, when the session r
 settled with no turn after it (Claude's `idle` report after the last notification), when the runtime exits, or at a person's Stop, which makes the agent
 idle at once even though Claude's background work may go on. A failed turn is not held.
 A held agent is in no turn: another agent's message sent to steer or interrupt starts a turn at
-once and the hold goes on past it, and one sent to queue waits for the whole hold.
+once and the hold goes on past it, and one sent to queue waits for the whole hold. A creator's
+subscription that follows a held child reports nothing at its turn ends or at the follow limit
+until the hold ends.
 
 ## Daemon restart recovery
 
