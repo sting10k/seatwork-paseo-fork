@@ -37,7 +37,11 @@ test("S6 on ACP: a hung turn retired after its cancel leaves no earlier turn's c
     },
   );
   const events: AgentStreamEvent[] = [];
-  session.subscribe((event) => events.push(event));
+  const pendingAtEnd: boolean[] = [];
+  session.subscribe((event) => {
+    events.push(event);
+    if (event.type === "turn_canceled") pendingAtEnd.push(session.hasPendingBackgroundWork());
+  });
 
   try {
     await session.initializeNewSession();
@@ -55,6 +59,7 @@ test("S6 on ACP: a hung turn retired after its cancel leaves no earlier turn's c
         reason: "Interrupted after cancel timeout",
       }),
     );
+    expect(pendingAtEnd).toEqual([false]);
     expect(session.hasPendingBackgroundWork()).toBe(false);
   } finally {
     await session.close();

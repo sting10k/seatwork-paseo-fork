@@ -6159,6 +6159,71 @@ describe("finish notifications for a child that ends its turn with work pending"
     }
   });
 
+  it("Seatwork fork (S6): a follow limit that passes while the child runs a turn that holds nothing ends the following, as upstream's does", async () => {
+    const context = await setup(300);
+    const { workdir, storage, agentManager, server, createChild, parentPrompts } = context;
+    try {
+      const child = await createChild(server, "Builder");
+      child.session.pendingWakeup = true;
+      child.session.finishTurn("WAITING for the build");
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
+
+      // The wake's turn starts no work: the child runs, and nothing holds it.
+      child.session.pendingWakeup = false;
+      child.session.startAutonomousTurn();
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running"));
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(2), { timeout: 2_000 });
+      expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running");
+
+      // The following ended at the limit: the turn's end reports nothing more.
+      child.session.finishTurn("FINAL: done");
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("idle"));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(parentPrompts()).toHaveLength(2);
+    } finally {
+      await removeAgentStateDir(agentManager, storage, workdir);
+    }
+  });
+
+  it("Seatwork fork (S6): a child a Stop released is held no more: a follow limit after the Stop ends the following, though its work runs on", async () => {
+    const context = await setup(300);
+    const { workdir, storage, agentManager, server, createChild, parentPrompts } = context;
+    try {
+      const child = await createChild(server, "Builder");
+      child.session.pendingWakeup = true;
+      child.session.finishTurn("WAITING for the build");
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
+
+      // The wake's turn starts work of its own, which holds the child past its end and the limit.
+      child.session.startAutonomousTurn();
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running"));
+      child.session.backgroundWork = true;
+      child.session.finishTurn("Started the long job");
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(parentPrompts()).toHaveLength(1);
+
+      // A person's Stop releases the child; the work outlives it and will still wake it.
+      await agentManager.cancelAgentRun(child.id);
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("idle"));
+      expect(child.session.hasPendingBackgroundWork()).toBe(true);
+      await vi.waitFor(() => expect(parentPrompts().at(-1)).not.toContain("It still has"), {
+        timeout: 2_000,
+      });
+
+      // The following ended: the turn the work wakes reports nothing more.
+      const heard = parentPrompts().length;
+      child.session.pendingWakeup = false;
+      child.session.backgroundWork = false;
+      child.session.startAutonomousTurn();
+      child.session.finishTurn("FINAL: done");
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("idle"));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(parentPrompts()).toHaveLength(heard);
+    } finally {
+      await removeAgentStateDir(agentManager, storage, workdir);
+    }
+  });
+
   it("a heartbeat does not hold the child's finish notification", async () => {
     const { workdir, storage, agentManager, server, createChild, parentPrompts } = await setup();
     try {

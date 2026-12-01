@@ -91,8 +91,9 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   capability token it gives its agents nor the password, with 401, before any MCP processing; one
   with no password is open, as upstream's comment on `isAgentMcpRequestAuthorized` (`auth.ts`) says.
   Agents reach it at a loopback address the daemon owns (`loopback-agent-endpoint.ts`, #11144): the
-  primary listener when it is loopback TCP, else a server of its own on `127.0.0.1` that serves only
-  `/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a loopback host.
+  primary listener when it is TCP on a loopback or wildcard address, else a server of its own on
+  `127.0.0.1` that serves only `/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a
+  loopback host.
   The fork adds nothing; its proofs that a client of either version gets the same are in
   `plugins/agent-tools.e2e.test.ts`.
 - **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
@@ -439,7 +440,7 @@ workflow tasks (they are its sub-agent track), keeps `ambient` and `awaited` one
 once it leaves the roster, before its notification arrives.
 
 **Why a provider file changes.** Only the Claude provider sees the SDK's messages. Its edit is a
-field, one method, four one-line calls, and in `runtime-safety.ts` a set of quiet tasks with its
+field, one method, five one-line calls, and in `runtime-safety.ts` a set of quiet tasks with its
 reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 
 **Upstream files**, under `packages/server/src/server` unless named: `agent/agent-manager.ts`,
@@ -669,7 +670,8 @@ and the stream passed through the session's tap. In `acp-options.ts`: the schema
 `agent/providers/acp-options.ts`. The fork's own: `agent/providers/acp-session-options.ts`,
 `agent/providers/test-utils/fake-acp-session-agent.mjs`. New:
 `agent/providers/acp-running-tools.ts`; tested in `plugins/acp-running-tools.e2e.test.ts`, on the
-stub agent, with the frame kinds and order an ACP agent was seen to send.
+stub agent, with the frame kinds and order an ACP agent was seen to send, and the retirement in
+`agent/providers/acp-agent.running-tools.test.ts`.
 
 ## S7: an agent tool may load up front, and on Codex run without approval
 
@@ -984,8 +986,9 @@ error, after which the service may hold the push already. What it does not bound
 tried by itself, so a batch already sent is not sent again; two pushes can arrive out of order;
 nothing bounds how many sends wait at once but their callers' own rate; a waiting try is lost when
 the worker exits; and the waits come on top of each try's own time. Fork only: nothing of it is
-sent upstream. Upstream file: `push/push-service.ts`. New: `push/connect-retry.ts`, tested in
-`push/push-service.test.ts`, also through the daemon's own `fetch` against loopback servers.
+sent upstream. Upstream files: `push/push-service.ts`, `push/push-service.test.ts`. New:
+`push/connect-retry.ts`, tested in `push/push-service.test.ts`, also through the daemon's own
+`fetch` against loopback servers.
 
 **An ACP agent's `session/set_model` failure is reported, not passed over.** Upstream swallows any
 rejection of `session/set_model` and goes on to the model select in `configOptions`, or to the
