@@ -21546,3 +21546,304 @@ test("Seatwork fork (S6): switchAgentProvider with interruptRunning releases a h
     await manager.closeAgent(agent.id);
   }
 });
+
+test("Seatwork fork (S6): an autonomous turn_failed while replaceAgentRun cancels it keeps the handoff running, settles permissions, records the error, and emits one finish when the replacement completes", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-replace-auto-fail-ok-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const interruptEntered = deferred<void>();
+  const allowInterruptToReturn = deferred<void>();
+  const allowReplacementTurnToEnd = deferred<void>();
+  let session!: ControllableAutonomousFailSession;
+
+  class ControllableAutonomousFailSession extends TestAgentSession {
+    override async interrupt(): Promise<void> {
+      interruptEntered.resolve();
+      await allowInterruptToReturn.promise;
+    }
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = "replacement-turn-1";
+      setTimeout(async () => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        await allowReplacementTurnToEnd.promise;
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+
+  const emitted: Array<{ name: string; event: unknown }> = [];
+  const manager = new AgentManager({
+    clients: {
+      codex: new (class extends TestAgentClient {
+        override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+          session = new ControllableAutonomousFailSession(config);
+          return session;
+        }
+      })("codex"),
+    },
+    timeline: new AgentTimeline(new DeferredTimelineBackend()),
+    pluginLifecycle: {
+      emit: (name, event) => emitted.push({ name, event }),
+      before: async (_name, request) => request,
+    },
+    logger,
+  });
+
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const finishes = () =>
+    emitted
+      .filter((entry) => entry.name === "agent.finish.after")
+      .map((entry) => (entry.event as { outcome: unknown }).outcome);
+  try {
+    session.pushEvent({ type: "turn_started", provider: "codex" });
+    session.pushEvent({
+      type: "permission_requested",
+      provider: "codex",
+      request: {
+        id: "auto-perm-1",
+        provider: "codex",
+        kind: "tool",
+        name: "Bash",
+      },
+    });
+    await expect.poll(() => manager.getAgent(agent.id)?.pendingPermissions.size ?? 0).toBe(1);
+
+    const replacePromise = manager.replaceAgentRun(agent.id, "replacement prompt");
+    await interruptEntered.promise;
+
+    // The autonomous turn fails while replaceAgentRun is waiting for cancellation to settle.
+    session.pushEvent({
+      type: "turn_failed",
+      provider: "codex",
+      error: "autonomous turn crashed",
+    });
+    allowInterruptToReturn.resolve();
+
+    const replacementRun = await replacePromise;
+    const drainReplacement = (async () => {
+      for await (const _event of replacementRun) {
+        // Drain replacement turn.
+      }
+    })();
+    await manager.waitForAgentRunStart(agent.id);
+
+    expect(finishes()).toEqual([]);
+    expect(manager.getAgent(agent.id)?.pendingPermissions.size).toBe(0);
+    expect(
+      (await manager.getTimeline(agent.id)).some(
+        (item) =>
+          item.type === "assistant_message" && item.text.includes("autonomous turn crashed"),
+      ),
+    ).toBe(true);
+
+    allowReplacementTurnToEnd.resolve();
+    await drainReplacement;
+    await manager.flush();
+
+    expect(finishes()).toEqual([{ kind: "idle" }]);
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+    expect(manager.hasInFlightRun(agent.id)).toBe(false);
+  } finally {
+    allowInterruptToReturn.resolve();
+    allowReplacementTurnToEnd.resolve();
+    await manager.closeAgent(agent.id);
+  }
+});
+
+test("Seatwork fork (S6): an autonomous turn_failed while replaceAgentRun cancels it does not double-finish or preempt the failed replacement start's rejection", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-replace-auto-fail-start-fail-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const interruptEntered = deferred<void>();
+  const allowInterruptToReturn = deferred<void>();
+  const startEntered = deferred<void>();
+  const allowStartToFail = deferred<void>();
+  let session!: ControllableFailingReplacementSession;
+
+  class ControllableFailingReplacementSession extends TestAgentSession {
+    override async interrupt(): Promise<void> {
+      interruptEntered.resolve();
+      await allowInterruptToReturn.promise;
+    }
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      startEntered.resolve();
+      await allowStartToFail.promise;
+      throw new Error("replacement start failed");
+    }
+  }
+
+  const emitted: Array<{ name: string; event: unknown }> = [];
+  const manager = new AgentManager({
+    clients: {
+      codex: new (class extends TestAgentClient {
+        override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+          session = new ControllableFailingReplacementSession(config);
+          return session;
+        }
+      })("codex"),
+    },
+    timeline: new AgentTimeline(new DeferredTimelineBackend()),
+    pluginLifecycle: {
+      emit: (name, event) => emitted.push({ name, event }),
+      before: async (_name, request) => request,
+    },
+    logger,
+  });
+
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const finishes = () =>
+    emitted
+      .filter((entry) => entry.name === "agent.finish.after")
+      .map((entry) => (entry.event as { outcome: unknown }).outcome);
+  try {
+    session.pushEvent({ type: "turn_started", provider: "codex" });
+    session.pushEvent({
+      type: "permission_requested",
+      provider: "codex",
+      request: {
+        id: "auto-perm-2",
+        provider: "codex",
+        kind: "tool",
+        name: "Bash",
+      },
+    });
+    await expect.poll(() => manager.getAgent(agent.id)?.pendingPermissions.size ?? 0).toBe(1);
+
+    const promptStart = new ForegroundPromptStart(agent.id);
+    const replacePromise = manager.replaceAgentRun(
+      agent.id,
+      "replacement prompt",
+      undefined,
+      promptStart,
+    );
+    await interruptEntered.promise;
+    const waitStart = manager.waitForAgentRunStart(agent.id).then(
+      () => ({ ok: true as const, error: null }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+
+    session.pushEvent({
+      type: "turn_failed",
+      provider: "codex",
+      error: "autonomous turn crashed",
+    });
+    allowInterruptToReturn.resolve();
+
+    const replacementRun = await replacePromise;
+    const drainResult = (async () => {
+      for await (const _event of replacementRun) {
+        // Expect start failure.
+      }
+    })().then(
+      () => ({ ok: true as const, error: null }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    await startEntered.promise;
+
+    // Before the replacement start fails, no finish has fired and permissions are already settled.
+    expect(finishes()).toEqual([]);
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("running");
+    expect(manager.getAgent(agent.id)?.pendingPermissions.size).toBe(0);
+
+    allowStartToFail.resolve();
+    const [drained, waited] = await Promise.all([drainResult, waitStart]);
+    await expect(promptStart.started).rejects.toThrow("replacement start failed");
+    expect(drained.ok).toBe(false);
+    expect((drained.error as Error).message).toBe("replacement start failed");
+    expect(waited.ok).toBe(false);
+    expect((waited.error as Error).message).toBe("replacement start failed");
+    await manager.flush();
+
+    expect(finishes()).toEqual([{ kind: "error", error: { message: "replacement start failed" } }]);
+    expect(manager.getAgent(agent.id)).toMatchObject({
+      lifecycle: "error",
+      lastError: "replacement start failed",
+    });
+    expect(manager.hasInFlightRun(agent.id)).toBe(false);
+    const errors = (await manager.getTimeline(agent.id))
+      .filter((item) => item.type === "assistant_message")
+      .map((item) => item.text);
+    expect(errors.some((message) => message.includes("autonomous turn crashed"))).toBe(true);
+    expect(errors.some((message) => message.includes("replacement start failed"))).toBe(true);
+  } finally {
+    allowInterruptToReturn.resolve();
+    allowStartToFail.resolve();
+    await manager.closeAgent(agent.id);
+  }
+});
+
+test("Seatwork fork (S6): an independent autonomous turn_failed without replacement transitions to error, settles permissions, records the error, and emits one error finish", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-independent-auto-fail-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  let session!: TestAgentSession;
+  const emitted: Array<{ name: string; event: unknown }> = [];
+  const manager = new AgentManager({
+    clients: {
+      codex: new (class extends TestAgentClient {
+        override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+          session = new TestAgentSession(config);
+          return session;
+        }
+      })("codex"),
+    },
+    timeline: new AgentTimeline(new DeferredTimelineBackend()),
+    pluginLifecycle: {
+      emit: (name, event) => emitted.push({ name, event }),
+      before: async (_name, request) => request,
+    },
+    logger,
+  });
+
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    session.pushEvent({ type: "turn_started", provider: "codex" });
+    session.pushEvent({
+      type: "permission_requested",
+      provider: "codex",
+      request: {
+        id: "auto-perm-independent",
+        provider: "codex",
+        kind: "tool",
+        name: "Bash",
+      },
+    });
+    await expect.poll(() => manager.getAgent(agent.id)?.pendingPermissions.size ?? 0).toBe(1);
+
+    session.pushEvent({
+      type: "turn_failed",
+      provider: "codex",
+      error: "independent autonomous failure",
+    });
+    await expect.poll(() => manager.getAgent(agent.id)?.lifecycle).toBe("error");
+    await manager.flush();
+
+    expect(manager.getAgent(agent.id)).toMatchObject({
+      lifecycle: "error",
+      lastError: "independent autonomous failure",
+    });
+    expect(manager.getAgent(agent.id)?.pendingPermissions.size).toBe(0);
+    expect(manager.hasInFlightRun(agent.id)).toBe(false);
+    expect(
+      (await manager.getTimeline(agent.id)).some(
+        (item) =>
+          item.type === "assistant_message" && item.text.includes("independent autonomous failure"),
+      ),
+    ).toBe(true);
+    expect(emitted.filter((entry) => entry.name === "agent.finish.after")).toEqual([
+      expect.objectContaining({
+        event: expect.objectContaining({
+          outcome: { kind: "error", error: { message: "independent autonomous failure" } },
+        }),
+      }),
+    ]);
+  } finally {
+    await manager.closeAgent(agent.id);
+  }
+});

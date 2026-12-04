@@ -8589,7 +8589,11 @@ export class AgentManager {
       "handleStreamEvent: turn_failed",
     );
     if (terminalDisposition === "stale") return;
-    if (!isForegroundEvent && !agent.activeForegroundTurnId) {
+    if (
+      !isForegroundEvent &&
+      !agent.activeForegroundTurnId &&
+      agent.pendingTurnClaim !== "replacement"
+    ) {
       agent.lifecycle = "error";
     }
     agent.lastError = event.error;

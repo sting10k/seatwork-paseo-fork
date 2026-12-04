@@ -366,15 +366,17 @@ class FakeCodexClient implements AgentClient {
     };
   }
 
+  /** Each spawn is a new app-server process, as Codex's is: the first one's, then a fresh one per reconnect. */
   async createSession(config: Parameters<AgentClient["createSession"]>[0]): Promise<AgentSession> {
     const codex = new FakeCodex(this.script);
     this.codex.push(codex);
-    const session = new CodexAppServerAgentSession(
-      config,
-      null,
-      createTestLogger(),
-      async () => codex.server.child,
-    );
+    let spawned = 0;
+    const session = new CodexAppServerAgentSession(config, null, createTestLogger(), async () => {
+      if (spawned++ === 0) return codex.server.child;
+      const fresh = new FakeCodex(this.script);
+      this.codex.push(fresh);
+      return fresh.server.child;
+    });
     this.sessions.push(session);
     return session;
   }
@@ -521,18 +523,20 @@ function timeInterrupts(session: CodexAppServerAgentSession): Array<number | nul
 }
 
 /** The manager admits a person's prompt in the tick the session announces its wake turn, before it has taken that announcement. */
-function promptBesideTheWake(room: Room, agentId: string, prompt: string): void {
+function promptBesideTheWake(room: Room, agentId: string, prompt: string): Promise<void> {
   const session = room.provider.sessions.at(-1)!;
   let sent = false;
-  session.subscribe((event) => {
-    if (sent || event.type !== "turn_started" || ("turnId" in event && event.turnId)) return;
-    sent = true;
-    void (async () => {
-      const run = await room.daemon.daemon.agentManager.replaceAgentRun(agentId, prompt);
-      for await (const _event of run) {
-        // The run is drained as a client's would be.
-      }
-    })();
+  return new Promise<void>((resolve, reject) => {
+    session.subscribe((event) => {
+      if (sent || event.type !== "turn_started" || ("turnId" in event && event.turnId)) return;
+      sent = true;
+      void (async () => {
+        const run = await room.daemon.daemon.agentManager.replaceAgentRun(agentId, prompt);
+        for await (const _event of run) {
+          // The run is drained as a client's would be.
+        }
+      })().then(resolve, reject);
+    });
   });
 }
 
@@ -938,16 +942,28 @@ test("S6 on Codex: the app-server's exit while a prompt waits on the unnamed wak
   const { holdWake } = heldWake();
   const room = await startRoom("codex-commands-beside-wake-exit-", { holdWake });
   const { agentId, codex } = await createAgent(room, ONE);
-  const interrupts = timeInterrupts(room.provider.sessions.at(-1)!);
-  promptBesideTheWake(room, agentId, QUIET);
+  const session = room.provider.sessions.at(-1)!;
+  const interrupts = timeInterrupts(session);
+  const prompt = promptBesideTheWake(room, agentId, QUIET).then(
+    () => ({ rejected: false as const, error: null }),
+    (error: unknown) => ({ rejected: true as const, error }),
+  );
 
   codex.ends(codex.commands[0]!, { status: "completed", exitCode: 0, output: "built\n" });
   await expect.poll(() => codex.turnStarts(), { timeout: 10_000 }).toHaveLength(2);
   await new Promise((resolve) => setTimeout(resolve, 300));
   codex.server.disconnect();
 
+  const promptResult = await prompt;
+  expect(promptResult.rejected).toBe(true);
+  expect(promptResult.error).toBeInstanceOf(Error);
+  expect((promptResult.error as Error).message).toMatch(/exited/i);
   const finishes = await waitForHooks(room, agentId, "agent.finish.after", 1);
   expect(finishes[0]!.outcome?.kind).toBe("error");
+  expect((await settledFinishes(room, agentId)).map((finish) => finish.outcome?.kind)).toEqual([
+    "error",
+  ]);
+  expect(codex.turnStarts()).toHaveLength(2);
   // Every turn the manager began has ended: the prompt's start did not stay waiting on the wake.
   const begun = (await hooks(room.log, agentId, "agent.turn.before")).length;
   await expect
@@ -955,9 +971,76 @@ test("S6 on Codex: the app-server's exit while a prompt waits on the unnamed wak
       timeout: 10_000,
     })
     .toBe(begun);
-  expect(room.lifecycle(agentId)).not.toBe("running");
+  expect(room.lifecycle(agentId)).toBe("error");
+  expect(room.daemon.daemon.agentManager.hasInFlightRun(agentId)).toBe(false);
+  expect(session.hasPendingBackgroundWork()).toBe(false);
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
   expect(interrupts.every((ms) => ms !== null && ms < 2_000)).toBe(true);
+}, 60_000);
+
+test("S6 on Codex: the app-server's exit while a replacement prompt waits on a tracked unnamed wake turn with another command running fails the start once, clears held work, and lets a later prompt recover", async () => {
+  const { holdWake } = heldWake();
+  const room = await startRoom("codex-commands-tracked-wake-exit-", { holdWake });
+  const { agentId, codex } = await createAgent(room, TWO);
+  const session = room.provider.sessions.at(-1)!;
+
+  codex.ends(codex.commands[0]!, { status: "completed", exitCode: 0, output: "built\n" });
+  await expect.poll(() => codex.turnStarts(), { timeout: 10_000 }).toHaveLength(2);
+  await waitForHooks(room, agentId, "agent.turn.before", 2);
+
+  const replacement = (async () => {
+    const run = await room.daemon.daemon.agentManager.replaceAgentRun(agentId, QUIET);
+    for await (const _event of run) {
+      // Drained as a client would.
+    }
+  })().then(
+    () => ({ rejected: false as const, error: null }),
+    (error: unknown) => ({ rejected: true as const, error }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(codex.turnStarts()).toHaveLength(2);
+
+  codex.server.disconnect();
+  const replacementOutcome = await replacement;
+  expect(replacementOutcome.rejected).toBe(true);
+  expect((replacementOutcome.error as Error).message).toMatch(/exited/i);
+  expect((await settledFinishes(room, agentId)).map((finish) => finish.outcome?.kind)).toEqual([
+    "error",
+  ]);
+  expect(codex.turnStarts()).toHaveLength(2);
+  expect(room.lifecycle(agentId)).toBe("error");
+  expect(room.daemon.daemon.agentManager.hasInFlightRun(agentId)).toBe(false);
+  expect(session.hasPendingBackgroundWork()).toBe(false);
+
+  // A subsequent prompt recovers cleanly on a fresh reconnect and produces one idle finish.
+  await room.client.sendMessage(agentId, QUIET);
+  await waitForHooks(room, agentId, "agent.finish.after", 2);
+  expect((await settledFinishes(room, agentId)).map((finish) => finish.outcome?.kind)).toEqual([
+    "error",
+    "idle",
+  ]);
+  expect(room.lifecycle(agentId)).toBe("idle");
+}, 60_000);
+
+test("S6 on Codex: the app-server's exit after a person's Stop cut an unnamed wake turn leaves the stopped agent idle with no second finish", async () => {
+  const { holdWake } = heldWake();
+  const room = await startRoom("codex-commands-stop-then-exit-", { holdWake });
+  const { agentId, codex } = await createAgent(room, ONE);
+
+  codex.ends(codex.commands[0]!, { status: "completed", exitCode: 0, output: "built\n" });
+  await expect.poll(() => codex.turnStarts(), { timeout: 10_000 }).toHaveLength(2);
+  await waitForHooks(room, agentId, "agent.turn.before", 2);
+
+  await room.client.cancelAgent(agentId);
+  const [stopped] = await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(stopped!.outcome).toEqual({ kind: "stopped" });
+  expect(room.lifecycle(agentId)).toBe("idle");
+
+  codex.server.disconnect();
+  expect((await settledFinishes(room, agentId)).map((finish) => finish.outcome)).toEqual([
+    { kind: "stopped" },
+  ]);
+  expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
 test("S6 on Codex: a person's Stop while a prompt waits on the unnamed wake turn stops it at once, and the prompt never starts", async () => {
