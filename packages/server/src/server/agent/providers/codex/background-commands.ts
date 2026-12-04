@@ -436,7 +436,7 @@ export class CodexBackgroundCommands {
       this.running.size > 0 ||
       this.finishingInTurn.length > 0 ||
       this.ended.length > 0 ||
-      this.wake !== null;
+      (this.wake !== null && !this.wake.cut);
     this.running.clear();
     this.finishingInTurn.length = 0;
     this.ended.length = 0;

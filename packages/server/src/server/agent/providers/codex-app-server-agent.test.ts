@@ -10953,3 +10953,81 @@ describe("Codex interrupt recovery", () => {
     );
   });
 });
+
+test("rejects startTurn without emitting a stray turn_failed when the app-server exits while waiting on a cut unnamed wake turn alongside another running command", async () => {
+  let turnCount = 0;
+  const appServer = createFakeCodexAppServer({
+    "turn/start": () => {
+      turnCount += 1;
+      if (turnCount === 1) {
+        return { turn: { id: "turn-1" } };
+      }
+      // Leave the wake turn unnamed until disconnect.
+      return {};
+    },
+  });
+  const session = new CodexAppServerAgentSession(
+    createConfig({ providerOptions: { holdBackgroundCommands: true } }),
+    null,
+    createTestLogger(),
+    async () => appServer.child,
+  );
+  const events: AgentStreamEvent[] = [];
+  session.subscribe((event) => events.push(event));
+  try {
+    await session.startTurn("start two commands");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "turn-1" });
+    appServer.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1401",
+      command: "cmd-1",
+    });
+    appServer.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-2",
+      processId: "1402",
+      command: "cmd-2",
+    });
+    appServer.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(true);
+
+    appServer.endsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1401",
+      command: "cmd-1",
+      status: "completed",
+      exitCode: 0,
+      output: "done\n",
+      tail: "done",
+    });
+    await expect
+      .poll(() => appServer.requests().filter((r) => r.method === "turn/start").length)
+      .toBe(2);
+
+    const startError = session.startTurn("follow up").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const eventsBeforeExit = events.length;
+
+    appServer.disconnect();
+    const error = await startError;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/exited/i);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events.slice(eventsBeforeExit).filter((event) => event.type === "turn_failed")).toEqual(
+      [],
+    );
+    expect(appServer.requests().filter((r) => r.method === "turn/start")).toHaveLength(2);
+    expect(session.hasPendingBackgroundWork()).toBe(false);
+    appServer.assertNoErrors();
+  } finally {
+    await session.close();
+  }
+});
