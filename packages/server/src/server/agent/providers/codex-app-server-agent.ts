@@ -3922,7 +3922,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     resolve: () => void;
     cancelRequested: boolean;
   } | null = null;
-  private stopWakeWait = (): void => undefined;
+  private wakeWaiter: ((error?: Error) => void) | null = null;
   private wakeHold: ReturnType<typeof setTimeout> | null = null;
   private client: CodexAppServerClient | null = null;
   private readonly background = new CodexBackgroundInventory((event) => this.emitEvent(event));
@@ -4342,8 +4342,9 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.runningShellTurnIds.clear();
     const hasActiveRootTurn = this.activeForegroundTurnId !== null || this.currentTurnId !== null;
     this.clearPendingPermissions({ preservePlanApprovals: !hasActiveRootTurn });
+    const hadWakeWaiter = this.releaseWakeWait(error);
     const heldByCommands = this.clearBackgroundCommands();
-    if (hasActiveRootTurn || heldByCommands) {
+    if (!hadWakeWaiter && (hasActiveRootTurn || heldByCommands)) {
       this.settleStreamRetry({ status: "failed", error: error.message });
       this.emitEvent({
         type: "turn_failed",
@@ -5947,7 +5948,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     const pendingStart = this.pendingForegroundStart;
     if (pendingStart) {
       pendingStart.cancelRequested = true;
-      this.stopWakeWait();
+      this.releaseWakeWait();
       await pendingStart.promise;
     } else {
       this.cutUnstartedWake();
@@ -6881,21 +6882,36 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   // S6: a prompt that comes while the session's own wake turn starts or runs cuts that turn, as a
   // prompt cuts any open turn, and starts once the wake has left the slot: it ended, or the cut's
-  // bound passed, or a Stop came and gave it up.
+  // bound passed, or a Stop came and gave it up. An unexpected app-server exit during the wait
+  // fails this start rather than reconnecting over a stale wake-exit failure.
   private async cutWakeTurn(pendingStart: { cancelRequested: boolean }): Promise<void> {
     const ended = this.backgroundCommands.wakeEnded();
     if (!ended) return;
     this.cutWake();
+    let exitError: Error | null = null;
     const stopped = new Promise<false>((resolve) => {
-      this.stopWakeWait = () => resolve(false);
+      this.wakeWaiter = (error) => {
+        if (error) exitError = error;
+        resolve(false);
+      };
     });
     try {
       const left = await Promise.race([ended.then(() => true), stopped]);
-      if (!left) this.giveUpWake();
+      if (!left && !exitError) this.giveUpWake();
     } finally {
-      this.stopWakeWait = () => undefined;
+      this.wakeWaiter = null;
     }
     if (pendingStart.cancelRequested) throw new AgentTurnStartCanceledError();
+    if (exitError) throw exitError;
+  }
+
+  // S6: releases a prompt waiting for the cut wake turn to leave the slot, returning whether one waited.
+  private releaseWakeWait(error?: Error): boolean {
+    const waiter = this.wakeWaiter;
+    if (!waiter) return false;
+    this.wakeWaiter = null;
+    waiter(error);
+    return true;
   }
 
   // S6: every cut of the wake, by a prompt's start or a Stop, interrupts it once Codex has announced
