@@ -6070,6 +6070,29 @@ describe("finish notifications for a child that ends its turn with work pending"
     }
   });
 
+  it("Seatwork fork (S6): a turn started after a held turn end clears the held end before that turn is canceled", async () => {
+    const context = await setup();
+    const { workdir, storage, agentManager, server, createChild, parentPrompts } = context;
+    try {
+      const child = await createChild(server, "Builder");
+      child.session.backgroundWork = true;
+      child.session.finishTurn("Started the long job");
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.activeTurnId).toBeNull());
+      expect(agentManager.getAgent(child.id)?.lifecycle).toBe("running");
+
+      child.session.backgroundWork = false;
+      child.session.startAutonomousTurn();
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.activeTurnId).not.toBeNull());
+      await agentManager.cancelAgentRun(child.id);
+      await vi.waitFor(() => expect(agentManager.getAgent(child.id)?.lifecycle).toBe("idle"));
+      await vi.waitFor(() => expect(parentPrompts()).toHaveLength(1));
+      expect(parentPrompts()[0]).toContain("was canceled");
+      expect(parentPrompts()[0]).not.toContain("finished.");
+    } finally {
+      await removeAgentStateDir(agentManager, storage, workdir);
+    }
+  });
+
   it("a heartbeat does not hold the child's finish notification", async () => {
     const { workdir, storage, agentManager, server, createChild, parentPrompts } = await setup();
     try {
