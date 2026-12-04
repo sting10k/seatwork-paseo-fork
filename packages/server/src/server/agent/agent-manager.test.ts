@@ -1,3 +1,4 @@
+import { PLUGIN_TURN_CUT_CAUSE } from "@getpaseo/plugin/server";
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
 import {
@@ -21149,5 +21150,399 @@ test("direct streamAgent publishes canonical user_message before turn_started an
     unsubscribe();
     await manager.closeAgent(agent.id);
     rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("Seatwork fork (S1): reconcilePendingProviderSwitch clears a stale activeTurn left by the previous provider", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-switch-reconcile-s1-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const timeline = new AgentTimeline(new DeferredTimelineBackend());
+  const manager = new AgentManager({
+    clients: { claude: new TestAgentClient("claude"), codex: new TestAgentClient("codex") },
+    registry: storage,
+    timeline,
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  await manager.flush();
+  await manager.closeAgent(agent.id);
+  const stored = (await storage.get(agent.id))!;
+  await storage.upsert({
+    ...stored,
+    activeTurn: { turnId: "stale-turn-1", startedAt: new Date().toISOString() },
+  });
+  const intent = await timeline.beginProviderSwitch(
+    { agentId: agent.id },
+    {
+      messageId: "msg-switch-s1",
+      fromProvider: "claude",
+      fromPersistence: stored.persistence ?? null,
+      fromModel: null,
+      toProvider: "codex",
+      toConfig: { provider: "codex", cwd: workdir },
+      targetPersistence: { provider: "codex", sessionId: "codex-target-1" },
+      context: { summary: "switched", itemsIncluded: 0, truncated: false },
+    },
+  );
+  await timeline.commitProviderSwitch({ agentId: agent.id }, intent.id, {
+    markerEntry: {
+      provider: "codex",
+      item: {
+        type: "provider_switch",
+        fromProvider: "claude",
+        toProvider: "codex",
+        fromModel: null,
+        toModel: null,
+        fromSessionId: stored.persistence?.sessionId ?? null,
+        toSessionId: "codex-target-1",
+        context: { summary: "switched", itemsIncluded: 0, truncated: false },
+      },
+    },
+    targetPersistence: { provider: "codex", sessionId: "codex-target-1" },
+  });
+
+  await manager.reconcilePendingProviderSwitch(agent.id);
+  const repaired = await new AgentStorage(join(workdir, "agents"), logger).get(agent.id);
+  expect(repaired?.provider).toBe("codex");
+  expect(repaired?.activeTurn).toBeUndefined();
+});
+
+test("Seatwork fork (S1): closeLiveSessionForSwitch cuts an in-flight turn with an existing PluginTurnCutCause", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-switch-cut-s1-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  let emitStream!: (event: AgentStreamEvent) => void;
+  class WakeOnCloseSession extends TestAgentSession {
+    override subscribe(callback: (event: AgentStreamEvent) => void): () => void {
+      emitStream = callback;
+      return super.subscribe(callback);
+    }
+    override async close(): Promise<void> {
+      emitStream({ type: "turn_started", provider: "claude", turnId: "late-wake-1" });
+      await super.close();
+    }
+  }
+  const claude = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new WakeOnCloseSession(config);
+    }
+  })("claude");
+  const emitted: Array<{ name: string; event: unknown }> = [];
+  const manager = new AgentManager({
+    clients: { claude, codex: new TestAgentClient("codex") },
+    registry: new AgentStorage(join(workdir, "agents"), logger),
+    timeline: new AgentTimeline(new DeferredTimelineBackend()),
+    pluginLifecycle: {
+      emit: (name, event) => emitted.push({ name, event }),
+      before: async (_name, request) => request,
+    },
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    await manager.switchAgentProvider(agent.id, {
+      toProvider: "codex",
+      prompt: "Continue on Codex",
+      messageId: "msg-switch-cut-s1",
+    });
+    const turnEnds = emitted.filter((entry) => entry.name === "agent.turn.after");
+    expect(turnEnds).toEqual([
+      expect.objectContaining({
+        event: expect.objectContaining({
+          turnId: "late-wake-1",
+          outcome: expect.objectContaining({
+            kind: "canceled",
+            cause: PLUGIN_TURN_CUT_CAUSE.agentClosed,
+          }),
+        }),
+      }),
+    ]);
+  } finally {
+    await manager.closeAgent(agent.id);
+  }
+});
+
+test("Seatwork fork (S5): switchAgentProvider replaces or clears persistedEnv across switch, preserves it on failed switch, and clears it on crash reconcile", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-switch-s5-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const agentsDir = join(workdir, "agents");
+  const storage = new AgentStorage(agentsDir, logger);
+  const timeline = new AgentTimeline(new DeferredTimelineBackend());
+  const opens: Array<{
+    provider: string;
+    reason: string;
+    env: Record<string, string>;
+    persistEnv?: string[];
+  }> = [];
+  const launchedEnvs: Array<{ provider: string; env?: Record<string, string> }> = [];
+  let failNextCodexCreate = true;
+  let claudeKeepsEnv = true;
+  const makeClient = (provider: "claude" | "codex") =>
+    new (class extends TestAgentClient {
+      override async createSession(
+        config: AgentSessionConfig,
+        context?: AgentLaunchContext,
+      ): Promise<AgentSession> {
+        if (provider === "codex" && failNextCodexCreate) {
+          failNextCodexCreate = false;
+          throw new Error("codex launch failed");
+        }
+        launchedEnvs.push({ provider, env: context?.env ? { ...context.env } : undefined });
+        return super.createSession(config);
+      }
+    })(provider);
+  const sessions: PluginSessionsRuntime = {
+    openSession: async (request) => {
+      opens.push({
+        provider: request.provider,
+        reason: request.reason,
+        env: { ...request.env },
+        persistEnv: request.persistEnv ? [...request.persistEnv] : undefined,
+      });
+      if (request.provider === "claude") {
+        if (!claudeKeepsEnv) {
+          return {
+            ...request,
+            tools: [],
+            mcpServerOwners: {},
+          };
+        }
+        return {
+          ...request,
+          env: { ...request.env, FROM_CLAUDE: "1" },
+          persistEnv: ["FROM_CLAUDE"],
+          tools: [],
+          mcpServerOwners: {},
+        };
+      }
+      return {
+        ...request,
+        env: { ...request.env, FROM_CODEX: "2" },
+        persistEnv: ["FROM_CODEX"],
+        tools: [],
+        mcpServerOwners: {},
+      };
+    },
+    sessionLaunched: () => {},
+    sessionLaunchFailed: () => {},
+    refreshSession: async () => ({ stale: false }),
+    sessionTools: () => [],
+    closeSession: () => {},
+    callTool: async () => ({ isError: true, text: "No plugin tools" }),
+  };
+  const manager = new AgentManager({
+    clients: { claude: makeClient("claude"), codex: makeClient("codex") },
+    registry: storage,
+    timeline,
+    pluginSessions: sessions,
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+    env: { BASE_ENV: "keep" },
+  });
+  await manager.flush();
+  expect((await new AgentStorage(agentsDir, logger).get(agent.id))?.persistedEnv).toEqual({
+    FROM_CLAUDE: "1",
+  });
+
+  await expect(
+    manager.switchAgentProvider(agent.id, {
+      toProvider: "codex",
+      prompt: "Fail once",
+      messageId: "msg-switch-s5-fail",
+    }),
+  ).rejects.toThrow("codex launch failed");
+  expect(manager.getAgent(agent.id)?.provider).toBe("claude");
+  expect((await new AgentStorage(agentsDir, logger).get(agent.id))?.persistedEnv).toEqual({
+    FROM_CLAUDE: "1",
+  });
+
+  await manager.switchAgentProvider(agent.id, {
+    toProvider: "codex",
+    prompt: "Switch to codex",
+    messageId: "msg-switch-s5",
+  });
+  await manager.flush();
+  const codexOpen = opens.findLast((open) => open.provider === "codex");
+  expect(codexOpen).toEqual({
+    provider: "codex",
+    reason: "create",
+    env: { BASE_ENV: "keep" },
+    persistEnv: undefined,
+  });
+  const codexLaunch = launchedEnvs.find((entry) => entry.provider === "codex");
+  expect(codexLaunch?.env).toMatchObject({ BASE_ENV: "keep", FROM_CODEX: "2" });
+  expect(codexLaunch?.env).not.toHaveProperty("FROM_CLAUDE");
+  expect((await new AgentStorage(agentsDir, logger).get(agent.id))?.persistedEnv).toEqual({
+    FROM_CODEX: "2",
+  });
+
+  // Switching to a target that sets no persistEnv clears persistedEnv on disk.
+  claudeKeepsEnv = false;
+  await manager.switchAgentProvider(agent.id, {
+    toProvider: "claude",
+    prompt: "Switch back without persistEnv",
+    messageId: "msg-switch-s5-clear",
+  });
+  await manager.flush();
+  const clearedDisk = await new AgentStorage(agentsDir, logger).get(agent.id);
+  expect(clearedDisk?.provider).toBe("claude");
+  expect(clearedDisk?.persistedEnv).toBeUndefined();
+
+  // Re-establish persistedEnv on codex, then verify crash reconcile clears it on disk.
+  await manager.switchAgentProvider(agent.id, {
+    toProvider: "codex",
+    prompt: "Back to codex",
+    messageId: "msg-switch-s5-back",
+  });
+  await manager.flush();
+  expect((await new AgentStorage(agentsDir, logger).get(agent.id))?.persistedEnv).toEqual({
+    FROM_CODEX: "2",
+  });
+
+  await manager.closeAgent(agent.id);
+  const stored = (await storage.get(agent.id))!;
+  const intent = await timeline.beginProviderSwitch(
+    { agentId: agent.id },
+    {
+      messageId: "msg-switch-s5-crash",
+      fromProvider: "codex",
+      fromPersistence: stored.persistence ?? null,
+      fromModel: null,
+      toProvider: "claude",
+      toConfig: { provider: "claude", cwd: workdir },
+      targetPersistence: { provider: "claude", sessionId: "claude-target-2" },
+      context: { summary: "switched", itemsIncluded: 0, truncated: false },
+    },
+  );
+  await timeline.commitProviderSwitch({ agentId: agent.id }, intent.id, {
+    markerEntry: {
+      provider: "claude",
+      item: {
+        type: "provider_switch",
+        fromProvider: "codex",
+        toProvider: "claude",
+        fromModel: null,
+        toModel: null,
+        fromSessionId: stored.persistence?.sessionId ?? null,
+        toSessionId: "claude-target-2",
+        context: { summary: "switched", itemsIncluded: 0, truncated: false },
+      },
+    },
+    targetPersistence: { provider: "claude", sessionId: "claude-target-2" },
+  });
+
+  await manager.reconcilePendingProviderSwitch(agent.id);
+  const repairedDisk = await new AgentStorage(agentsDir, logger).get(agent.id);
+  expect(repairedDisk?.provider).toBe("claude");
+  expect(repairedDisk?.persistedEnv).toBeUndefined();
+});
+
+test("Seatwork fork (S6): an autonomous turn whose timeline write fails transitions to error even while background work is pending", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-history-save-error-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const backend = new DeferredTimelineBackend();
+  let emitStream!: (event: AgentStreamEvent) => void;
+  class HeldAutonomousSession extends TestAgentSession {
+    hasPendingBackgroundWork(): boolean {
+      return true;
+    }
+    override subscribe(callback: (event: AgentStreamEvent) => void): () => void {
+      emitStream = callback;
+      return super.subscribe(callback);
+    }
+  }
+  const client = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new HeldAutonomousSession(config);
+    }
+  })("claude");
+  const manager = new AgentManager({
+    clients: { claude: client },
+    timeline: new AgentTimeline(backend),
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    backend.failNextAppend = true;
+    emitStream({ type: "turn_started", provider: "claude" });
+    emitStream({
+      type: "timeline",
+      provider: "claude",
+      item: { type: "assistant_message", text: "Unsaved reply" },
+    });
+    emitStream({ type: "turn_completed", provider: "claude" });
+    await manager.flush();
+    expect(manager.getAgent(agent.id)).toMatchObject({
+      lifecycle: "error",
+      lastError: expect.stringContaining("disk full"),
+    });
+  } finally {
+    await manager.closeAgent(agent.id);
+  }
+});
+
+test("Seatwork fork (S6): switchAgentProvider with interruptRunning releases a held agent so the switch proceeds", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-switch-held-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  let emitStream!: (event: AgentStreamEvent) => void;
+  class HeldClaudeSession extends TestAgentSession {
+    hasPendingBackgroundWork(): boolean {
+      return true;
+    }
+    override subscribe(callback: (event: AgentStreamEvent) => void): () => void {
+      emitStream = callback;
+      return super.subscribe(callback);
+    }
+  }
+  const claude = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new HeldClaudeSession(config);
+    }
+  })("claude");
+  const codex = new TestAgentClient("codex");
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const emitted: Array<{ name: string; event: unknown }> = [];
+  const manager = new AgentManager({
+    clients: { claude, codex },
+    registry: storage,
+    timeline: new AgentTimeline(new DeferredTimelineBackend()),
+    pluginLifecycle: {
+      emit: (name, event) => emitted.push({ name, event }),
+      before: async (_name, request) => request,
+    },
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    emitStream({ type: "turn_started", provider: "claude" });
+    emitStream({ type: "turn_completed", provider: "claude" });
+    await manager.flush();
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("running");
+
+    const switched = await manager.switchAgentProvider(agent.id, {
+      toProvider: "codex",
+      prompt: "Continue on Codex",
+      messageId: "msg-s6-switch-held",
+      interruptRunning: true,
+    });
+    expect(switched.agent.provider).toBe("codex");
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+    expect(emitted.filter((entry) => entry.name === "agent.finish.after")).toEqual([
+      expect.objectContaining({
+        event: expect.objectContaining({ outcome: { kind: "stopped" } }),
+      }),
+    ]);
+  } finally {
+    await manager.closeAgent(agent.id);
   }
 });
