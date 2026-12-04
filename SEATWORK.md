@@ -4,11 +4,11 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Every seam of this list is on branch `seatwork-018`. Git says the rest:
-`git describe --tags --abbrev=0 --exclude='*-*' seatwork-018` prints the upstream tag it sits on;
-`git log --oneline --reverse <that tag>..seatwork-018` lists the stack, a commit or more per seam
+Every seam of this list is on branch `seatwork-019`. Git says the rest:
+`git describe --tags --abbrev=0 --exclude='*-*' seatwork-019` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..seatwork-019` lists the stack, a commit or more per seam
 beside the carried fixes and the test and document commits;
-`git describe --tags --abbrev=0 seatwork-018` names the newest release on it, and
+`git describe --tags --abbrev=0 seatwork-019` names the newest release on it, and
 `git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
@@ -72,6 +72,16 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   pending permission: `agent.permission.before` reaches plugins for it. The fork adds nothing.
 - **Codex project trust.** Nothing in the fork marks a Codex agent's folder trusted or untrusted;
   Codex's own trust rules apply.
+- **In-chat provider switching.** Upstream (#11410, `switchAgentProvider` in `agent/agent-manager.ts`)
+  switches an existing agent to another provider under the same id, copying its `systemPrompt` and
+  opening the target with `reason: "create"` without running `agent.create.before` or
+  `agent.create.after`. The fork adds no seam to block or rewrite it, keeps S1/S5/S6 invariants
+  across the switch and its crash recovery (`closeLiveSessionForSwitch`, `reconcilePendingProviderSwitchUnlocked`,
+  and `interruptRunForSwitch`), and plugins whose contracts depend on create hooks or a fixed
+  provider per seat do not expect seats to switch providers in place.
+- **ACP MCP capability filtering.** Upstream (`acpMcpServers` in `agent/providers/acp-agent.ts`)
+  withholds HTTP MCP servers from `session/new` / `session/load` / `session/resume` when the ACP
+  agent reports `mcpCapabilities.http === false`. The fork adds nothing.
 - **The skill selection.** Nothing in the fork lets a plugin change which of Paseo's orchestration
   skills are installed. The generic config patch (`paseo.config.patch`, `set_daemon_config_request`)
   ignores `skills.selection`: upstream's patch schema passes an unknown key through and the config
@@ -142,14 +152,17 @@ The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`
 `TURN_PROMPTS`), which also builds `turn.id` and `finalText`.
 
 - A turn the daemon cuts ends with `outcome: { kind: "canceled", reason, cause }`. `cause` is
-  `agent_closed` (the runtime closes, as at daemon shutdown, with the turn still running),
+  `agent_closed` (the runtime closes, as at daemon shutdown or a live session closed for a provider
+  switch, with the turn still running),
   `agent_reloaded` (a turn the provider started on its own after a reload refused or canceled the
   running one and before the old session closed), `turn_superseded` (a new turn started without an
   end for the last), or `daemon_restarted`. A provider or person cancel has no `cause`.
   `daemon_restarted` is emitted once at startup, after plugins start and before connections are
   accepted, for each agent record that still names a running turn; the record then drops it.
 - The agent record keeps `activeTurn: { turnId, startedAt }` while a turn runs, so the restart end
-  carries the same `turn.id` plugins saw at the start.
+  carries the same `turn.id` plugins saw at the start. Reconciling a committed provider switch
+  after a crash (`reconcilePendingProviderSwitchUnlocked`) clears any stale `activeTurn` from the
+  previous provider's record.
 - A tool call item in `items` whose command failed carries its exit code in `detail.exitCode`: from
   the provider, else read from Claude's "Exit code N" failure text. App timelines are unchanged.
 - A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
@@ -242,7 +255,10 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
   plugin: the daemon takes its id from the plugin's session, never from the request.
 - Bounds: waiting texts per agent and characters per text, `PLUGIN_DELIVERY_LIMITS` in
   `agent/plugin-delivery/index.ts`. A text for an archived or missing agent is refused, and
-  archiving an agent drops its queue. A plugin reads a refusal by its `code`.
+  archiving an agent drops its queue and remembered ids (via `setAgentArchivedCallback`, and
+  `flush` waits for any in-flight lifecycle close/archive before checking `archivedAt`, so a cancel
+  inside `archiveAgentForClient` never dispatches onto an archiving agent). A plugin reads a refusal
+  by its `code`.
   The bound of characters per text also caps the waiting texts one turn joins (`fitted`, not
   counting the blank lines between them); the text that would pass it waits for the turn after.
 - A repeated `messageId` starts no turn and gets the first delivery's status back; the last
@@ -251,14 +267,16 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
 - Waiting texts are kept in `$PASEO_HOME/plugin-deliveries.json` and survive a restart; a text
   leaves the file when a turn carrying it has started. No expiry and no withdrawal.
 
-**Why upstream does not give it.** Upstream's `send` with `activeTurnBehavior: "queue"` (#11169) lets
-a sender that is no agent, a plugin among them, wait behind a running turn instead of steering it,
-through its queue of agent messages. That queue lives in memory, so a waiting text is lost with a
-restart; it has no bound per agent or per text and no refusal a plugin reads by its code; it
-unarchives its recipient; and a text sent now that should not wait goes through it, joined with
-what waits there. S3 keeps its waiting texts on disk, bounds them and refuses by code, answers a
-repeated id with the first delivery's status from a record kept with its queue, never unarchives,
-and its `now` goes around upstream's queue.
+**Why upstream does not give it.** Upstream's `send` with `activeTurnBehavior: "queue"` (#11169,
+persisted in SQLite by #11424 and left unswept by direct sends in #11915) lets a sender that is no
+agent, a plugin among them, wait behind a running turn instead of steering it, through its queue of
+agent messages. Upstream's queue still does not give S3's contract (`agent.deliver` and typed
+`AgentDeliveryRefusal` codes read by `code`), its per-text and per-turn character cap
+(`PLUGIN_DELIVERY_LIMITS.textChars`) with same-plugin batching on idle, its remembered dispatched
+ids returning the original delivery status across restarts, its refusal without unarchiving an
+archived recipient, its Stop-independent idle flushing (upstream's Stop holds its queue until a
+person sends), or a `now` delivery that goes around upstream's queue and any queued provider
+switches. S3 keeps those guarantees on its own store (`plugin-deliveries.json`).
 
 **Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
 `packages/client/src/index.ts`, and under `packages/server/src/server`: `session.ts`,
@@ -321,7 +339,10 @@ the Seatwork fork's paragraph under "Hooks" and the field table of "agent.open.b
 - `persistEnv` on `agent.open.before` names keys of the hook's `env`, each of which must be in it;
   a result that leaves `persistEnv` out keeps the keys the request came with. Paseo stores them as
   `persistedEnv` in the agent's record and gives them back in `request.env` on resume and refresh. A
-  hook names no secret in `persistEnv`: the record is a plain JSON file.
+  provider switch opens the target with `reason: "create"` and `source.launchEnv` (never carrying
+  the previous provider's `persistedEnv`), persists whatever `persistEnv` the target's opening
+  names, and crash-reconciling a committed switch clears any stale `persistedEnv`. A hook names no
+  secret in `persistEnv`: the record is a plain JSON file.
 - **A plugin restarted while the agent lives** is handed, in its `reason: "refresh"` open, the env
   the running launch kept and these keys (`launched` in `plugins/session-attachments.ts`, from the
   manager's `sessionLaunched`), while the agent is busy and while it is idle. `persistEnv` is part
@@ -367,8 +388,8 @@ S10's check take.
 - **The hold.** Where the manager would make an agent idle after a turn, it keeps it `running`
   while `hasPendingBackgroundWork()` is true (`agent/finish-hold.ts`). So everything that means done
   waits: the creator's finish notice, the `idle` state and `finished` attention, S3 `idle`
-  deliveries, `wait_for_agent`. `agent.turn.after` still comes for every turn. A failed turn is not
-  held.
+  deliveries, `wait_for_agent`. `agent.turn.after` still comes for every turn. A failed turn, and a
+  turn whose timeline write failed (`historySaveError`), are not held.
 - **The release.** The turn the work wakes ends with nothing pending; or the session sends
   `background_work_settled` and nothing is pending when the manager reads it (the session's events
   wait their turn, and new work may have started since); or the runtime exits (outcome `error`; on
@@ -378,14 +399,18 @@ S10's check take.
   manager's stop listeners as a Stop of a running turn does, so upstream's queue of agent messages
   holds what waits for the agent; what opens it again is upstream's (`hold`, `admit`, `sendDirect`
   and `close` in `agent/agent-messages/delivery.ts`). An agent's message
-  that would steer or interrupt is no Stop: a held agent has no turn to join or cut, so its turn
+  that interrupts (or steers on a provider that supports steering, such as Claude or Codex; on a
+  non-steering provider such as ACP, upstream #11915 downgrades `steer` to `queue`) is no Stop: a
+  held agent has no turn to join or cut, so its turn
   starts at once and the hold carries on past it; one sent to `queue` waits for the whole hold.
   The receipt upstream gives the sender (`describeAgentMessage`) reads a held agent as in a running
   turn: a steer's says it steers the running turn, and a queued message's offers a steer that
   "joins the running turn"; neither is so. Known, and left: making it true needs a third fact in
-  upstream's admission and a branch in its text. A rewind stops a held agent first, as it stops a running turn, so the agent
+  upstream's admission and a branch in its text. A rewind or a forced provider switch
+  (`interruptRunning`) stops a held agent first, as it stops a running turn, so the agent
   comes to rest `stopped` before the provider retires the process that ran the work.
-- **A Stop**, and a reload or a rewind, which cancel first, mark the agent's next finish `stopped`
+- **A Stop**, and a reload, a rewind or a forced provider switch, which cancel first, mark the
+  agent's next finish `stopped`
   and hold nothing past its turn; a turn sent now in its place does not. A Stop that a
   close cuts short (`kill_agent`, a delete) ends with the session: a reopened agent's work holds
   it again.
@@ -425,7 +450,8 @@ S10's check take.
   (`awaitingNotifications`) or delivered with its turn not yet opened (`notificationTurnId`), or a
   one-shot `ScheduleWakeup`; a recurring cron is left out. It holds nothing: the agent goes idle at
   its turn's end, and no `agent.finish.after` waits for it. With S6 a held turn end reaches no
-  creator (`internal/observation.ts` keeps it for the release), and a follow limit that passes while
+  creator (`internal/observation.ts` keeps it for the release, and clears it on `turn_started` so a
+  later turn's cancel or end never replays it), and a follow limit that passes while
   the child is held waits for the child's own outcome (`held`), a following kept from before a
   restart included: the creator hears `finished` at the hold's release. At that release a one-shot
   `ScheduleWakeup` or a notification whose turn has not opened still makes upstream's notice name
@@ -500,7 +526,8 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   the wire. A Stop of a wake Codex has not started cuts it too, and its run ends at once. A cut wake
   holds nothing; Codex's turn of it is interrupted once Codex has announced it, and what it sends,
   a refusal of its start included, reaches no run: the run it was announced as is over. An agent's
-  message sent to steer as the wake is announced is such a prompt.
+  message sent to interrupt as the wake is announced is such a prompt (upstream #11915 keeps an
+  agent's steer queued when the active turn cannot be steered).
 - **A wake's ends, told once.** Codex records a turn's input as a user message item under the
   turn's id, just after it announces the turn. The recorded Codex, interrupted within about two
   milliseconds of announcing a wake, sometimes ended that turn interrupted with no such item, and
@@ -689,9 +716,11 @@ contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
   Paseo's own included, is listed directly instead of in code mode's deferred tools.
 - **`preapproved`, Codex only.** Paseo collects the marked tools' names when a session opens
   (`preapprovedPaseoTools` in the launch context) and Codex gets
-  `mcp_servers.paseo.tools.<name>.approval_mode = "approve"`, one entry per marked tool, so the tool
+  `mcp_servers.paseo.tools.<name>.approval_mode = "approve"`, one entry per marked tool, merged with
+  any existing entries on `mcp_servers.paseo.tools` (such as upstream #11161's `speak` approval for
+  voice mode), so the tool
   runs without Codex's approval prompt, and under approval policy `never` runs at all. Paseo's own
-  tools and unmarked plugin tools keep Codex's rules. Other providers ignore it.
+  unmarked tools and unmarked plugin tools keep Codex's rules. Other providers ignore it.
 - Both are taken when a session opens, and both are part of the launch contract upstream's refresh
   compares (`launchContract` in `plugins/session-attachments.ts`; see "After ready"): a plugin
   restarted to mark a tool reopens the idle session at its next prompt with the new grants, and a
