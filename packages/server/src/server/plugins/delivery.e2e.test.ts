@@ -72,10 +72,8 @@ function promptText(prompt: AgentPromptInput): string {
 /** A daemon whose fake provider records every prompt that starts a turn; "HOLD" turns wait for release, and a "SLOW" turn starts only at its release, or never when it is interrupted first; `slowStartBegins` resolves when the first "SLOW" start begins. */
 async function startRoom(options: { paseoHomeRoot?: string; steers?: string[] } = {}) {
   const prompts: string[] = [];
-  let release!: () => void;
-  let held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  let release = () => {};
+  let held: Promise<void> = Promise.resolve();
   let releaseSlowStart!: () => void;
   const slowStart = new Promise<void>((resolve) => {
     releaseSlowStart = resolve;
@@ -98,7 +96,15 @@ async function startRoom(options: { paseoHomeRoot?: string; steers?: string[] } 
           void slowStart.then(resolve);
         });
       },
-      onStartTurn: (prompt) => prompts.push(promptText(prompt)),
+      onStartTurn: (prompt) => {
+        const text = promptText(prompt);
+        if (text.includes("HOLD")) {
+          held = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        prompts.push(text);
+      },
       beforeTurnComplete: (prompt) =>
         promptText(prompt).includes("HOLD") ? held : Promise.resolve(),
       onInterrupt: () => {
@@ -131,9 +137,6 @@ async function startRoom(options: { paseoHomeRoot?: string; steers?: string[] } 
     releaseSlowStart,
     releaseHeldTurn() {
       release();
-      held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
     },
     deliver(input: { agentId: string; text: string; when: "idle" | "now"; messageId?: string }) {
       return client.invokePluginRpc(PLUGIN_ID, "deliver", input);
@@ -577,6 +580,80 @@ test("a delivery already dispatched is never dispatched again when the plugin re
     await expect.poll(() => second.prompts.length, { timeout: 15_000 }).toBe(1);
     await expect.poll(() => lifecycleOf(second.daemon, agentId)).toBe("idle");
     expect(second.prompts).toEqual(["Mail 42"]);
+  } finally {
+    await second.close();
+  }
+}, 90_000);
+
+test("an idle delivery and an upstream queued message both deliver in separate turns once a running turn ends", async () => {
+  const room = await startRoom({ steers: [] });
+  try {
+    await installPlugin(room.client);
+    const agentId = await createIdleAgent(room.daemon, room.client);
+    const sender = await createIdleAgent(room.daemon, room.client);
+    await room.client.sendMessage(agentId, "HOLD this turn");
+    await expect.poll(() => lifecycleOf(room.daemon, agentId)).toBe("running");
+
+    await expect(
+      room.client.sendMessage(agentId, "A note from another agent", {
+        sourceAgentId: sender,
+        activeTurnBehavior: "queue",
+      }),
+    ).resolves.toMatchObject({ deliveryStatus: "queued", activeTurnBehavior: "queue" });
+    await expect(room.deliver({ agentId, text: MAIL, when: "idle" })).resolves.toMatchObject({
+      status: "queued",
+    });
+
+    room.releaseHeldTurn();
+    await expect.poll(() => room.prompts.length, { timeout: 10_000 }).toBe(3);
+    const delivered = room.prompts.slice(1);
+    expect(delivered).toContain(MAIL);
+    expect(
+      delivered.some(
+        (prompt) => prompt.includes("A note from another agent") && !prompt.includes("npm test"),
+      ),
+    ).toBe(true);
+  } finally {
+    room.releaseHeldTurn();
+    await room.close();
+  }
+}, 60_000);
+
+test("an idle delivery and an upstream queued message both survive a daemon restart and deliver in separate turns", async () => {
+  const paseoHomeRoot = await temporaryDirectory("paseo-delivery-both-queues-");
+  const first = await startRoom({ paseoHomeRoot, steers: [] });
+  let agentId: string;
+  try {
+    await installPlugin(first.client);
+    agentId = await createIdleAgent(first.daemon, first.client);
+    const sender = await createIdleAgent(first.daemon, first.client);
+    await first.client.sendMessage(agentId, "HOLD this turn");
+    await expect.poll(() => lifecycleOf(first.daemon, agentId)).toBe("running");
+
+    await expect(
+      first.client.sendMessage(agentId, "Survives in SQLite", {
+        sourceAgentId: sender,
+        activeTurnBehavior: "queue",
+      }),
+    ).resolves.toMatchObject({ deliveryStatus: "queued", activeTurnBehavior: "queue" });
+    await expect(first.deliver({ agentId, text: MAIL, when: "idle" })).resolves.toMatchObject({
+      status: "queued",
+    });
+  } finally {
+    await first.close();
+    first.releaseHeldTurn();
+  }
+  expect(first.prompts).toEqual(["HOLD this turn"]);
+
+  const second = await startRoom({ paseoHomeRoot, steers: [] });
+  try {
+    await expect.poll(() => second.prompts.length, { timeout: 15_000 }).toBe(2);
+    expect(second.prompts).toContain(MAIL);
+    expect(
+      second.prompts.some(
+        (prompt) => prompt.includes("Survives in SQLite") && !prompt.includes("npm test"),
+      ),
+    ).toBe(true);
   } finally {
     await second.close();
   }

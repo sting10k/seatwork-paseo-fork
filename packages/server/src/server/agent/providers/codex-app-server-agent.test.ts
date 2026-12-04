@@ -2512,6 +2512,39 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  test("preserves upstream's tool policy approval (voice speak) alongside preapproved plugin tools on the paseo server", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = await createProviderWithFakeAppServer(appServer).createSession(
+      createConfig({
+        providerOptions: { sandbox_mode: "read-only" },
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/mcp/agents" } },
+        toolPolicy: buildVoiceModeToolPolicy(undefined),
+      }),
+      {
+        agentId: "agent-1",
+        preapprovedPaseoTools: ["plugin_note"],
+        eagerPaseoTools: true,
+      },
+    );
+    try {
+      await session.startTurn("note");
+      const threadStart = (await appServer.waitForRequest("thread/start")) as {
+        config: Record<string, unknown>;
+      };
+      expect(threadStart.config["mcp_servers.paseo"]).toMatchObject({
+        url: "http://127.0.0.1/mcp/agents",
+        tools: {
+          speak: { approval_mode: "approve" },
+          plugin_note: { approval_mode: "approve" },
+        },
+        omit_tools_from: ["code_mode"],
+      });
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
   test("passes ephemeral: true to thread/start when constructed as ephemeral", async () => {
     const requests: Array<{ method: string; params: unknown }> = [];
     const fakeClient: CodexClientLike = {

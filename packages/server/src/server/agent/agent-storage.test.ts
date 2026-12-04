@@ -129,6 +129,9 @@ function createManagedAgent(overrides: ManagedAgentOverrides = {}): ManagedAgent
     sessionMetrics: overrides.sessionMetrics,
     lastError: overrides.lastError,
     owner: overrides.owner,
+    activeTurnId: overrides.activeTurnId ?? null,
+    activeTurnStartedAt: overrides.activeTurnStartedAt ?? null,
+    persistedEnv: overrides.persistedEnv,
   };
 }
 
@@ -800,5 +803,40 @@ describe("AgentStorage", () => {
     const afterReload = new AgentStorage(storagePath, createTestLogger());
     const after = await afterReload.listAll();
     expect(after.some((r) => r.id === agentId)).toBe(false);
+  });
+
+  test("Seatwork fork (S1/S5): activeTurn and persistedEnv survive write and disk reload, and drop once cleared", async () => {
+    const startedAt = new Date("2026-06-01T12:00:00.000Z");
+    await storage.applySnapshot(
+      createManagedAgent({
+        id: "agent-fork-fields",
+        lifecycle: "running",
+        activeTurnId: "turn-42",
+        activeTurnStartedAt: startedAt,
+        persistedEnv: { SEAT_HOME: "/seats/lead", SEAT_ROLE: "lead" },
+      }),
+    );
+
+    const reloaded = new AgentStorage(storagePath, createTestLogger());
+    const persisted = await reloaded.get("agent-fork-fields");
+    expect(persisted?.activeTurn).toEqual({
+      turnId: "turn-42",
+      startedAt: startedAt.toISOString(),
+    });
+    expect(persisted?.persistedEnv).toEqual({
+      SEAT_HOME: "/seats/lead",
+      SEAT_ROLE: "lead",
+    });
+
+    await reloaded.applySnapshot(
+      createManagedAgent({
+        id: "agent-fork-fields",
+        lifecycle: "idle",
+      }),
+    );
+    const cleared = new AgentStorage(storagePath, createTestLogger());
+    const afterClear = await cleared.get("agent-fork-fields");
+    expect(afterClear?.activeTurn).toBeUndefined();
+    expect(afterClear?.persistedEnv).toBeUndefined();
   });
 });
