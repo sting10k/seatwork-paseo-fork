@@ -16,8 +16,8 @@ where there is one. Hook names are upstream's
 
 ## Ids
 
-This stack carries eleven seams, `S1` to `S11`: `S1` to `S9` with the ids `v0.15.4-sw.3` gave them,
-and `S10` and `S11`, new. This table is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon
+This stack carries twelve seams, `S1` to `S12`: `S1` to `S9` with the ids `v0.15.4-sw.3` gave them,
+and `S10`, `S11` and `S12`, new. This table is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon
 reads one.
 
 | v0.15.4-sw.1 | v0.15.4-sw.3                                                  | This stack                                                                 |
@@ -40,11 +40,12 @@ reads one.
 | S19          | S9                                                            | S9, cut to the kind (see S9)                                               |
 | none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see S10) |
 | none         | none                                                          | S11, new (see S11)                                                         |
+| none         | none                                                          | S12, new (see S12)                                                         |
 
 ## The seam list
 
 `server.seams: readonly string[]` on `PluginServerContext` lists the ids this build carries:
-`S1` to `S11`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
+`S1` to `S12`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
 Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 
 ## What the fork leaves to upstream
@@ -75,10 +76,11 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 - **In-chat provider switching.** Upstream (#11410, `switchAgentProvider` in `agent/agent-manager.ts`)
   switches an existing agent to another provider under the same id, copying its `systemPrompt` and
   opening the target with `reason: "create"` without running `agent.create.before` or
-  `agent.create.after`. The fork adds no seam to block or rewrite it, keeps S1/S5/S6 invariants
-  across the switch and its crash recovery (`closeLiveSessionForSwitch`, `reconcilePendingProviderSwitchUnlocked`,
-  and `interruptRunForSwitch`), and plugins whose contracts depend on create hooks or a fixed
-  provider per seat do not expect seats to switch providers in place.
+  `agent.create.after`. S12 adds a per-provider opt-out (`allowProviderSwitch: false`) so providers
+  whose contracts depend on create hooks or fixed per-provider authority refuse in-chat switches out
+  of or into them while ordinary providers keep switching normally; S1/S5/S6 invariants stay held
+  across ordinary switches and their crash recovery (`closeLiveSessionForSwitch`,
+  `reconcilePendingProviderSwitchUnlocked`, and `interruptRunForSwitch`).
 - **ACP MCP capability filtering.** Upstream (`acpMcpServers` in `agent/providers/acp-agent.ts`)
   withholds HTTP MCP servers from `session/new` / `session/load` / `session/resume` when the ACP
   agent reports `mcpCapabilities.http === false`. The fork adds nothing.
@@ -992,6 +994,78 @@ session opened in, and `fetchCatalog` calls it; `public-docs/sdk/reference.md` (
 `daemon-e2e/acp-declared-modes.e2e.test.ts` on a stand-in program,
 `agent/providers/test-utils/fake-acp-modes-agent.mjs`, and `agent/acp-declared-modes.snapshot.test.ts`
 (upstream's background refresh leaving custom ACP providers out, and the shutdown).
+
+## S12: a provider may disallow in-chat provider switching
+
+A provider entry under `agents.providers` (built-in or custom) may set `allowProviderSwitch: false`
+(default `true` when omitted). When set, the daemon refuses in-chat switches both out of and into
+that provider before queueing, interrupting a running turn, resuming a dormant session, or opening
+a target session, and refuses pre-existing persisted queued switches on dispatch, promotion, or
+restart.
+
+The key: `allowProviderSwitch` of `ProviderOverrideSchema` in
+`packages/protocol/src/provider-config.ts`; the guard: `assertProviderSwitchAllowed` and
+`ProviderSwitchNotAllowedError` in `packages/server/src/server/agent/provider-switch-guard.ts`.
+
+- **Enforced at both boundaries.** `Session.handleAgentProviderSwitchRequest` checks the agent's
+  current provider (live or stored) and requested target before `resolveAgentPrompt`,
+  `queueProviderSwitch`, `messageReceipts.send`, and `agentMessages.sendDirect`, so direct and
+  queued switch requests fail without writing queue rows, receipts, or releasing Stop-held items,
+  and leave the live session open and uninterrupted. `AgentManager.switchAgentProviderUnlocked`
+  checks again after reconciling any committed crash intent and before `interruptRunForSwitch`, so
+  queued switches already persisted in SQLite before protection took effect (or promoted with
+  `interrupt` or restored across a daemon restart) fail without cutting the running turn or
+  switching providers, and are held cleanly by the queue.
+- **Same-provider controls stay untouched.** Switching to the same provider id is a no-op for this
+  guard, and in-chat model, mode, thinking, option, and reload controls on the existing provider
+  keep working as upstream. Providers that omit `allowProviderSwitch` (or set it to `true`) keep
+  full in-chat switching.
+- **Applies even while plugins are stopped or reloading.** Because the policy lives in persisted
+  provider config (`config.json`, updated live through `paseo.config.patch`), it holds immediately
+  on daemon startup and across plugin reloads without a plugin round-trip.
+- **App UI limit (unmodified official app).** The official Paseo app gates its composer provider
+  picker solely on daemon-wide `serverInfo.features.providerSwitching` and the shared per-`cwd`
+  provider snapshot; it does not read `allowProviderSwitch`. Users on an unmodified app can still
+  stage another provider in the composer, and the daemon's refusal rejects the submit cleanly
+  without altering the live session or draft.
+- **Startup barrier (`server.beforeReady`)**: a plugin may register async startup work via
+  optional `server.beforeReady?.(task)` during `contribute(server)`
+  (`packages/plugin/src/server/contracts.ts`,
+  `packages/server/src/server/plugins/plugin-process.ts`). Tasks registered there settle over the
+  plugin's `local_ipc` session before the plugin announces `ready`, before persisted agent message
+  queues drain, and before the daemon begins accepting external client connections — allowing a
+  plugin upgrading an existing daemon config to apply `allowProviderSwitch: false` on pre-existing
+  providers before any client can switch them. `beforeReady` shares the plugin initialization
+  timeout (`REQUEST_TIMEOUT_MS`, 30 s), runs before the daemon settles providers registered by the
+  plugin itself (`settlePluginProviders`), validates its callback at registration time, finishes
+  bounded once-only plugin cleanup before reporting `fatal` on startup failure (preserving the
+  original error), and never emits `ready` after `shutdown`.
+- **A daemon without S12** strips `allowProviderSwitch` on `config.patch`, omits `server.beforeReady`,
+  and allows switches as upstream; a plugin checks `S12` before counting on the seam.
+
+**Why upstream does not give it.** Upstream's `switchAgentProvider` moves any agent to any enabled
+provider without running `agent.create.before` / `agent.create.after`, copying `systemPrompt` and
+re-running `agent.open.before` for the target. Plugins or configurations whose providers bind
+per-agent identity, isolation, or tool authority at creation need a per-provider opt-out that does
+not disable `features.providerSwitching` globally for ordinary providers, plus a startup barrier so
+upgrading existing provider configs takes effect before external clients connect.
+
+**Upstream files:** `packages/protocol/src/provider-config.ts`,
+`packages/protocol/src/messages.ts`,
+`packages/plugin/src/server/contracts.ts`, `packages/plugin/src/boundaries.test.ts`,
+`packages/server/src/server/plugins/seams.ts`,
+`packages/server/src/server/plugins/plugin-process.ts`,
+`packages/server/src/server/plugins/runtime.posix.test.ts`,
+`packages/server/src/server/agent/provider-registry.ts`,
+`packages/server/src/server/agent/provider-snapshot-manager.ts`,
+`packages/server/src/server/agent/agent-manager.ts`,
+`packages/server/src/server/session.ts`,
+`packages/server/src/server/test-utils/session-stubs.ts`,
+`docs/custom-providers.md`, `public-docs/custom-providers.md`,
+`packages/website/public/schemas/paseo.config.v1.json`. New:
+`packages/server/src/server/agent/provider-switch-guard.ts`; tested in
+`packages/server/src/server/daemon-e2e/provider-switch-guard.e2e.test.ts` and
+`packages/protocol/src/messages.provider-switching.test.ts`.
 
 ## Carried fixes
 

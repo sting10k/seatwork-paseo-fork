@@ -1726,3 +1726,32 @@ describe("project icon SDK boundary", () => {
     ).toEqual([]);
   });
 });
+
+describe("S12 public server and mutable config contracts", () => {
+  it("keeps PluginServerContext stubs without beforeReady compatible and types allowProviderSwitch on mutable daemon config", () => {
+    expect(
+      typeErrors(`
+      import type { PluginServerContext } from "@getpaseo/plugin/server";
+
+      declare const legacyStub: Omit<PluginServerContext, "beforeReady">;
+      const asServer: PluginServerContext = legacyStub;
+
+      export default function contribute(server: PluginServerContext) {
+        server.beforeReady?.(async () => {
+          const { config } = await server.paseo.config.get();
+          const flag: boolean | undefined = config.providers?.claude?.allowProviderSwitch;
+          if (flag !== false) {
+            await server.paseo.config.patch({
+              providers: { claude: { allowProviderSwitch: false } },
+            });
+          }
+          // @ts-expect-error allowProviderSwitch must be boolean
+          await server.paseo.config.patch({ providers: { claude: { allowProviderSwitch: "false" } } });
+        });
+        void asServer;
+        return () => {};
+      }
+    `),
+    ).toEqual([]);
+  });
+});

@@ -47,6 +47,13 @@ export interface PluginServerContext extends PluginLifecycleRegistration {
   paseo: PaseoApi;
   /** Ids of the fork seams this daemon build carries; absent on upstream Paseo. */
   seams: readonly string[];
+  /**
+   * Registers startup work that must settle before the daemon marks this plugin ready,
+   * drains persisted agent queues, or accepts external client connections.
+   * Absent on daemons without this seam; shares the plugin initialization timeout (30s),
+   * and runs before the daemon settles providers registered by this plugin itself.
+   */
+  beforeReady?(task: () => void | Promise<void>): void;
   registerSettings<Schema extends ZodType>(
     definition: import("../settings.js").SettingsDefinition<Schema>,
   ): PluginSettings<Schema>;

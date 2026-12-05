@@ -73,6 +73,7 @@ export interface ProviderDefinition extends AgentProviderDefinition {
   configuration: Omit<ResolvedProvider, "createBaseClient" | "contract"> | null;
   iconSvg?: string;
   enabled: boolean;
+  allowProviderSwitch: boolean;
   /**
    * The id of another *registered* provider this one extends (e.g. a Z.AI
    * profile that extends "claude"). null for built-in providers and for
@@ -150,6 +151,7 @@ interface ResolvedProvider {
   additionalModels: ProviderProfileModel[];
   profileModelsAreAdditive: boolean;
   enabled: boolean;
+  allowProviderSwitch: boolean;
   derivedFromProviderId: string | null;
   providerOptions?: ProviderOptions;
   /** S11: the modes a custom ACP provider declares, `[]` for none; unset when none are declared. */
@@ -769,6 +771,7 @@ function createRegistryEntry(
       resolved.definition.catalogRefresh ?? modelClient.catalogRefresh ?? "background",
     configuration,
     enabled: resolved.enabled,
+    allowProviderSwitch: resolved.allowProviderSwitch,
     derivedFromProviderId: resolved.derivedFromProviderId,
     supportsLaunchWrap: resolved.contract.supportsLaunchWrap === true,
     createClient: (providerLogger: Logger) =>
@@ -823,6 +826,7 @@ function resolveRegisteredProvider(input: RegisteredProvider): ResolvedProvider 
     additionalModels: override?.additionalModels ?? [],
     profileModelsAreAdditive: false,
     enabled: override?.enabled ?? definition.enabledByDefault ?? true,
+    allowProviderSwitch: override?.allowProviderSwitch !== false,
     derivedFromProviderId: null,
     providerOptions: configuredProviderOptions(override),
     createBaseClient: (logger) => input.createClient(logger, runtimeSettings),
@@ -910,6 +914,7 @@ function addDerivedProviders(
         additionalModels: override.additionalModels ?? [],
         profileModelsAreAdditive: false,
         enabled: override.enabled !== false,
+        allowProviderSwitch: override.allowProviderSwitch !== false,
         derivedFromProviderId: null,
         providerOptions: configuredProviderOptions(override),
         createBaseClient: (logger) => {
@@ -962,6 +967,7 @@ function addDerivedProviders(
       additionalModels: override.additionalModels ?? [],
       profileModelsAreAdditive: false,
       enabled: override.enabled !== false,
+      allowProviderSwitch: override.allowProviderSwitch !== false,
       derivedFromProviderId: baseProviderId,
       providerOptions,
       createBaseClient: (logger) =>

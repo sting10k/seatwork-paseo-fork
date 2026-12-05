@@ -13,4 +13,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "S9", // a Claude turn that failed on an API error carries Claude Code's kind of error as its code
   "S10", // a custom ACP provider's options: systemPromptMeta
   "S11", // a custom ACP provider may declare its modes; with its models too, nothing starts its program to list it; providers.probeAcp lists a program once
+  "S12", // a provider's config may set allowProviderSwitch: false to refuse in-chat switches out of or into it, and server.beforeReady runs plugin startup work before clients connect or queues drain
 ];

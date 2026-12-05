@@ -57,8 +57,25 @@ import { PluginSettingsStore } from "./settings/index.js";
 import { readPluginProviderIcon } from "./provider-icon.js";
 import { initializeEnvironmentProxy } from "../network/index.js";
 import { PLUGIN_SEAMS } from "./seams.js";
+const STARTUP_FAILURE_CLEANUP_TIMEOUT_MS = 2_000;
+
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+async function settleWithin(work: Promise<void>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function isHttpUrl(value: string): boolean {
@@ -158,9 +175,49 @@ export function createPluginWorker(options: {
     }
   >();
   let cleanup: (() => void | Promise<void>) | null = null;
+  let cleanupRun: Promise<void> | null = null;
+  let teardownRun: Promise<void> | null = null;
   let daemonClient: DaemonClient | null = null;
   let paseo: PaseoApi | null = null;
   let stopping = false;
+
+  function runCleanupOnce(logLabel: string): Promise<void> {
+    if (cleanupRun) return cleanupRun;
+    const currentCleanup = cleanup;
+    cleanup = null;
+    if (!currentCleanup) return Promise.resolve();
+    cleanupRun = Promise.resolve()
+      .then(() => currentCleanup())
+      .catch((error) => {
+        console.error(logLabel, error);
+      });
+    return cleanupRun;
+  }
+
+  async function stopActiveResources(): Promise<void> {
+    hooks.close();
+    agentTools.close();
+    const releaseSubscriptions = subscriptions.releaseAll();
+    for (const pending of pendingProviderConnections.values()) pending.tombstoned = true;
+    for (const request of installationRequests.values())
+      request.abort(new Error("Plugin is stopping"));
+    for (const request of worktreeRequests.values()) request.abort(new Error("Plugin is stopping"));
+    for (const request of tunnelStatusRequests.values())
+      request.abort(new Error("Plugin is stopping"));
+    const closingTunnels: Promise<void>[] = [];
+    for (const active of activeTunnels.values()) {
+      active.abortedByHost = true;
+      active.controller.abort(new Error("Plugin is stopping"));
+      closingTunnels.push(active.done);
+    }
+    await Promise.allSettled(closingTunnels);
+    tunnelProviders.clear();
+    for (const pending of notificationRequests.values())
+      pending.reject(new Error("Plugin is stopping"));
+    notificationRequests.clear();
+    worktreeManager = null;
+    await releaseSubscriptions;
+  }
   function send(message: PluginProcessMessage): void {
     channel.send(message);
   }
@@ -600,29 +657,52 @@ export function createPluginWorker(options: {
     });
     paseo = createPaseoApi(daemonClient);
     await daemonClient.connect();
+    if (stopping) return;
     settingsStore = message.settingsDirectory
       ? new PluginSettingsStore(message.settingsDirectory, (settingsId) =>
           send({ type: "settings.changed", settingsId }),
         )
       : null;
-    const contributedCleanup = contribute({
-      paseo,
-      seams: PLUGIN_SEAMS,
-      handle,
-      registerProvider,
-      registerUsageSource,
-      registerWorktreeManager,
-      registerTunnelProvider,
-      registerSettings,
-      notifications,
-      addHook: hooks.addHook,
-      on: hooks.on,
-      before: hooks.before,
-    });
+    const beforeReadyTasks: Array<() => void | Promise<void>> = [];
+    let acceptingBeforeReady = true;
+    const beforeReady = (task: () => void | Promise<void>): void => {
+      if (!acceptingBeforeReady) {
+        throw new Error("beforeReady() can only be called during plugin contribution");
+      }
+      if (typeof task !== "function") {
+        throw new Error("beforeReady() requires a function");
+      }
+      beforeReadyTasks.push(task);
+    };
+    let contributedCleanup: unknown;
+    try {
+      contributedCleanup = contribute({
+        paseo,
+        seams: PLUGIN_SEAMS,
+        beforeReady,
+        handle,
+        registerProvider,
+        registerUsageSource,
+        registerWorktreeManager,
+        registerTunnelProvider,
+        registerSettings,
+        notifications,
+        addHook: hooks.addHook,
+        on: hooks.on,
+        before: hooks.before,
+      });
+    } finally {
+      acceptingBeforeReady = false;
+    }
     if (typeof contributedCleanup !== "function") {
       throw new Error("Plugin contribution must return a cleanup function");
     }
-    cleanup = contributedCleanup;
+    cleanup = contributedCleanup as () => void | Promise<void>;
+    for (const task of beforeReadyTasks) {
+      if (stopping) return;
+      await task();
+    }
+    if (stopping) return;
     const usageSourceMetadata = await Promise.all(
       [...usageSources.values()]
         .sort((a, b) => a.id.localeCompare(b.id))
@@ -638,6 +718,7 @@ export function createPluginWorker(options: {
             : undefined,
         })),
     );
+    if (stopping) return;
     send({
       type: "ready",
       methods: [...handlers.keys()].sort(),
@@ -653,48 +734,62 @@ export function createPluginWorker(options: {
     readySent = true;
   }
 
-  async function shutdown(): Promise<void> {
-    if (stopping) return;
-    stopping = true;
-    const releaseApi = paseo
-      ?.dispose()
-      .catch((error) => console.error("Plugin API cleanup failed", error));
-    hooks.close();
-    agentTools.close();
-    const releaseSubscriptions = subscriptions.releaseAll();
-    for (const pending of pendingProviderConnections.values()) pending.tombstoned = true;
-    for (const request of installationRequests.values())
-      request.abort(new Error("Plugin is stopping"));
-    for (const request of worktreeRequests.values()) request.abort(new Error("Plugin is stopping"));
-    for (const request of tunnelStatusRequests.values())
-      request.abort(new Error("Plugin is stopping"));
-    const closingTunnels: Promise<void>[] = [];
-    for (const active of activeTunnels.values()) {
-      active.abortedByHost = true;
-      active.controller.abort(new Error("Plugin is stopping"));
-      closingTunnels.push(active.done);
-    }
-    await Promise.allSettled(closingTunnels);
-    tunnelProviders.clear();
-    for (const pending of notificationRequests.values())
-      pending.reject(new Error("Plugin is stopping"));
-    notificationRequests.clear();
-    worktreeManager = null;
-    const currentCleanup = cleanup;
-    cleanup = null;
-    try {
-      await currentCleanup?.();
-    } catch (error) {
-      console.error("Plugin cleanup failed", error);
-    }
-    await Promise.all([...providerConnections.keys()].map(closeProviderConnection));
-    await releaseSubscriptions;
-    await releaseApi;
-    await daemonClient?.close().catch(() => undefined);
-    await sendAndWait({ type: "paseo_close" });
-    daemonClient = null;
+  async function closeDaemonClientResources(): Promise<void> {
+    const currentPaseo = paseo;
+    const currentDaemonClient = daemonClient;
     paseo = null;
-    channel.disconnect();
+    daemonClient = null;
+    await currentPaseo
+      ?.dispose()
+      .catch((failure) => console.error("Plugin API cleanup failed", failure));
+    await currentDaemonClient?.close().catch(() => undefined);
+  }
+
+  async function closeAllProviderConnections(): Promise<void> {
+    await Promise.allSettled([...providerConnections.keys()].map(closeProviderConnection));
+  }
+
+  async function teardownAfterInitializeFailure(cause: unknown): Promise<void> {
+    const errorMessage = describeError(cause);
+    if (stopping) {
+      await teardownRun;
+      return;
+    }
+    stopping = true;
+    teardownRun = (async () => {
+      try {
+        await stopActiveResources();
+        await settleWithin(
+          runCleanupOnce("Plugin cleanup failed after initialize error"),
+          STARTUP_FAILURE_CLEANUP_TIMEOUT_MS,
+        );
+        await settleWithin(closeAllProviderConnections(), 500);
+        await settleWithin(closeDaemonClientResources(), 500);
+      } finally {
+        send({ type: "fatal", error: errorMessage });
+      }
+    })();
+    await teardownRun;
+  }
+
+  async function shutdown(): Promise<void> {
+    if (teardownRun) return teardownRun;
+    stopping = true;
+    teardownRun = (async () => {
+      const releaseApi = paseo
+        ?.dispose()
+        .catch((error) => console.error("Plugin API cleanup failed", error));
+      await stopActiveResources();
+      await runCleanupOnce("Plugin cleanup failed");
+      await Promise.all([...providerConnections.keys()].map(closeProviderConnection));
+      await releaseApi;
+      await daemonClient?.close().catch(() => undefined);
+      await sendAndWait({ type: "paseo_close" });
+      daemonClient = null;
+      paseo = null;
+      channel.disconnect();
+    })();
+    return teardownRun;
   }
 
   function handleUsageRequest(
@@ -926,13 +1021,7 @@ export function createPluginWorker(options: {
     }
     const message = parsed.data;
     if (message.type === "initialize") {
-      void initialize(message).catch(async (error) => {
-        send({ type: "fatal", error: describeError(error) });
-        await paseo
-          ?.dispose()
-          .catch((failure) => console.error("Plugin API cleanup failed", failure));
-        await daemonClient?.close().catch(() => undefined);
-      });
+      void initialize(message).catch(teardownAfterInitializeFailure);
       return;
     }
     if (message.type === "shutdown") {

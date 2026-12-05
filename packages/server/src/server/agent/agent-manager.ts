@@ -118,6 +118,7 @@ import {
   promptHasChatHistoryAttachment,
   renderProviderPromptText,
 } from "./provider-switch/index.js";
+import { assertProviderSwitchAllowed } from "./provider-switch-guard.js";
 import type { AgentOwner } from "./agent-owner.js";
 import type {
   AgentTimelineFetchOptions,
@@ -569,6 +570,7 @@ interface AgentManagerRescueTimeouts {
 
 interface ProviderEnabledFlag {
   enabled: boolean;
+  allowProviderSwitch?: boolean;
   derivedFromProviderId?: string | null;
 }
 type ProviderEnabledMap = Partial<Record<AgentProvider, ProviderEnabledFlag>>;
@@ -2879,6 +2881,38 @@ export class AgentManager {
     await this.timeline.completeProviderSwitch(scope, intent.id);
   }
 
+  /** S12: refuses an in-chat switch if the agent's current or target provider disallows switching. */
+  async assertProviderSwitchAllowedForAgent(
+    agentId: string,
+    toProvider: AgentProvider,
+  ): Promise<void> {
+    const normalizedId = validateAgentId(agentId, "assertProviderSwitchAllowedForAgent");
+    const fromProvider =
+      this.agents.get(normalizedId)?.provider ??
+      (this.registry ? (await this.registry.get(normalizedId))?.provider : undefined) ??
+      null;
+    if (!fromProvider) return;
+    assertProviderSwitchAllowed(fromProvider, toProvider, (provider) =>
+      this.isProviderSwitchAllowed(provider),
+    );
+  }
+
+  private isProviderSwitchAllowed(provider: AgentProvider): boolean {
+    return this.providerDefinitions.get(provider)?.allowProviderSwitch !== false;
+  }
+
+  private assertProviderSwitchAllowedForStored(
+    agentId: string,
+    storedRecord: { provider: AgentProvider } | null,
+    toProvider: AgentProvider,
+  ): void {
+    const fromProvider = this.agents.get(agentId)?.provider ?? storedRecord?.provider ?? null;
+    if (!fromProvider) return;
+    assertProviderSwitchAllowed(fromProvider, toProvider, (provider) =>
+      this.isProviderSwitchAllowed(provider),
+    );
+  }
+
   /**
    * Switches an existing Paseo agent to a fresh session on a different provider under the same
    * `agentId`, preserving visible history, recording a durable `provider_switch` marker, and
@@ -3207,6 +3241,7 @@ export class AgentManager {
 
     const scope: TimelineScope = { agentId };
     const storedRecord = this.registry ? await this.registry.get(agentId) : null;
+    this.assertProviderSwitchAllowedForStored(agentId, storedRecord, input.toProvider);
     if (input.interruptRunning) await this.interruptRunForSwitch(agentId, input.toProvider);
     const existingLive = await this.ensureSourceAgentReadyForSwitch(agentId, scope, storedRecord);
     const source = await this.extractSwitchSourceContext(agentId, existingLive, storedRecord);

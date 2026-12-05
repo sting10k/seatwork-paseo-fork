@@ -238,7 +238,10 @@ export interface ProviderDiagnosticResult {
 
 export interface AgentManagerProviderState {
   providerDefinitions: Partial<
-    Record<AgentProvider, Pick<ProviderDefinition, "enabled" | "derivedFromProviderId">>
+    Record<
+      AgentProvider,
+      Pick<ProviderDefinition, "enabled" | "allowProviderSwitch" | "derivedFromProviderId">
+    >
   >;
   clients: Partial<Record<AgentProvider, AgentClient>>;
   retiredProviders?: readonly AgentProvider[];
@@ -563,6 +566,7 @@ export class ProviderSnapshotManager {
     for (const [provider, definition] of Object.entries(definitions)) {
       providerDefinitions[provider] = {
         enabled: definition.enabled,
+        allowProviderSwitch: definition.allowProviderSwitch,
         derivedFromProviderId: definition.derivedFromProviderId,
       };
       if (definition.enabled) {

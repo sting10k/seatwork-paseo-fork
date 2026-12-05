@@ -71,6 +71,8 @@ export const ProviderOverrideSchema = z.object({
   modes: z.array(ProviderProfileModeSchema).optional(),
   disallowedTools: z.array(z.string()).optional(),
   paseoTools: ProviderPaseoToolsPolicySchema.optional(),
+  // S12: whether agents on this provider may switch to or from another provider in chat (default true).
+  allowProviderSwitch: z.boolean().optional(),
   enabled: z.boolean().optional(),
   order: z.number().optional(),
 });

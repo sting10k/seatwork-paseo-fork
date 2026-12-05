@@ -5,6 +5,8 @@ import {
   AgentProviderSwitchResponseMessageSchema,
   AgentTimelineItemPayloadSchema,
   FetchAgentTimelineResponseMessageSchema,
+  MutableDaemonConfigPatchSchema,
+  MutableDaemonConfigSchema,
   ServerInfoStatusPayloadSchema,
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
@@ -164,5 +166,29 @@ describe("provider switching protocol", () => {
       },
     });
     expect(hello.capabilities?.[CLIENT_CAPS.timelineProviderSwitches]).toBe(true);
+  });
+
+  it("validates boolean allowProviderSwitch on mutable daemon config and patch provider entries", () => {
+    const parsedPatch = MutableDaemonConfigPatchSchema.parse({
+      providers: { claude: { allowProviderSwitch: false } },
+    });
+    expect(parsedPatch.providers?.claude?.allowProviderSwitch).toBe(false);
+    expect(
+      MutableDaemonConfigPatchSchema.safeParse({
+        providers: { claude: { allowProviderSwitch: "false" } },
+      }).success,
+    ).toBe(false);
+
+    const parsedConfig = MutableDaemonConfigSchema.parse({
+      mcp: { injectIntoAgents: true },
+      providers: { claude: { enabled: true, allowProviderSwitch: false } },
+    });
+    expect(parsedConfig.providers?.claude?.allowProviderSwitch).toBe(false);
+    expect(
+      MutableDaemonConfigSchema.safeParse({
+        mcp: { injectIntoAgents: true },
+        providers: { claude: { enabled: true, allowProviderSwitch: "false" } },
+      }).success,
+    ).toBe(false);
   });
 });

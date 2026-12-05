@@ -10204,6 +10204,7 @@ export class Session {
 
     const agentId = resolved.agentId;
     try {
+      await this.agentManager.assertProviderSwitchAllowedForAgent(agentId, msg.provider);
       const { prompt, uploadedImages } = await resolveAgentPrompt({
         paseoHome: this.paseoHome,
         text: msg.text,

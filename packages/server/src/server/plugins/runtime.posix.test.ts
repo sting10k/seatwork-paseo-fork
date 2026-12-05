@@ -1210,6 +1210,205 @@ export default function contribute(plugin: unknown) {
     await rm(cleanupFile, { force: true });
   });
 
+  it("finishes async cleanup once before fatal termination when beforeReady rejects", async () => {
+    const markerFile = path.join(
+      tmpdir(),
+      `paseo-before-ready-cleanup-${Date.now()}-${Math.random()}`,
+    );
+    onTestFinished(() => rm(markerFile, { force: true }));
+    const directory = await createPlugin(
+      "before-ready-async-cleanup",
+      `import { appendFile } from "node:fs/promises";
+export default function contribute(server: { beforeReady?: (task: () => void | Promise<void>) => void }) {
+  server.beforeReady?.(async () => {
+    throw new Error("boom-before-ready");
+  });
+  return async () => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await appendFile(${JSON.stringify(markerFile)}, "cleaned\\n");
+  };
+}`,
+    );
+    const runtime = createTestRuntime();
+    try {
+      await expect(runtime.startPlugin("before-ready-async-cleanup", directory)).rejects.toThrow(
+        "boom-before-ready",
+      );
+      await expect(readTextIfPresent(markerFile)).resolves.toBe("cleaned\n");
+    } finally {
+      await runtime.stopAll();
+    }
+  });
+
+  it("preserves original beforeReady failure when cleanup throws synchronously or hangs past cleanup bound", async () => {
+    const syncThrowDir = await createPlugin(
+      "before-ready-sync-throw-cleanup",
+      `export default function contribute(server: { beforeReady?: (task: () => void | Promise<void>) => void }) {
+  server.beforeReady?.(async () => {
+    throw new Error("original-before-ready-error");
+  });
+  return () => {
+    throw new Error("cleanup-sync-boom");
+  };
+}`,
+    );
+    const hungCleanupDir = await createPlugin(
+      "before-ready-hung-cleanup",
+      `export default function contribute(server: { beforeReady?: (task: () => void | Promise<void>) => void }) {
+  server.beforeReady?.(async () => {
+    throw new Error("bounded-original-error");
+  });
+  return () => new Promise<void>(() => {});
+}`,
+    );
+    const runtime = createTestRuntime();
+    try {
+      await expect(
+        runtime.startPlugin("before-ready-sync-throw-cleanup", syncThrowDir),
+      ).rejects.toThrow("original-before-ready-error");
+      const startedAt = Date.now();
+      await expect(
+        runtime.startPlugin("before-ready-hung-cleanup", hungCleanupDir),
+      ).rejects.toThrow("bounded-original-error");
+      expect(Date.now() - startedAt).toBeLessThan(10_000);
+    } finally {
+      await runtime.stopAll();
+    }
+  });
+
+  it("validates beforeReady registration arguments and rejects calls after contribution", async () => {
+    const badArgDir = await createPlugin(
+      "before-ready-bad-arg",
+      `export default function contribute(server: { beforeReady?: (task: unknown) => void }) {
+  server.beforeReady?.("not-a-function");
+  return () => {};
+}`,
+    );
+    const lateCallDir = await createPlugin(
+      "before-ready-late-call",
+      `import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+const late = defineRpc({ name: "late", input: z.object({}), output: z.string() });
+export default function contribute(server: {
+  beforeReady?: (task: () => void | Promise<void>) => void;
+  handle: (contract: unknown, handler: () => string) => void;
+}) {
+  server.handle(late, () => {
+    server.beforeReady?.(() => undefined);
+    return "ok";
+  });
+  return () => {};
+}`,
+    );
+    const runtime = createTestRuntime();
+    try {
+      await expect(runtime.startPlugin("before-ready-bad-arg", badArgDir)).rejects.toThrow(
+        /beforeReady\(\) requires a function/,
+      );
+      await runtime.startPlugin("before-ready-late-call", lateCallDir);
+      await expect(runtime.invoke("before-ready-late-call", "late", {})).rejects.toThrow(
+        /beforeReady\(\) can only be called during plugin contribution/,
+      );
+    } finally {
+      await runtime.stopAll();
+    }
+  });
+
+  it("does not emit ready and runs cleanup once when shutdown arrives while beforeReady is pending, and cleans up async dispose on reload rejection", async () => {
+    const startedFile = path.join(tmpdir(), `paseo-br-started-${Date.now()}-${Math.random()}`);
+    const releaseFile = path.join(tmpdir(), `paseo-br-release-${Date.now()}-${Math.random()}`);
+    const cleanupFile = path.join(
+      tmpdir(),
+      `paseo-br-shutdown-cleanup-${Date.now()}-${Math.random()}`,
+    );
+    onTestFinished(() =>
+      Promise.all([
+        rm(startedFile, { force: true }),
+        rm(releaseFile, { force: true }),
+        rm(cleanupFile, { force: true }),
+      ]),
+    );
+    const directory = await createPlugin(
+      "before-ready-concurrent-shutdown",
+      `import { existsSync } from "node:fs";
+import { appendFile, writeFile } from "node:fs/promises";
+export default function contribute(server: { beforeReady?: (task: () => void | Promise<void>) => void }) {
+  server.beforeReady?.(async () => {
+    await writeFile(${JSON.stringify(startedFile)}, "started");
+    while (!existsSync(${JSON.stringify(releaseFile)})) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  });
+  return async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await appendFile(${JSON.stringify(cleanupFile)}, "cleaned\\n");
+  };
+}`,
+    );
+    const observed: Array<{ type?: string }> = [];
+    let spawnedChild: ReturnType<typeof spawnObservedPluginProcess> | null = null;
+    const runtime = createTestRuntime({
+      spawnChild: () => {
+        spawnedChild = spawnObservedPluginProcess((message) => {
+          observed.push(message as { type?: string });
+        });
+        return spawnedChild;
+      },
+    });
+    try {
+      const startPromise = runtime.startPlugin("before-ready-concurrent-shutdown", directory);
+      await expect.poll(() => readTextIfPresent(startedFile), { timeout: 10_000 }).toBe("started");
+      // Send shutdown while beforeReady is pending, then let beforeReady resolve immediately while cleanup runs
+      spawnedChild!.send({ type: "shutdown" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await writeFile(releaseFile, "go", "utf8");
+      await expect(startPromise).rejects.toThrow();
+      await expect
+        .poll(() => readTextIfPresent(cleanupFile), { timeout: 10_000 })
+        .toBe("cleaned\n");
+      expect(observed.some((m) => m.type === "ready")).toBe(false);
+      expect(observed.some((m) => m.type === "fatal")).toBe(false);
+    } finally {
+      await runtime.stopAll();
+    }
+
+    // Reload rejection with async cleanup in a normal runtime
+    const reloadCleanupFile = path.join(
+      tmpdir(),
+      `paseo-br-reload-cleanup-${Date.now()}-${Math.random()}`,
+    );
+    onTestFinished(() => rm(reloadCleanupFile, { force: true }));
+    const reloadDir = await createPlugin(
+      "before-ready-reload-fail",
+      `export default function contribute() { return () => {}; }`,
+    );
+    const reloadRuntime = createTestRuntime();
+    try {
+      await reloadRuntime.startPlugin("before-ready-reload-fail", reloadDir);
+      await writeFile(
+        path.join(reloadDir, "index.server.ts"),
+        `import { appendFile } from "node:fs/promises";
+export default function contribute(server: { beforeReady?: (task: () => void | Promise<void>) => void }) {
+  server.beforeReady?.(async () => {
+    throw new Error("reload-before-ready-boom");
+  });
+  return async () => {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await appendFile(${JSON.stringify(reloadCleanupFile)}, "reload-cleaned\\n");
+  };
+}`,
+        "utf8",
+      );
+      await reloadRuntime.stopPluginById("before-ready-reload-fail");
+      await expect(
+        reloadRuntime.startPlugin("before-ready-reload-fail", reloadDir),
+      ).rejects.toThrow("reload-before-ready-boom");
+      await expect(readTextIfPresent(reloadCleanupFile)).resolves.toBe("reload-cleaned\n");
+    } finally {
+      await reloadRuntime.stopAll();
+    }
+  });
+
   it("rejects provider input while a connection is closing", async () => {
     const directory = await createPlugin(
       "closing-provider",
