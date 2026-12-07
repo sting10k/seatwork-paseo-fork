@@ -4,11 +4,11 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Every seam of this list is on branch `seatwork-019`. Git says the rest:
-`git describe --tags --abbrev=0 --exclude='*-*' seatwork-019` prints the upstream tag it sits on;
-`git log --oneline --reverse <that tag>..seatwork-019` lists the stack, a commit or more per seam
+Every seam of this list is on branch `seatwork-020`. Git says the rest:
+`git describe --tags --abbrev=0 --exclude='*-*' seatwork-020` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..seatwork-020` lists the stack, a commit or more per seam
 beside the carried fixes and the test and document commits;
-`git describe --tags --abbrev=0 seatwork-019` names the newest release on it, and
+`git describe --tags --abbrev=0 seatwork-020` names the newest release on it, and
 `git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
@@ -137,8 +137,11 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
     a busy agent, and one S6 holds, gets them at its next call without reopening. An agent's
     session reopens before its next prompt while it is at rest, and only when the provider launch
     the rerun gives differs from the running one (`launchesMatch`, which compares
-    `launchContract`); a held agent is `running`, so it reopens only once at rest. The gap above
-    stays, so reload a plugin only while the room it serves is quiet, with a source that builds.
+    `launchContract`); upstream (#11938) also defers the reopen while provider subagents,
+    background work, or `canStopRuntime()` say the runtime is not safe to stop, and S6's
+    `hasPendingBackgroundWork()` joins that guard so a held agent or work that outlived a Stop
+    reopens only once clear. The gap above stays, so reload a plugin only while the room it serves
+    is quiet, with a source that builds.
 
 ## S1: a turn's result, structured
 
@@ -444,8 +447,9 @@ S10's check take.
   instead.
 - The finish notice and S3 read the release: an idle state after a held turn end is the finish, and
   S3 looks again at a turn's end event.
-- Upstream's idle runtime release and stale plugin-session reopen both skip a held agent: it is
-  `running`.
+- Upstream's idle runtime release and stale plugin-session reopen (#11938) both skip a held agent
+  (`running`) and any idle session where `hasPendingBackgroundWork()` or `canStopRuntime()` reports
+  pending background work.
 - **Upstream's following of a creator** (`hasPendingWakeup` on `AgentSession`;
   `finish-subscriptions/internal/following.ts`): each turn end of a child reports `finished` to its
   creator at once; when work will start the child's next turn by itself, the notice names it and the
@@ -623,7 +627,9 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   id, and at close and the app-server's exit: Codex sends an outlived command's end under its ended
   turn's id, which then reaches the session as any such end does.
 - **The release.** A wake turn's end with nothing counted; a person's Stop; the app-server's exit
-  while held, which emits a turn failure with no turn open and clears the count. Close clears it.
+  while held, which emits a turn failure with no turn open and clears the count. While commands or
+  an owed end are pending, `canStopRuntime` answers no, so upstream's idle runtime release and
+  stale plugin-session reopen (#11938) leave the app-server alive until they settle. Close clears it.
 - The key never reaches Codex's thread config.
 
 **Why upstream does not give it.** Upstream finishes a Codex agent at its turn's end while a

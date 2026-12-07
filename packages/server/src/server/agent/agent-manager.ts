@@ -1615,11 +1615,14 @@ export class AgentManager {
       .list(agentId)
       .filter((item) => !isDaemonBackgroundWorkItem(item)).length;
     const runningSubagentCount = this.runningProviderSubagents.get(agentId)?.size ?? 0;
-    if (backgroundWorkItemCount === 0 && runningSubagentCount === 0) return true;
+    const pendingBackgroundWork = agent.session.hasPendingBackgroundWork?.() === true;
+    if (backgroundWorkItemCount === 0 && runningSubagentCount === 0 && !pendingBackgroundWork) {
+      return true;
+    }
     // Reopening closes the provider process, and its shells, monitors and subagents with it. The session stays stale,
     // so the first idle prompt after that work ends reopens it. Daemon-owned items (heartbeats) outlive the session.
     this.logger.info(
-      { agentId, backgroundWorkItemCount, runningSubagentCount },
+      { agentId, backgroundWorkItemCount, runningSubagentCount, pendingBackgroundWork },
       "Deferring stale plugin session reopen while background work is active",
     );
     return false;

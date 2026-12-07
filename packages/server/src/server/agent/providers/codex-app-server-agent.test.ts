@@ -11031,3 +11031,53 @@ test("rejects startTurn without emitting a stray turn_failed when the app-server
     await session.close();
   }
 });
+
+test("Seatwork fork (S6): canStopRuntime returns false while holdBackgroundCommands has pending background work even when backgroundTerminals/list is empty", async () => {
+  const appServer = createFakeCodexAppServer({
+    "thread/loaded/list": () => ({ data: ["thread-1"] }),
+    "thread/backgroundTerminals/list": () => ({ data: [], nextCursor: null }),
+  });
+  const session = new CodexAppServerAgentSession(
+    createConfig({ providerOptions: { holdBackgroundCommands: true } }),
+    null,
+    createTestLogger(),
+    async () => appServer.child,
+  );
+  try {
+    await session.startTurn("start background command");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "turn-1" });
+    appServer.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1501",
+      command: "sleep 10",
+    });
+    appServer.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(true);
+    expect(await session.canStopRuntime()).toBe(false);
+
+    // Command ends, wake turn runs and completes: runtime becomes stoppable again.
+    appServer.endsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1501",
+      command: "sleep 10",
+      status: "completed",
+      exitCode: 0,
+      output: "done\n",
+      tail: "done",
+    });
+    await expect
+      .poll(() => appServer.requests().filter((r) => r.method === "turn/start").length)
+      .toBe(2);
+    appServer.startsTurn({ threadId: "thread-1", turnId: "turn-2" });
+    appServer.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(false);
+    expect(await session.canStopRuntime()).toBe(true);
+    appServer.assertNoErrors();
+  } finally {
+    await session.close();
+  }
+});
