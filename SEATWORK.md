@@ -253,6 +253,9 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
   `<paseo-message` or `<paseo-system` is the one exception: it reaches the agent with upstream's
   trailing marker after it (#11175) and without its leading whitespace. The sender is the
   plugin: the daemon takes its id from the plugin's session, never from the request.
+- Codex interprets skill mentions in composer input. Plugin deliveries carry their source to the
+  provider so that quoting a slash-prefixed skill name in mail leaves it literal, including when
+  an idle batch is restored from disk.
 - Bounds: waiting texts per agent and characters per text, `PLUGIN_DELIVERY_LIMITS` in
   `agent/plugin-delivery/index.ts`. A text for an archived or missing agent is refused, and
   archiving an agent drops its queue and remembered ids (via `setAgentArchivedCallback`, and

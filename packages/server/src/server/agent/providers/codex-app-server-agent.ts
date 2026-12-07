@@ -4987,12 +4987,13 @@ export class CodexAppServerAgentSession implements AgentSession {
   private async buildCommandPromptInput(
     commandName: string,
     args?: string,
+    options?: AgentRunOptions,
   ): Promise<CodexPromptInput> {
     const promptName = commandName.slice("prompts:".length);
     const promptPath = path.join(this.codexHome, "prompts", `${promptName}.md`);
     const raw = await fs.readFile(promptPath, "utf8");
     const parsed = parseFrontMatter(raw);
-    const resolvedArgs = args ? await this.resolveMentionedSkills(args) : null;
+    const resolvedArgs = args ? await this.resolveMentionedSkills(args, options) : null;
     const expandedArgs =
       resolvedArgs && resolvedArgs.skills.length > 0 && Array.isArray(resolvedArgs.prompt)
         ? (resolvedArgs.prompt.find((block) => block.type === "text")?.text ?? args)
@@ -5006,8 +5007,9 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   private async resolveMentionedSkills(
     prompt: AgentPromptInput,
+    options?: AgentRunOptions,
   ): Promise<ResolvedCodexSkillMentions> {
-    if (!hasCodexSkillMentionCandidate(prompt)) {
+    if (options?.promptSource === "plugin-delivery" || !hasCodexSkillMentionCandidate(prompt)) {
       return { skills: [], prompt };
     }
     await this.loadSkills();
@@ -5203,8 +5205,8 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (!isLiteralFollowUp) {
         const slashCommand = await this.resolveSlashCommandInvocation(prompt);
         effectivePrompt = slashCommand
-          ? await this.buildCommandPromptInput(slashCommand.commandName, slashCommand.args)
-          : (await this.resolveMentionedSkills(prompt)).prompt;
+          ? await this.buildCommandPromptInput(slashCommand.commandName, slashCommand.args, options)
+          : (await this.resolveMentionedSkills(prompt, options)).prompt;
       }
 
       if (this.currentThreadId) {
