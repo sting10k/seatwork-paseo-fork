@@ -21582,3 +21582,133 @@ test("Seatwork fork (S6): an independent autonomous turn_failed without replacem
     await manager.closeAgent(agent.id);
   }
 });
+
+test("Seatwork fork (S6): stale plugin reopen waits while hasPendingBackgroundWork is true even after Stop, then reopens once cleared", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-safe-reload-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let pending = true;
+  const sessions: CloseRecordingTestAgentSession[] = [];
+  class PendingBgSession extends CloseRecordingTestAgentSession {
+    hasPendingBackgroundWork(): boolean {
+      return pending;
+    }
+  }
+  class RecordingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      const session = new PendingBgSession(config);
+      sessions.push(session);
+      return session;
+    }
+    override async resumeSession(
+      _handle: AgentPersistenceHandle,
+      config?: Partial<AgentSessionConfig>,
+    ): Promise<AgentSession> {
+      return this.createSession({ provider: "codex", cwd: workdir, ...config });
+    }
+  }
+  const plugins = stalePluginSessions();
+  const manager = new AgentManager({
+    clients: { codex: new RecordingClient() },
+    registry: storage,
+    logger,
+    pluginSessions: plugins.sessions,
+  });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  onTestFinished(async () => {
+    await manager.closeAgent(agent.id);
+    await manager.flush();
+    await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  });
+
+  // Turn completes while S6 background work is pending: agent stays held (running).
+  await startAgentRun(manager, agent.id, "start background task", logger);
+  await expect.poll(() => manager.getAgent(agent.id)?.lifecycle).toBe("running");
+  await expect.poll(() => manager.hasInFlightRun(agent.id)).toBe(true);
+
+  plugins.markStale();
+  await manager.reloadStalePluginSession(agent.id);
+  expect(sessions.map((s) => s.closed)).toEqual([false]);
+
+  // Stop releases the running hold, but background work is still pending on the session.
+  await manager.cancelAgentRun(agent.id, "stop");
+  expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+
+  // While hasPendingBackgroundWork() remains true, safe plugin reload must keep the session open.
+  await manager.reloadStalePluginSession(agent.id);
+  expect(sessions.map((s) => s.closed)).toEqual([false]);
+
+  // Once background work clears, the next idle prompt reopens the stale session.
+  pending = false;
+  await startAgentRun(manager, agent.id, "after work clears", logger);
+  await manager.waitForAgentEvent(agent.id);
+  expect(sessions.map((s) => s.closed)).toEqual([true, false]);
+});
+
+test("Seatwork fork (S6): autonomous turn held by S6 withholds finish attention until wake turn completes with its finishedTurnId", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-auto-finish-turnid-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  let pending = true;
+  let emitStream!: (event: AgentStreamEvent) => void;
+  class HeldAutonomousSession extends TestAgentSession {
+    hasPendingBackgroundWork(): boolean {
+      return pending;
+    }
+    override subscribe(callback: (event: AgentStreamEvent) => void): () => void {
+      emitStream = callback;
+      return super.subscribe(callback);
+    }
+  }
+  const claude = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new HeldAutonomousSession(config);
+    }
+  })("claude");
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const emitted: Array<{ name: string; event: unknown }> = [];
+  const attention: Array<{ agentId: string; reason: string; finishedTurnId?: string }> = [];
+  const manager = new AgentManager({
+    clients: { claude },
+    registry: storage,
+    timeline: new AgentTimeline(new DeferredTimelineBackend()),
+    pluginLifecycle: {
+      emit: (name, event) => emitted.push({ name, event }),
+      before: async (_name, request) => request,
+    },
+    logger,
+  });
+  manager.setAgentAttentionCallback((event) => {
+    attention.push({
+      agentId: event.agentId,
+      reason: event.reason,
+      finishedTurnId: event.finishedTurnId,
+    });
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  try {
+    emitStream({ type: "turn_started", provider: "claude", turnId: "auto-1" });
+    emitStream({ type: "turn_completed", provider: "claude", turnId: "auto-1" });
+    await manager.flush();
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("running");
+    expect(attention).toEqual([]);
+    expect(emitted.filter((entry) => entry.name === "agent.finish.after")).toEqual([]);
+
+    pending = false;
+    emitStream({ type: "turn_started", provider: "claude", turnId: "auto-2" });
+    emitStream({ type: "turn_completed", provider: "claude", turnId: "auto-2" });
+    await manager.flush();
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+    expect(attention).toEqual([
+      { agentId: agent.id, reason: "finished", finishedTurnId: "auto-2" },
+    ]);
+    expect(emitted.filter((entry) => entry.name === "agent.finish.after")).toEqual([
+      expect.objectContaining({ event: expect.objectContaining({ outcome: { kind: "idle" } }) }),
+    ]);
+  } finally {
+    await manager.closeAgent(agent.id);
+  }
+});
