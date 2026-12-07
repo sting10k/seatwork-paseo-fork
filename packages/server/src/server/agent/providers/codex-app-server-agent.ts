@@ -6246,7 +6246,8 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.pendingForegroundStart ||
       this.pendingPermissionHandlers.size ||
       this.getPendingPermissions().length ||
-      this.pendingSubAgentNotificationsByThreadId.size
+      this.pendingSubAgentNotificationsByThreadId.size ||
+      this.backgroundCommands.isPending()
     )
       return false;
     // A disposed transport cannot answer inventory requests. The normal close path

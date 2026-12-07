@@ -13,6 +13,7 @@ import type {
   AgentStreamEvent,
 } from "../agent/agent-sdk-types.js";
 import { ClaudeAgentClient } from "../agent/providers/claude/agent.js";
+import { CLAUDE_MCP_SERVERS_VIA_INITIALIZE_MIN_VERSION } from "../agent/providers/claude/model-manifest.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
@@ -435,7 +436,7 @@ class CaptureClaudeClient implements AgentClient {
     this.inner = new ClaudeAgentClient({
       logger: createTestLogger(),
       resolveBinary: async () => "/test/claude/bin",
-      resolveVersion: async () => "2.1.283",
+      resolveVersion: async () => CLAUDE_MCP_SERVERS_VIA_INITIALIZE_MIN_VERSION,
       queryFactory: ({ prompt }) => {
         if (typeof prompt === "string") throw new Error("Expected streaming input");
         const runtime = new CaptureRuntime(lines, prompt);
