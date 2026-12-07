@@ -217,7 +217,7 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
     let dispatch: PromptDispatchResult;
     try {
       dispatch = await startAgentRun(agentManager, agentId, prompt, logger, {
-        runOptions: { clientMessageId: first.id },
+        runOptions: { clientMessageId: first.id, promptSource: "plugin-delivery" },
       });
     } catch (error) {
       // Another prompt started a turn first; this batch waits for that turn to end.
@@ -270,7 +270,7 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
       agentStorage,
       agentId: request.agentId,
       prompt: delivery.prompt,
-      runOptions: delivery.messageId ? { clientMessageId: delivery.messageId } : undefined,
+      runOptions: { clientMessageId: messageId, promptSource: "plugin-delivery" },
       activeTurnBehavior: "interrupt",
       unarchive: false,
       logger,

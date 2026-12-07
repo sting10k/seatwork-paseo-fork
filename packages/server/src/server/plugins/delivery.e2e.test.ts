@@ -3,10 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { AgentTurnStartCanceledError, type AgentPromptInput } from "../agent/agent-sdk-types.js";
+import { CodexAppServerAgentSession } from "../agent/providers/codex-app-server-agent.js";
+import { createFakeCodexAppServer } from "../agent/providers/codex/test-utils/fake-app-server.js";
+import { createTestLogger } from "../../test-utils/test-logger.js";
 import { PLUGIN_DELIVERY_LIMITS } from "../agent/plugin-delivery/index.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
-import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
+import { createTestAgentClient, createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
 const roots: string[] = [];
@@ -526,6 +529,80 @@ test("an idle delivery queued before a daemon restart reaches the agent after it
     await expect.poll(() => second.prompts.length, { timeout: 15_000 }).toBe(1);
     expect(second.prompts).toEqual(["Survives"]);
   } finally {
+    await second.close();
+  }
+}, 90_000);
+
+test("Codex loads a skill from chat but reads the same mention literally in restored and immediate plugin mail", async () => {
+  const paseoHomeRoot = await temporaryDirectory("paseo-delivery-skill-");
+  const text = "Quote /marker-skill in the notes.";
+  const first = await startRoom({ paseoHomeRoot });
+  let agentId: string;
+  try {
+    await installPlugin(first.client);
+    const agent = await first.client.createAgent({ provider: "codex", cwd: paseoHomeRoot });
+    agentId = agent.id;
+    await first.client.sendMessage(agentId, "HOLD");
+    await expect.poll(() => first.prompts).toContain("HOLD");
+    await expect(first.deliver({ agentId, text, when: "idle" })).resolves.toMatchObject({
+      status: "queued",
+    });
+  } finally {
+    await first.close();
+    first.releaseHeldTurn();
+  }
+
+  const skill = {
+    name: "marker-skill",
+    description: "Fixture skill",
+    path: path.join(paseoHomeRoot, "SKILL.md"),
+  };
+  const app = createFakeCodexAppServer({
+    "skills/list": () => ({ data: [{ cwd: paseoHomeRoot, skills: [skill], errors: [] }] }),
+  });
+  const codex = createTestAgentClient("codex");
+  codex.resumeSession = async (handle, overrides) =>
+    new CodexAppServerAgentSession(
+      { provider: "codex", cwd: paseoHomeRoot, ...overrides },
+      handle,
+      createTestLogger(),
+      async () => app.child,
+    );
+  const second = await createTestPaseoDaemon({
+    paseoHomeRoot,
+    cleanup: false,
+    agentClients: { ...createTestAgentClients(), codex },
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${second.port}/ws` });
+  const starts = () => app.requests().filter((request) => request.method === "turn/start");
+  const literal = [{ type: "text", text, text_elements: [] }];
+  const finishTurn = (turnId: string) => {
+    const params = starts().at(-1)?.params as { threadId: string };
+    app.startsTurn({ threadId: params.threadId, turnId });
+    app.completeTurn({ threadId: params.threadId, turnId });
+  };
+  try {
+    await client.connect();
+    await expect.poll(() => starts().length, { timeout: 15_000 }).toBe(1);
+    expect(starts()[0]?.params).toMatchObject({ input: literal });
+    finishTurn("restored-mail");
+    await expect.poll(() => lifecycleOf(second, agentId)).toBe("idle");
+    await client.sendMessage(agentId, text);
+    await expect.poll(() => starts().length).toBe(2);
+    expect(starts()[1]?.params).toMatchObject({
+      input: [
+        { type: "skill", name: skill.name, path: skill.path },
+        { type: "text", text: "Quote $marker-skill in the notes." },
+      ],
+    });
+    finishTurn("human");
+    await expect.poll(() => lifecycleOf(second, agentId)).toBe("idle");
+    await installPlugin(client);
+    await client.invokePluginRpc(PLUGIN_ID, "deliver", { agentId, text, when: "now" });
+    await expect.poll(() => starts().length).toBe(3);
+    expect(starts()[2]?.params).toMatchObject({ input: literal });
+  } finally {
+    await client.close();
     await second.close();
   }
 }, 90_000);
