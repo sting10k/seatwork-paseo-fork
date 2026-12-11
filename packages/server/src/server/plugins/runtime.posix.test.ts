@@ -1210,6 +1210,31 @@ export default function contribute(plugin: unknown) {
     await rm(cleanupFile, { force: true });
   });
 
+  it("runs the plugin's own cleanup at a stop while a subscription's cleanup never settles", async () => {
+    const markerFile = path.join(tmpdir(), `paseo-plugin-cleanup-${Date.now()}-${Math.random()}`);
+    onTestFinished(() => rm(markerFile, { force: true }));
+    const directory = await createPlugin(
+      "hung-subscription-cleanup",
+      `import { appendFile } from "node:fs/promises";
+import { z } from "zod";
+import { defineSubscription } from "@getpaseo/plugin";
+const feed = defineSubscription({ name: "feed", input: z.object({}), event: z.object({}) });
+export default function contribute(server: { handle: (contract: unknown, handler: unknown) => void }) {
+  server.handle(feed, () => () => new Promise<void>(() => {}));
+  return async () => {
+    await appendFile(${JSON.stringify(markerFile)}, "cleaned\\n");
+  };
+}`,
+    );
+    const runtime = createTestRuntime();
+    await runtime.startPlugin("hung-subscription-cleanup", directory);
+    await runtime.startSubscription("hung-subscription-cleanup", "feed", {}).ready;
+
+    await runtime.stopPluginById("hung-subscription-cleanup");
+
+    await expect(readTextIfPresent(markerFile)).resolves.toBe("cleaned\n");
+  });
+
   it("finishes async cleanup once before fatal termination when beforeReady rejects", async () => {
     const markerFile = path.join(
       tmpdir(),

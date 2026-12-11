@@ -194,10 +194,12 @@ export function createPluginWorker(options: {
     return cleanupRun;
   }
 
-  async function stopActiveResources(): Promise<void> {
+  // Stops what the plugin holds open; hands back its subscriptions' release, which callers await
+  // after the plugin's own cleanup, as upstream's shutdown does.
+  async function stopActiveResources(): Promise<{ subscriptionsReleased: Promise<void> }> {
     hooks.close();
     agentTools.close();
-    const releaseSubscriptions = subscriptions.releaseAll();
+    const subscriptionsReleased = subscriptions.releaseAll();
     for (const pending of pendingProviderConnections.values()) pending.tombstoned = true;
     for (const request of installationRequests.values())
       request.abort(new Error("Plugin is stopping"));
@@ -216,7 +218,7 @@ export function createPluginWorker(options: {
       pending.reject(new Error("Plugin is stopping"));
     notificationRequests.clear();
     worktreeManager = null;
-    await releaseSubscriptions;
+    return { subscriptionsReleased };
   }
   function send(message: PluginProcessMessage): void {
     channel.send(message);
@@ -758,12 +760,13 @@ export function createPluginWorker(options: {
     stopping = true;
     teardownRun = (async () => {
       try {
-        await stopActiveResources();
+        const { subscriptionsReleased } = await stopActiveResources();
         await settleWithin(
           runCleanupOnce("Plugin cleanup failed after initialize error"),
           STARTUP_FAILURE_CLEANUP_TIMEOUT_MS,
         );
         await settleWithin(closeAllProviderConnections(), 500);
+        await settleWithin(subscriptionsReleased, 500);
         await settleWithin(closeDaemonClientResources(), 500);
       } finally {
         send({ type: "fatal", error: errorMessage });
@@ -779,9 +782,10 @@ export function createPluginWorker(options: {
       const releaseApi = paseo
         ?.dispose()
         .catch((error) => console.error("Plugin API cleanup failed", error));
-      await stopActiveResources();
+      const { subscriptionsReleased } = await stopActiveResources();
       await runCleanupOnce("Plugin cleanup failed");
       await Promise.all([...providerConnections.keys()].map(closeProviderConnection));
+      await subscriptionsReleased;
       await releaseApi;
       await daemonClient?.close().catch(() => undefined);
       await sendAndWait({ type: "paseo_close" });
