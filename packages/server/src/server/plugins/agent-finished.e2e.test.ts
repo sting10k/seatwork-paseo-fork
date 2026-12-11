@@ -805,6 +805,79 @@ test("an agent's queued message to a held agent waits for the whole hold and sta
   expect(finished[0]).toEqual(expect.objectContaining({ outcome: { kind: "idle" } }));
 }, 60_000);
 
+/** A turn that starts background work and stays open until the test ends it. */
+const OPEN_BACKGROUND_PROMPT = `${OPEN_PROMPT}. ${BACKGROUND_PROMPT}`;
+
+/** An agent whose open turn started background work, with an agent's message queued and ready behind that turn. */
+async function heldTurnWithQueuedMessage(room: Awaited<ReturnType<typeof startRoom>>) {
+  const agent = await room.client.createAgent({
+    provider: "claude",
+    cwd: room.workspace,
+    title: "Seat",
+    initialPrompt: OPEN_BACKGROUND_PROMPT,
+  });
+  const session = room.provider.sessionOf(OPEN_BACKGROUND_PROMPT);
+  const sender = await room.client.createAgent({
+    provider: "claude",
+    cwd: room.workspace,
+    title: "Sender",
+  });
+  await expect(
+    room.client.sendAgentMessage(agent.id, "Report when done", {
+      sourceAgentId: sender.id,
+      activeTurnBehavior: "queue",
+    }),
+  ).resolves.toMatchObject({ deliveryStatus: "queued", activeTurnBehavior: "queue" });
+  // The note's quiet window closes while the turn runs: it is ready when the turn ends.
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  session.finishOpenTurn();
+  await expect
+    .poll(async () => (await hooks(room.log, agent.id, "agent.turn_ended")).length, {
+      timeout: 10_000,
+    })
+    .toBe(1);
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(lifecycleOf(room.daemon, agent.id)).toBe("running");
+  expect(session.prompts).toHaveLength(1);
+  return { agentId: agent.id, session };
+}
+
+async function nextTurnPending(room: Awaited<ReturnType<typeof startRoom>>, agentId: string) {
+  return (await room.client.fetchAgent(agentId))?.agent.nextTurnPending;
+}
+
+test("a message ready when a held turn ends waits for the hold, then runs once, with one finish after it and nothing left pending", async () => {
+  const room = await startRoom("finish-seam-ready-queue-");
+  const { agentId, session } = await heldTurnWithQueuedMessage(room);
+  expect(await nextTurnPending(room, agentId)).toBeUndefined();
+
+  session.settle();
+  await expect
+    .poll(() => turnEndsOf(room.log, agentId, "Report when done"), { timeout: 10_000 })
+    .toHaveLength(1);
+  await expect.poll(() => lifecycleOf(room.daemon, agentId), { timeout: 10_000 }).toBe("idle");
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(session.prompts).toHaveLength(2);
+  expect(session.prompts[1]).toContain("Report when done");
+  const finished = await hooks(room.log, agentId, "agent.finished");
+  expect(finished).toEqual([expect.objectContaining({ outcome: { kind: "idle" } })]);
+  expect(await nextTurnPending(room, agentId)).toBeUndefined();
+}, 60_000);
+
+test("a person's Stop of an agent held with a message ready leaves no next turn pending: it rests stopped and the message waits", async () => {
+  const room = await startRoom("finish-seam-ready-stop-");
+  const { agentId, session } = await heldTurnWithQueuedMessage(room);
+
+  await room.client.cancelAgent(agentId);
+  await expect
+    .poll(() => hooks(room.log, agentId, "agent.finished"), { timeout: 10_000 })
+    .toEqual([expect.objectContaining({ outcome: { kind: "stopped" } })]);
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(lifecycleOf(room.daemon, agentId)).toBe("idle");
+  expect(session.prompts).toHaveLength(1);
+  expect(await nextTurnPending(room, agentId)).toBeUndefined();
+}, 60_000);
+
 test("background work that settles with no turn after it still releases the agent, and its creator hears of it", async () => {
   const room = await startRoom("finish-seam-settle-");
   const { peerId, notices } = await createPeer(room);

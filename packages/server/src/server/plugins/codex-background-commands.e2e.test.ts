@@ -1174,6 +1174,66 @@ test("S6 on Codex: an agent's queued message to a held Codex agent waits for the
   expect(startsOverOpenTurns(codex.wire)).toEqual([]);
 }, 60_000);
 
+/** A Codex agent whose open turn started a command, with an agent's message queued and ready behind that turn, held once the turn ends. */
+async function heldTurnWithQueuedMessage(room: Room) {
+  const agent = await room.client.createAgent({
+    config: { provider: "codex", cwd: room.workspace, providerOptions: HELD },
+    initialPrompt: OPEN,
+  });
+  const codex = room.provider.codex.at(-1)!;
+  await expect.poll(() => codex.commands.length, { timeout: 10_000 }).toBe(1);
+  const senderId = await createSender(room);
+  await expect(
+    room.client.sendAgentMessage(agent.id, "Report when done", {
+      sourceAgentId: senderId,
+      activeTurnBehavior: "queue",
+    }),
+  ).resolves.toMatchObject({ deliveryStatus: "queued", activeTurnBehavior: "queue" });
+  // The message's quiet window closes while the turn runs: it is ready when the turn ends.
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  codex.done();
+  await waitForHooks(room, agent.id, "agent.turn.after", 1);
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect(room.lifecycle(agent.id)).toBe("running");
+  expect(codex.turnStarts()).toHaveLength(1);
+  return { agentId: agent.id, codex };
+}
+
+async function nextTurnPending(room: Room, agentId: string) {
+  return (await room.client.fetchAgent(agentId))?.agent.nextTurnPending;
+}
+
+test("S6 on Codex: a message ready when a held turn ends waits for the hold, then runs once, and the agent rests with nothing pending", async () => {
+  const room = await startRoom("codex-commands-ready-queue-");
+  const { agentId, codex } = await heldTurnWithQueuedMessage(room);
+  expect(await nextTurnPending(room, agentId)).toBeUndefined();
+
+  codex.ends(codex.commands[0]!, { status: "completed", exitCode: 0, output: "built\n" });
+  await expect
+    .poll(() => turnEndsOf(room, agentId, "Report when done"), { timeout: 10_000 })
+    .toHaveLength(1);
+  await expect.poll(() => room.lifecycle(agentId), { timeout: 10_000 }).toBe("idle");
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect(await turnEndsOf(room, agentId, "Report when done")).toHaveLength(1);
+  expect(await nextTurnPending(room, agentId)).toBeUndefined();
+  expect(startsOverOpenTurns(codex.wire)).toEqual([]);
+}, 60_000);
+
+test("S6 on Codex: a person's Stop of an agent held with a message ready leaves no next turn pending: it rests stopped and the message waits", async () => {
+  const room = await startRoom("codex-commands-ready-stop-");
+  const { agentId, codex } = await heldTurnWithQueuedMessage(room);
+
+  await room.client.cancelAgent(agentId);
+  await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect((await settledFinishes(room, agentId)).map((finish) => finish.outcome)).toEqual([
+    { kind: "stopped" },
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect(room.lifecycle(agentId)).toBe("idle");
+  expect(codex.turnStarts()).toHaveLength(1);
+  expect(await nextTurnPending(room, agentId)).toBeUndefined();
+}, 60_000);
+
 test("S6 on Codex: an agent's interrupt sent at the wake turn's announcement, before Codex names it, waits for the name, cuts it and then starts, so one turn is open at a time on the wire", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-steer-wake-", { holdWake });
