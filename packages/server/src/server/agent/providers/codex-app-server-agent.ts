@@ -7739,15 +7739,19 @@ export class CodexAppServerAgentSession implements AgentSession {
   private finishInterruptedTurn(): void {
     const turnId = this.activeForegroundTurnId ?? undefined;
     const resolveSettlement = this.resolveForegroundSettlement;
+    // S6: a cut wake's run ended at its cut; its end, read before the turn is cleared, reaches none.
+    const cutWake = this.backgroundCommands.isCutWakeTurn(this.currentTurnId);
     this.settleStreamRetry({ status: "canceled" });
     this.dismissInterruptedAsyncQuestions();
     this.clearForegroundTurnFields();
-    this.emitEvent({
-      type: "turn_canceled",
-      provider: CODEX_PROVIDER,
-      reason: "interrupted",
-      turnId,
-    });
+    if (!cutWake) {
+      this.emitEvent({
+        type: "turn_canceled",
+        provider: CODEX_PROVIDER,
+        reason: "interrupted",
+        turnId,
+      });
+    }
     resolveSettlement?.();
   }
 
