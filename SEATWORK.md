@@ -171,7 +171,8 @@ The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`
   previous provider's record.
 - A turn's prompts include those recorded under its id before it started: upstream (#12571) records
   a queued delivery's prompt (an agent's message, a notice) before it publishes `turn_started`, so
-  `turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that turn.
+  `turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that turn;
+  a runtime's close drops them, since the next session may number its turns again.
 - A tool call item in `items` whose command failed carries its exit code in `detail.exitCode`: from
   the provider, else read from Claude's "Exit code N" failure text. App timelines are unchanged.
 - A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
@@ -596,8 +597,7 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   behind the wake wakes the agent; but not while an interrupt waits for its start.
 - **After an interrupt.** Once the session is asked to interrupt (by any of the manager's paths,
   whatever turn is open), it takes no wake until a start comes, or until the interrupt's bound
-  (counted from that call and again from the interrupt's settlement, which upstream's `interrupt`
-  waits for; a later interrupt counts it again) has passed
+  (counted from that call; a later interrupt counts it again) has passed
   with none, and then looks for the notice owed. The manager follows an interrupt that replaces a
   turn with the prompt's start, and refuses a start that finds a run: a wake taken in between, for
   an end owed when the interrupted turn ended, a wake's given-back ends or a command's end that came
