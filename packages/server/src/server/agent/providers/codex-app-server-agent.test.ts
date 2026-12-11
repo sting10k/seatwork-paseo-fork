@@ -11812,3 +11812,53 @@ test("S6 on Codex: an app-server that exits while a Stop settles is retired with
     await session.close();
   }
 });
+
+test("S6 on Codex: a forced Stop retires the app-server with nothing it ran still counted, and the next turn's end holds nothing", async () => {
+  const first = createFakeCodexAppServer();
+  const replacement = createFakeCodexAppServer();
+  const servers = [first, replacement];
+  const session = new CodexAppServerAgentSession(
+    createConfig({ providerOptions: { holdBackgroundCommands: true } }),
+    null,
+    createTestLogger(),
+    async () => {
+      const server = servers.shift();
+      if (!server) throw new Error("Unexpected Codex app-server spawn");
+      return server.child;
+    },
+  );
+  try {
+    await session.startTurn("start a command");
+    first.startsTurn({ threadId: "thread-1", turnId: "turn-1" });
+    first.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1601",
+      command: "cmd-1",
+    });
+    first.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(true);
+
+    await session.startTurn("work on");
+    first.startsTurn({ threadId: "thread-1", turnId: "turn-2" });
+    const stopped = session.interrupt();
+    await expect
+      .poll(() => first.requests().filter((request) => request.method === "turn/interrupt").length)
+      .toBe(1);
+    // Recorded: the kill went out before Codex's answer to the interrupt was read, and the
+    // app-server's exit ended the command it ran.
+    await session.forceInterrupt();
+    await stopped;
+    expect(session.hasPendingBackgroundWork()).toBe(false);
+
+    const turnEnded = waitForNextEvent(session, "turn_completed");
+    await session.startTurn("later prompt");
+    replacement.startsTurn({ threadId: "thread-1", turnId: "turn-3" });
+    replacement.completeTurn({ threadId: "thread-1" });
+    await turnEnded;
+    expect(session.hasPendingBackgroundWork()).toBe(false);
+  } finally {
+    await session.close();
+  }
+});
