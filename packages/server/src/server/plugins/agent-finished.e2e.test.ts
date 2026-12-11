@@ -18,6 +18,7 @@ import { CLAUDE_MCP_SERVERS_VIA_INITIALIZE_MIN_VERSION } from "../agent/provider
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
+import { readLocalCredential } from "../local-credential.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 
@@ -580,8 +581,9 @@ async function createPeer(
   });
   const url = new URL("/mcp/agents", `http://127.0.0.1:${room.daemon.port}`);
   url.searchParams.set("callerAgentId", lead.id);
+  const headers = { Authorization: `Bearer ${readLocalCredential(room.daemon.paseoHome)}` };
   const mcp = await experimental_createMCPClient({
-    transport: new StreamableHTTPClientTransport(url),
+    transport: new StreamableHTTPClientTransport(url, { requestInit: { headers } }),
   });
   onTestFinished(() => mcp.close());
   const callTool: (input: {

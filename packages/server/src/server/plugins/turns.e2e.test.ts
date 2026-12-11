@@ -19,6 +19,7 @@ import {
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
+import { readLocalCredential } from "../local-credential.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
 const PLUGIN_ID = "turn-seam";
@@ -392,8 +393,9 @@ test("Seatwork fork (S1): a named child's finish notice opens its creator's turn
   const lead = await client.createAgent({ provider: "claude", cwd: workspace, title: "Lead" });
   const url = new URL("/mcp/agents", `http://127.0.0.1:${daemon.port}`);
   url.searchParams.set("callerAgentId", lead.id);
+  const headers = { Authorization: `Bearer ${readLocalCredential(daemon.paseoHome)}` };
   const mcp = await experimental_createMCPClient({
-    transport: new StreamableHTTPClientTransport(url),
+    transport: new StreamableHTTPClientTransport(url, { requestInit: { headers } }),
   });
   onTestFinished(() => mcp.close());
   const callTool: (input: {
