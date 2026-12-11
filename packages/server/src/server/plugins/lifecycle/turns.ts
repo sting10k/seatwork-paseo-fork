@@ -203,10 +203,7 @@ export class PluginTurns {
     }
   }
 
-  /**
-   * Ends the running turn of an agent whose runtime closes under it (an archive closes it), and drops
-   * rows kept for a turn that runtime never started: a new session may number its turns again.
-   */
+  /** Ends a closing runtime's turn and drops kept rows, since no turn of that runtime starts after it. */
   cut(agent: PluginTurnAgent, reason: string, cause: PluginTurnCutCause): void {
     this.early.delete(agent.id);
     const turn = this.active.get(agent.id);
