@@ -158,6 +158,28 @@ class ScriptedSession implements AgentSession {
       }, 0);
     }
     if (prompt.includes("wake on close")) this.wakeOnClose = true;
+    if (prompt.includes("stray under turn one")) {
+      // A row under the id of this session's first turn, which has ended and does not start again.
+      this.item("scripted-turn-1", {
+        type: "user_message",
+        text: "a row of a turn that never starts",
+        messageId: "stray",
+      });
+    }
+    if (prompt.includes("stray then wake")) {
+      // A row under the id of a turn that never starts, then a turn of the provider's own.
+      this.item(`scripted-stray-${this.nextTurn++}`, {
+        type: "user_message",
+        text: "a row of a turn that never starts",
+        messageId: "stray",
+      });
+      setTimeout(() => {
+        const wake = `scripted-wake-${this.nextTurn++}`;
+        this.emit({ type: "turn_started", provider: "claude", turnId: wake });
+        this.item(wake, { type: "assistant_message", text: "woke" });
+        this.emit({ type: "turn_completed", provider: "claude", turnId: wake });
+      }, 0);
+    }
     if (prompt.includes("hold")) {
       this.held = turnId;
       this.item(
@@ -525,6 +547,59 @@ test("after a daemon stops without closing a running turn, its next start ends t
     }),
   ]);
 }, 90_000);
+
+test("Seatwork fork (S1): rows kept under the id of a turn not started are not given to another turn that starts next", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "turn-seam-stray-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const log = path.join(root, "hooks.jsonl");
+  const { options, workspace } = await startRoom(root, log);
+  const daemon = await createTestPaseoDaemon(options);
+  onTestFinished(() => daemon.close());
+  const client = await connect(daemon.port);
+  onTestFinished(() => client.close());
+  const agent = await client.createAgent({ provider: "claude", cwd: workspace, title: "Seat" });
+
+  await client.sendMessage(agent.id, "stray then wake");
+  await expect
+    .poll(async () => (await endedTurns(log, agent.id)).length, { timeout: 20_000 })
+    .toBe(2);
+
+  const [asked, woke] = await endedTurns(log, agent.id);
+  expect(asked!.result!.prompts).toEqual([
+    expect.objectContaining({ text: "stray then wake", source: { kind: "person" } }),
+  ]);
+  expect(woke).toMatchObject({ outcome: { kind: "completed" }, result: { finalText: "woke" } });
+  expect(woke!.result!.prompts).toEqual([]);
+}, 60_000);
+
+test("Seatwork fork (S1): rows kept for a turn a closed runtime never started are not given to a turn of its next session under the same id", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "turn-seam-stray-close-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const log = path.join(root, "hooks.jsonl");
+  const { options, workspace } = await startRoom(root, log);
+  const daemon = await createTestPaseoDaemon(options);
+  onTestFinished(() => daemon.close());
+  const client = await connect(daemon.port);
+  onTestFinished(() => client.close());
+  const agent = await client.createAgent({ provider: "claude", cwd: workspace, title: "Seat" });
+
+  await client.sendMessage(agent.id, "plain");
+  await client.sendMessage(agent.id, "stray under turn one");
+  await expect
+    .poll(async () => (await endedTurns(log, agent.id)).length, { timeout: 20_000 })
+    .toBe(2);
+  await client.refreshAgent(agent.id);
+  await client.sendMessage(agent.id, "plain again");
+  await expect
+    .poll(async () => (await endedTurns(log, agent.id)).length, { timeout: 20_000 })
+    .toBe(3);
+
+  const [first, , again] = await endedTurns(log, agent.id);
+  expect(again!.turnId).toBe(first!.turnId);
+  expect(again!.result!.prompts).toEqual([
+    expect.objectContaining({ text: "plain again", source: { kind: "person" } }),
+  ]);
+}, 60_000);
 
 test("a turn a provider starts before its last turn ended ends that turn as superseded, with what it did", async () => {
   const root = await createTempDir("turn-seam-superseded-");
