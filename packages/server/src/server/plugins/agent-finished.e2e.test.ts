@@ -17,6 +17,7 @@ import { CLAUDE_MCP_SERVERS_VIA_INITIALIZE_MIN_VERSION } from "../agent/provider
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
+import { ownerRequest } from "../test-utils/owner-request.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { createTempDir } from "../../test-utils/temp-dir.js";
@@ -577,10 +578,12 @@ async function createPeer(
     cwd: room.workspace,
     title: "Lead",
   });
-  const url = new URL("/mcp/agents", `http://127.0.0.1:${room.daemon.port}`);
+  const url = new URL("/_internal/mcp/agents", `http://127.0.0.1:${room.daemon.port}`);
   url.searchParams.set("callerAgentId", lead.id);
   const mcp = await experimental_createMCPClient({
-    transport: new StreamableHTTPClientTransport(url),
+    transport: new StreamableHTTPClientTransport(url, {
+      requestInit: ownerRequest(room.daemon.ownerEndpoint!),
+    }),
   });
   onTestFinished(() => mcp.close());
   const callTool: (input: {

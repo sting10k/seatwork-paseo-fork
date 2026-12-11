@@ -8,6 +8,7 @@ import type { AgentPromptInput } from "../agent/agent-sdk-types.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
+import { ownerRequest } from "../test-utils/owner-request.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createTempDir } from "../../test-utils/temp-dir.js";
 
@@ -136,11 +137,17 @@ interface McpResult {
   content?: unknown;
 }
 
-async function agentTools(port: number, callerAgentId: string) {
-  const url = new URL("/mcp/agents", `http://127.0.0.1:${port}`);
+/** The agent endpoint as `callerAgentId`, reached as the daemon's owner over its owner endpoint. */
+async function agentTools(
+  daemon: { port: number; ownerEndpoint: string | undefined },
+  callerAgentId: string,
+) {
+  const url = new URL("/_internal/mcp/agents", `http://127.0.0.1:${daemon.port}`);
   url.searchParams.set("callerAgentId", callerAgentId);
   const raw = await experimental_createMCPClient({
-    transport: new StreamableHTTPClientTransport(url),
+    transport: new StreamableHTTPClientTransport(url, {
+      requestInit: ownerRequest(daemon.ownerEndpoint!),
+    }),
   });
   const callTool: (input: { name: string; args: Record<string, unknown> }) => Promise<McpResult> =
     Reflect.get(raw, "callTool").bind(raw);
@@ -170,7 +177,7 @@ test("an agent-created seat's create hook reads its id, parent and labels", asyn
       title: "Lead",
       modeId: "bypassPermissions",
     });
-    const tools = await agentTools(room.daemon.port, parent.id);
+    const tools = await agentTools(room.daemon, parent.id);
     try {
       const peer = await tools.createAgent("Peer seat", {
         labels: { spec: "review" },
@@ -208,7 +215,7 @@ test("a create hook refuses a seat by who creates it, before the seat exists or 
       title: "Peer",
       modeId: "bypassPermissions",
     });
-    const tools = await agentTools(room.daemon.port, parent.id);
+    const tools = await agentTools(room.daemon, parent.id);
     try {
       const refused = await tools.createAgent("Stray seat");
       expect(refused.isError).toBe(true);
@@ -311,7 +318,7 @@ test("a plugin restarted after an agent's create is handed the env the create ke
     await expect.poll(() => manager.hasInFlightRun(agent.id), { timeout: 10_000 }).toBe(true);
     await room.client.reloadPlugin(PLUGIN_ID);
     // The busy agent's next call to its tools refreshes the restarted plugin.
-    const tools = await agentTools(room.daemon.port, agent.id);
+    const tools = await agentTools(room.daemon, agent.id);
     try {
       await tools.listTools();
     } finally {
