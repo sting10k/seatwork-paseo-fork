@@ -161,6 +161,8 @@ class ScriptedSession implements AgentSession {
     if (prompt.includes("wake on close")) this.wakeOnClose = true;
     if (prompt.includes("stray under turn one")) {
       // A row under the id of this session's first turn, which has ended and does not start again.
+      // Invented: no provider publishes a row under an ended turn's id, nor numbers its turns again
+      // in a new session (Codex's ids are its own, the others' random or namespaced per session).
       this.item("scripted-turn-1", {
         type: "user_message",
         text: "a row of a turn that never starts",
@@ -169,6 +171,7 @@ class ScriptedSession implements AgentSession {
     }
     if (prompt.includes("stray then wake")) {
       // A row under the id of a turn that never starts, then a turn of the provider's own.
+      // Invented: no recording shows a row under the id of a turn that never starts.
       this.item(`scripted-stray-${this.nextTurn++}`, {
         type: "user_message",
         text: "a row of a turn that never starts",
