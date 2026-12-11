@@ -11166,8 +11166,9 @@ test("S6 on Codex: a forced Stop retires the app-server with nothing it ran stil
     await expect
       .poll(() => first.requests().filter((request) => request.method === "turn/interrupt").length)
       .toBe(1);
-    // Recorded: the kill went out before Codex's answer to the interrupt was read, and the
-    // app-server's exit ended the command it ran.
+    // Recorded: the app-server's exit by SIGKILL ended the command it ran. Invented: the interrupt
+    // still unanswered when the Stop is forced; Codex answered it and ended the turn within
+    // milliseconds, and the recorded kill only outran the read of that answer.
     await session.forceInterrupt();
     await stopped;
     expect(session.hasPendingBackgroundWork()).toBe(false);

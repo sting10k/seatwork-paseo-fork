@@ -174,7 +174,7 @@ The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`
 - A turn's prompts include those recorded under its id before it started: upstream (#12571) records
   a queued delivery's prompt (an agent's message, a notice) before it publishes `turn_started`, so
   `turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that turn;
-  a runtime's close drops them, since the next session may number its turns again.
+  a runtime's close drops them, since no turn of that runtime starts after it.
 - A tool call item in `items` whose command failed carries its exit code in `detail.exitCode`: from
   the provider, else read from Claude's "Exit code N" failure text. App timelines are unchanged.
 - A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
