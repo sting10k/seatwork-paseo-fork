@@ -571,9 +571,9 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
     as above; once a later wake starts, it is no longer known, and its ends are gone;
   - its start refused: the run's failure is told and its ends are gone;
   - the app-server's exit, its retire after an interrupt (#12505), or close: everything counted is
-    cleared, by one function (`clearBackgroundCommands`). The recorded Codex ends the commands an
-    app-server ran when it exits, by SIGTERM or SIGKILL alike; it answered every interrupt within
-    milliseconds, so an exit before that answer was not seen.
+    cleared, at an exit and a retire by one function (`clearBackgroundCommands`). The recorded
+    Codex ends the commands an app-server ran when it exits, by SIGTERM or SIGKILL alike; it
+    answered every interrupt within milliseconds, so an exit before that answer was not seen.
 
   Where the answer carries no id, the wake is named at its announcement and the item is read by its
   turn id; an item that carries none is read as the wake's while the wake is the session's turn.
