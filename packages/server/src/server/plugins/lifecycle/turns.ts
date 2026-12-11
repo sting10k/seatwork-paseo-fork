@@ -28,6 +28,7 @@ const TURN_ENTRIES = 5_000;
 const TURN_PROMPTS = 20;
 const PROMPT_CHARS = 64 * 1024;
 const PLUGIN_PROMPTS = 256;
+const EARLY_TURNS = 256;
 
 const TURN_CUT_BY_RESTART = "daemon restarted";
 const TURN_SUPERSEDED = "turn superseded";
@@ -66,6 +67,12 @@ interface ActiveTurn {
   rows: { epoch: string; startSeq: number; endSeq: number } | null;
   finalText: string | null;
   prompts: Map<number, PluginTurnPrompt>;
+}
+
+/** Rows published under a turn's id before that turn started: a queued prompt is recorded first. */
+interface EarlyRows {
+  providerTurnId: string;
+  rows: Array<{ item: AgentTimelineItem; metadata: PluginTurnRowMetadata | undefined }>;
 }
 
 type TerminalEvent = Extract<
@@ -153,6 +160,7 @@ export function createPluginTurns(lifecycle: PluginLifecycle | undefined): Plugi
 export class PluginTurns {
   private readonly active = new Map<string, ActiveTurn>();
   private readonly pluginPrompts = new Map<string, string>();
+  private readonly early = new Map<string, EarlyRows>();
 
   constructor(private readonly lifecycle: PluginLifecycle) {}
 
@@ -231,6 +239,11 @@ export class PluginTurns {
         prompts: new Map(),
       });
     }
+    const early = this.early.get(agent.id);
+    this.early.delete(agent.id);
+    if (early?.providerTurnId === providerId) {
+      for (const row of early.rows) this.record(agent.id, providerId, row.item, row.metadata);
+    }
     this.lifecycle.emit("agent.turn.before", {
       agent: describeTurnAgent(agent),
       turnId: providerTurnId,
@@ -246,7 +259,10 @@ export class PluginTurns {
   ): void {
     const turn = this.active.get(agentId);
     // Provider history replays carry no turn id and no live turn owns them.
-    if (!turn || providerTurnId !== turn.providerTurnId) return;
+    if (!turn || providerTurnId !== turn.providerTurnId) {
+      if (providerTurnId !== undefined) this.keepEarly(agentId, providerTurnId, item, metadata);
+      return;
+    }
     if (metadata?.seq === undefined || metadata.epoch === undefined) return;
     const seq = metadata.seq;
     turn.rows =
@@ -311,6 +327,24 @@ export class PluginTurns {
         timestamp: row.timestamp,
       });
     }
+  }
+
+  /** Keeps a row of a turn not started yet, for that turn's start; one turn per agent, bounded. */
+  private keepEarly(
+    agentId: string,
+    providerTurnId: string,
+    item: AgentTimelineItem,
+    metadata: PluginTurnRowMetadata | undefined,
+  ): void {
+    const kept = this.early.get(agentId);
+    const early =
+      kept?.providerTurnId === providerTurnId
+        ? kept
+        : { providerTurnId, rows: [] as EarlyRows["rows"] };
+    this.early.delete(agentId);
+    this.early.set(agentId, early);
+    if (early.rows.length < TURN_PROMPTS) early.rows.push({ item, metadata });
+    if (this.early.size > EARLY_TURNS) this.early.delete(this.early.keys().next().value!);
   }
 
   private addPrompt(
