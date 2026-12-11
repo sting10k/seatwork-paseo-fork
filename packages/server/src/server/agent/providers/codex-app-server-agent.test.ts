@@ -11752,7 +11752,8 @@ test("Seatwork fork (S6): canStopRuntime returns false while holdBackgroundComma
     await expect
       .poll(() => appServer.requests().filter((r) => r.method === "turn/start").length)
       .toBe(2);
-    appServer.startsTurn({ threadId: "thread-1", turnId: "turn-2" });
+    // Codex announces the wake under the id its answer to the wake's turn/start gave.
+    appServer.startsTurn({ threadId: "thread-1", turnId: "fake-turn-2" });
     appServer.completeTurn({ threadId: "thread-1" });
     await expect.poll(() => session.hasPendingBackgroundWork()).toBe(false);
     expect(await session.canStopRuntime()).toBe(true);
