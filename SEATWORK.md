@@ -4,11 +4,11 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Every seam of this list is on branch `seatwork-020`. Git says the rest:
-`git describe --tags --abbrev=0 --exclude='*-*' seatwork-020` prints the upstream tag it sits on;
-`git log --oneline --reverse <that tag>..seatwork-020` lists the stack, a commit or more per seam
+Every seam of this list is on branch `seatwork-021`. Git says the rest:
+`git describe --tags --abbrev=0 --exclude='*-*' seatwork-021` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..seatwork-021` lists the stack, a commit or more per seam
 beside the carried fixes and the test and document commits;
-`git describe --tags --abbrev=0 seatwork-020` names the newest release on it, and
+`git describe --tags --abbrev=0 seatwork-021` names the newest release on it, and
 `git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
@@ -99,15 +99,18 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   version statelessly, the library's `legacy` serving. Each request builds the caller's server afresh
   from its `callerAgentId`, so the tools it is offered, S7's `_meta` and its provider's tool policy are
   the same in both. A call of a tool the caller is not offered is an error of the MCP call
-  (`Tool <name> not found`). A password-protected daemon refuses a request that carries neither the
-  capability token it gives its agents nor the password, with 401, before any MCP processing; one
-  with no password is open, as upstream's comment on `isAgentMcpRequestAuthorized` (`auth.ts`) says.
+  (`Tool <name> not found`). Every request is authenticated first, before any MCP processing
+  (#12599, `resolveAgentMcpCaller` in `auth.ts`): the capability token the daemon gives each agent it
+  launches with Paseo's tools makes the caller that agent, and a `callerAgentId` naming another agent
+  is refused with 403; the daemon's local credential (`$PASEO_HOME/local-credential`) or its password
+  makes an owner caller, which `callerAgentId` names; any other request is refused with 401, whether
+  or not the daemon has a password.
   Agents reach it at a loopback address the daemon owns (`loopback-agent-endpoint.ts`, #11144): the
   primary listener when it is TCP on a loopback or wildcard address, else a server of its own on
   `127.0.0.1` that serves only `/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a
   loopback host.
-  The fork adds nothing; its proofs that a client of either version gets the same are in
-  `plugins/agent-tools.e2e.test.ts`.
+  The fork adds nothing; its proofs that a client of either version gets the same, and is refused
+  the same without a credential, are in `plugins/agent-tools.e2e.test.ts`.
 - **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
   is upstream's (`reloadPlugin` in `plugins/index.ts`), in this order: the plugin's recorded error is
   cleared; the running instance is stopped (`shutdown`, then SIGTERM after 2 s and SIGKILL 2 s later,
@@ -162,12 +165,15 @@ The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`
   `agent_reloaded` (a turn the provider started on its own after a reload refused or canceled the
   running one and before the old session closed), `turn_superseded` (a new turn started without an
   end for the last), or `daemon_restarted`. A provider or person cancel has no `cause`.
-  `daemon_restarted` is emitted once at startup, after plugins start and before connections are
-  accepted, for each agent record that still names a running turn; the record then drops it.
+  `daemon_restarted` is emitted once at startup, after plugins start and before schedules start and
+  connections are accepted, for each agent record that still names a running turn; the record then drops it.
 - The agent record keeps `activeTurn: { turnId, startedAt }` while a turn runs, so the restart end
   carries the same `turn.id` plugins saw at the start. Reconciling a committed provider switch
   after a crash (`reconcilePendingProviderSwitchUnlocked`) clears any stale `activeTurn` from the
   previous provider's record.
+- A turn's prompts include those recorded under its id before it started: upstream (#12571) records
+  a queued delivery's prompt (an agent's message, a notice) before it publishes `turn_started`, so
+  `turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that turn.
 - A tool call item in `items` whose command failed carries its exit code in `detail.exitCode`: from
   the provider, else read from Claude's "Exit code N" failure text. App timelines are unchanged.
 - A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
@@ -363,6 +369,8 @@ cannot tell who creates or settle the finish notice; upstream keeps a create's e
 none of an opening's, and its refresh replays a plugin's open from the request the session was
 opened with, without the env the open kept. Upstream's rule that a result may leave fields out (`PluginHookRequestResults`)
 took the place of S5's own read-only fields: S5 puts its fields under that rule and adds none beside it.
+Upstream strips a create result's unknown keys (#12874, `.strip()`); S5's fields are in that schema,
+so they are kept.
 
 **Upstream files:** `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
 and under `packages/server/src/server`: `plugins/lifecycle/index.ts` (the create and open entries of
@@ -411,6 +419,10 @@ S10's check take.
   non-steering provider such as ACP, upstream #11915 downgrades `steer` to `queue`) is no Stop: a
   held agent has no turn to join or cut, so its turn
   starts at once and the hold carries on past it; one sent to `queue` waits for the whole hold.
+  Upstream (#12571) has a turn's end claim a queued message that is ready (`pendingTurnClaim`); a
+  turn end S6 holds claims nothing, and the release claims it as a turn's end would
+  (`releaseHeldAgent`), so it starts with no finish between; a Stop holds the queue first and leaves
+  no claim behind.
   The receipt upstream gives the sender (`describeAgentMessage`) reads a held agent as in a running
   turn: a steer's says it steers the running turn, and a queued message's offers a steer that
   "joins the running turn"; neither is so. Known, and left: making it true needs a third fact in
@@ -534,7 +546,9 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   it cuts the wake, and starts once the wake has left the slot, so one turn is open at a time on
   the wire. A Stop of a wake Codex has not started cuts it too, and its run ends at once. A cut wake
   holds nothing; Codex's turn of it is interrupted once Codex has announced it, and what it sends,
-  a refusal of its start included, reaches no run: the run it was announced as is over. An agent's
+  a refusal of its start included, reaches no run: the run it was announced as is over. Its end
+  is known as the cut wake's before the session clears the turn it was, as upstream (#12505)
+  clears a turn's fields before it tells an interrupted end. An agent's
   message sent to interrupt as the wake is announced is such a prompt (upstream #11915 keeps an
   agent's steer queued when the active turn cannot be steered).
 - **A wake's ends, told once.** Codex records a turn's input as a user message item under the
@@ -558,13 +572,18 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   - given up unnamed: a late name, its answer's or its announcement's, makes it known by that id
     as above; once a later wake starts, it is no longer known, and its ends are gone;
   - its start refused: the run's failure is told and its ends are gone;
-  - the app-server's exit, or close: everything counted is cleared.
+  - the app-server's exit, its retire after an interrupt (#12505), or close: everything counted is
+    cleared, by one function (`clearBackgroundCommands`). The recorded Codex ends the commands an
+    app-server ran when it exits, by SIGTERM or SIGKILL alike; it answered every interrupt within
+    milliseconds, so an exit before that answer was not seen.
 
   Where the answer carries no id, the wake is named at its announcement and the item is read by its
   turn id; an item that carries none is read as the wake's while the wake is the session's turn.
   That shape cannot tell a given-up wake's late end from a later turn's.
 
-- **The bound.** Every cut starts one bound, an interrupt's time (`INTERRUPT_TIMEOUT_MS`), whether
+- **The bound.** Every cut starts one bound, an interrupt's time (`WAKE_INTERRUPT_BOUND_MS`, in
+  `codex/background-commands.ts`: upstream's interrupt has no bound of its own, and the manager gives
+  an acknowledged interrupt the same time to settle, `INTERRUPT_SETTLEMENT_TIMEOUT_MS`), whether
   or not a start waits on it; a later cut of the same wake starts none. When the bound passes with
   the wake still in the slot, or a person's Stop ends a start's wait, the wake is given up: it
   leaves the slot and holds nothing, and a start inside the bound waits only for its rest. A start
@@ -579,7 +598,8 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   behind the wake wakes the agent; but not while an interrupt waits for its start.
 - **After an interrupt.** Once the session is asked to interrupt (by any of the manager's paths,
   whatever turn is open), it takes no wake until a start comes, or until the interrupt's bound
-  (`INTERRUPT_TIMEOUT_MS`, counted from that call; a later interrupt counts it again) has passed
+  (counted from that call and again from the interrupt's settlement, which upstream's `interrupt`
+  waits for; a later interrupt counts it again) has passed
   with none, and then looks for the notice owed. The manager follows an interrupt that replaces a
   turn with the prompt's start, and refuses a start that finds a run: a wake taken in between, for
   an end owed when the interrupted turn ended, a wake's given-back ends or a command's end that came
@@ -587,10 +607,10 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   waits for that prompt's turn's end. With no start (a person's Stop; a prompt's start that waited
   on the wake and was stopped), the owed ends are told when the bound passes, in a wake after the
   Stop's finish. While the wake waits, the owed ends hold the agent as any owed end does, so a
-  prompt's turn that ends in the wait is not a finish. The session's close and the app-server's exit
-  end the wait. Known and left: a start that comes later than the bound after its interrupt can
-  still find a wake's run; the manager then refuses it with `Agent <id> already has an active run`,
-  the sender's call fails, and the wake tells the ends. Where a prompt's start that waited on the
+  prompt's turn that ends in the wait is not a finish. The session's close, the app-server's exit
+  and its retire after an interrupt end the wait. Known and left: a start that comes later than
+  the bound after its interrupt can still find a wake's run; the manager then refuses it with
+  `Agent <id> already has an active run`, the sender's call fails, and the wake tells the ends. Where a prompt's start that waited on the
   wake is refused by Codex, opening no turn, a notice that waited behind the wake is told at Codex's
   next notification or at the agent's next turn's end, since the session cannot tell when the
   manager has settled a start that opened no turn. And where the terminates sent for an interrupted
@@ -645,7 +665,8 @@ and interrupt paths. In `codex/options.ts`: the
 schema entry. The logic is in `codex/background-commands.ts`.
 
 **Upstream files**, under `packages/server/src/server`: `agent/providers/codex-app-server-agent.ts`,
-`agent/providers/codex/options.ts`, `agent/providers/codex/test-utils/fake-app-server.ts`. New:
+`agent/providers/codex/options.ts`, `agent/providers/codex/test-utils/fake-app-server.ts`,
+`agent/providers/codex-app-server-agent.test.ts`. New:
 `agent/providers/codex/background-commands.ts`; tested in
 `plugins/codex-background-commands.e2e.test.ts`, on a real Codex session over the fake app-server,
 agents' messages to a held agent included.
@@ -1079,13 +1100,6 @@ upgrading existing provider configs takes effect before external clients connect
 ## Carried fixes
 
 Not seams: no id in `server.seams`, and a plugin checks nothing for them.
-
-**Windows: no console window for a CLI-started daemon.** The supervisor forks the worker with
-`windowsHide: true`, so a node.exe daemon started by `paseo daemon start` shows no "Paseo Daemon"
-console. The plugin compiler's node process (`plugins/compiler.ts`, `startWorker`) is forked with
-the same option: a node child of the console-less daemon would open one too. That it works
-rests on reading: no test runs it on Linux. Upstream files: `packages/server/scripts/supervisor.ts`,
-`packages/server/src/server/plugins/compiler.ts`.
 
 **A push that could not connect is sent again.** Upstream posts a batch of pushes once and logs a
 failure, so a push lost to a connection that timed out never reaches the person. The fork sends it
