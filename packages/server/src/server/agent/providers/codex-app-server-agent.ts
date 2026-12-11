@@ -5999,7 +5999,6 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.holdWakesForStart();
     this.activeInterrupt ??= this.interruptForegroundTurn().finally(() => {
       this.activeInterrupt = null;
-      this.holdWakesForStart();
     });
     return this.activeInterrupt;
   }
@@ -6997,8 +6996,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   // S6: an interrupt may be followed by the start that replaces its turn, and the manager refuses a
   // start that finds a run: no wake is taken until that start comes, or until the interrupt's bound
-  // passes with none and the owed notice is looked for. A later interrupt counts the bound again,
-  // and so does the interrupt's settling, which the manager's start follows.
+  // passes with none and the owed notice is looked for. A later interrupt counts the bound again.
   private holdWakesForStart(): void {
     if (this.providerOptions.holdBackgroundCommands !== true) return;
     this.releaseWakeHold();
