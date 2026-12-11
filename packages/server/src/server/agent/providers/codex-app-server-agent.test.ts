@@ -11116,6 +11116,8 @@ test("S6 on Codex: an app-server that exits while a Stop settles is retired with
     await expect
       .poll(() => first.requests().filter((request) => request.method === "turn/interrupt").length)
       .toBe(1);
+    // Recorded: an app-server's exit, by SIGTERM or SIGKILL, ends the commands it ran. Invented: an
+    // exit before Codex answers the interrupt, which it answered within milliseconds in every run.
     first.disconnect();
     await stopped;
     expect(session.hasPendingBackgroundWork()).toBe(false);
