@@ -4416,8 +4416,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.runningShellTurnIds.clear();
     const hasActiveRootTurn = this.activeForegroundTurnId !== null || this.currentTurnId !== null;
     this.clearPendingPermissions({ preservePlanApprovals: !hasActiveRootTurn });
-    const hadWakeWaiter = this.releaseWakeWait(error);
-    const heldByCommands = this.clearBackgroundCommands();
+    const { hadWakeWaiter, heldByCommands } = this.clearBackgroundCommands(error);
     if (!hadWakeWaiter && (hasActiveRootTurn || heldByCommands)) {
       this.settleStreamRetry({ status: "failed", error: error.message });
       this.emitEvent({
@@ -7009,11 +7008,15 @@ export class CodexAppServerAgentSession implements AgentSession {
     }, WAKE_INTERRUPT_BOUND_MS);
   }
 
-  // S6: the app-server is gone, and the processes it ran with it: nothing it counted is owed and no
-  // wake is held. Returns whether anything was counted.
-  private clearBackgroundCommands(): boolean {
+  // S6: the app-server is gone, and the processes it ran with it: nothing it counted is owed, no
+  // wake is held, and a prompt waiting on a cut wake goes on (failed with `exit` when it exited).
+  private clearBackgroundCommands(exit?: Error): {
+    hadWakeWaiter: boolean;
+    heldByCommands: boolean;
+  } {
     this.releaseWakeHold();
-    return this.backgroundCommands.clear();
+    const hadWakeWaiter = this.releaseWakeWait(exit);
+    return { hadWakeWaiter, heldByCommands: this.backgroundCommands.clear() };
   }
 
   // S6: a start came, or the session closed or lost its app-server: the hold on wakes ends.
