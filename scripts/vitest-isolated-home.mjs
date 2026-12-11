@@ -7,7 +7,7 @@ import { afterAll } from "vitest";
 
 // Real-provider and local-resource runs need the user's logins.
 if (process.env.PASEO_REAL_E2E !== "1" && process.env.PASEO_LOCAL_E2E !== "1") {
-  const home = mkdtempSync(path.join(tmpdir(), "paseo-test-home-"));
+  const home = mkdtempSync(path.join(tmpdir(), "ph-"));
   // Windows keeps a file a store still holds open, so what cannot go stays in the temp folder.
   afterAll(() =>
     rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch((error) => {
