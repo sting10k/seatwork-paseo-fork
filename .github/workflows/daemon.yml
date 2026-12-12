@@ -22,8 +22,6 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
-  # Git Bash on Windows leaves the steps' arguments as written.
-  MSYS_NO_PATHCONV: "1"
   # The two halves of the server's test:integration, run as two steps; "Check the copied test scripts" fails when the script changes.
   INTEGRATION_FIRST_FILES: >-
     src/server/daemon-e2e/daemon-shutdown.e2e.test.ts
@@ -113,8 +111,7 @@ jobs:
           node --input-type=module -e "const m = await import('./packages/server/dist/server/server/plugins/seams.js'); console.log('seams: ' + m.PLUGIN_SEAMS.join(' '))"
           echo "paseo --version: $(node packages/cli/bin/paseo --version)"
 
-      # Steps that leave tests out call vitest as their package script does, with its flags, and leave each test out by name
-      # (-t with a negative lookahead, or --exclude for a file); "Check the copied test scripts" fails when a copied script changes.
+      # Steps that leave tests out run vitest with their package script's flags, copied here; this step fails when a copied script changes.
       - name: Check the copied test scripts
         shell: node {0}
         run: |
@@ -147,13 +144,30 @@ jobs:
       # Linux only, as upstream runs it.
       - name: relay tests
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        shell: bash
+        shell: node {0}
         env:
+          DIR: packages/relay
           # src/e2e.test.ts: starts the relay through wrangler, which only the app and website declare.
           SKIP_FILE: src/e2e.test.ts
-        run: |
-          cd packages/relay && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
-          vitest run --exclude "$SKIP_FILE"
+        # Runs vitest in DIR as the package script does (ARGS; FILTER is the script's own -t), with the runner's own PATH and tools,
+        # leaving out by name the tests in SKIP (and SKIP_WINDOWS on Windows) by a negative lookahead in -t, and the file SKIP_FILE.
+        run: &run_vitest |
+          const { spawnSync } = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const env = process.env;
+          const dir = path.resolve(env.DIR);
+          const skip = [env.SKIP, process.platform === "win32" && env.SKIP_WINDOWS].filter(Boolean).join("|");
+          const args = ["run", ...(env.ARGS || "").split(/\s+/).filter(Boolean)];
+          if (env.SKIP_FILE) args.push("--exclude", env.SKIP_FILE);
+          if (skip || env.FILTER) args.push("-t", "^" + (skip ? "(?!.*(?:" + skip + "))" : "") + (env.FILTER ? ".*(?:" + env.FILTER + ")" : ""));
+          const own = path.join(dir, "node_modules", "vitest", "vitest.mjs");
+          const vitest = fs.existsSync(own) ? own : path.resolve("node_modules", "vitest", "vitest.mjs");
+          const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") || "PATH";
+          const bins = [path.join(dir, "node_modules", ".bin"), path.resolve("node_modules", ".bin")];
+          console.log("vitest " + args.map((arg) => JSON.stringify(arg)).join(" ") + " (in " + env.DIR + ")");
+          const result = spawnSync(process.execPath, [vitest, ...args], { cwd: dir, stdio: "inherit", env: { ...env, [pathKey]: [...bins, env[pathKey]].join(path.delimiter) } });
+          process.exit(result.status ?? 1);
 
       # Linux only, as upstream runs it.
       - name: client tests
@@ -166,64 +180,65 @@ jobs:
 
       - name: plugin SDK tests
         if: ${{ !cancelled() }}
-        shell: bash
+        shell: node {0}
         env:
+          DIR: packages/plugin
           # "Add daemon-side behavior typechecks against the plugin SDK": its example imports @tanstack/react-query, which only the app declares.
           SKIP: Add daemon-side behavior typechecks against the plugin SDK
-        run: |
-          cd packages/plugin && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
-          vitest run -t "^(?!.*(?:$SKIP))"
+        run: *run_vitest
 
       - name: server unit tests
         if: ${{ !cancelled() }}
-        shell: bash
+        shell: node {0}
         env:
+          DIR: packages/server
+          ARGS: --fileParallelism --exclude **/*.e2e.test.ts
           # agent/directory.test.ts "queryAgents filters by workspaceId, …": known on Windows, its fixture's temp path spells the query.
           SKIP_WINDOWS: queryAgents filters by workspaceId, cwd, statuses, labels, archived, and background
-        run: |
-          cd packages/server && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
-          skip=(); if [ "$RUNNER_OS" = Windows ]; then skip=(-t "^(?!.*(?:$SKIP_WINDOWS))"); fi
-          vitest run --fileParallelism --exclude "**/*.e2e.test.ts" "${skip[@]}"
+        run: *run_vitest
 
       - name: server integration tests, first half
         if: ${{ !cancelled() }}
-        shell: bash
+        shell: node {0}
         env:
+          DIR: packages/server
+          ARGS: --fileParallelism --maxWorkers=3 ${{ env.INTEGRATION_FIRST_FILES }}
           # frame-compression "measures real wire bytes and latency over local E2EE relay …": starts the relay through wrangler, which only the app and website declare.
           SKIP: 'measures real wire bytes and latency over local E2EE relay \(ProtectedChannel Noise_NK\) on Paseo-shaped workloads'
-        run: |
-          cd packages/server && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
-          vitest run --fileParallelism --maxWorkers=3 $INTEGRATION_FIRST_FILES -t "^(?!.*(?:$SKIP))"
+        run: *run_vitest
 
       - name: server integration tests, second half
         if: ${{ !cancelled() }}
-        shell: bash
+        shell: node {0}
         env:
+          DIR: packages/server
+          ARGS: --fileParallelism --maxWorkers=3 ${{ env.INTEGRATION_SECOND_FILES }}
+          FILTER: ${{ env.INTEGRATION_SECOND_FILTER }}
           PASEO_LOCAL_E2E: "1"
           # agent-tools "an idle prompt during a plugin restart keeps …": upstream's own failure (a 1 s poll), known on both systems.
-          SKIP: "an idle prompt during a plugin restart keeps the agent's session, with its subagents running"
-        run: |
-          cd packages/server && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
-          vitest run --fileParallelism --maxWorkers=3 $INTEGRATION_SECOND_FILES -t "^(?!.*(?:$SKIP)).*(?:$INTEGRATION_SECOND_FILTER)"
+          # relay-transport "connected hosts route RPC and binary traffic through local E2EE relay …": starts the relay through wrangler, which only the app and website declare.
+          # relay-transport "password-protected daemon refuses a relay client without the password": the same relay.
+          # relay-transport "updated client negotiates protected endpoint security through the relay": the same relay.
+          SKIP: "an idle prompt during a plugin restart keeps the agent's session, with its subagents running|connected hosts route RPC and binary traffic through local E2EE relay and recover scopes|password-protected daemon refuses a relay client without the password|updated client negotiates protected endpoint security through the relay"
+        run: *run_vitest
 
       - name: built-in plugin tests
         if: ${{ !cancelled() }}
-        shell: bash
+        shell: node {0}
         env:
+          DIR: plugins
           # codex-usage-source "a weekly pin means weekly after the provider moves it between slots": imports the app's i18n, which needs react-i18next.
           SKIP: a weekly pin means weekly after the provider moves it between slots
-        run: |
-          cd plugins && PATH="$PWD/node_modules/.bin:$PWD/../node_modules/.bin:$PATH"
-          vitest run -t "^(?!.*(?:$SKIP))"
+        run: *run_vitest
 
       # Linux only, as upstream runs it.
       - name: CLI source tests
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        shell: bash
+        shell: node {0}
         env:
+          DIR: packages/cli
+          ARGS: src
           # plugin/scaffold.test.ts "creates a standalone split-runtime project that typechecks": its client imports @tanstack/react-query, which only the app declares.
           # plugin/scaffold.test.ts "typechecks client and server Paseo API access": the same import.
           SKIP: creates a standalone split-runtime project that typechecks|typechecks client and server Paseo API access
-        run: |
-          cd packages/cli && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
-          vitest run src -t "^(?!.*(?:$SKIP))"
+        run: *run_vitest
