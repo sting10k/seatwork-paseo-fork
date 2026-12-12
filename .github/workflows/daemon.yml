@@ -149,7 +149,7 @@ jobs:
           DIR: packages/relay
           # src/e2e.test.ts: starts the relay through wrangler, which only the app and website declare.
           SKIP_FILE: src/e2e.test.ts
-        # Runs vitest in DIR as the package script does (ARGS; FILTER is the script's own -t), with the runner's own PATH and tools,
+        # Runs vitest in DIR as the package script does (ARGS; FILTER is the script's own -t), with the runner's own PATH and tools and node's own file name,
         # leaving out by name the tests in SKIP (and SKIP_WINDOWS on Windows) by a negative lookahead in -t, and the file SKIP_FILE.
         run: &run_vitest |
           const { spawnSync } = require("node:child_process");
@@ -166,7 +166,8 @@ jobs:
           const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") || "PATH";
           const bins = [path.join(dir, "node_modules", ".bin"), path.resolve("node_modules", ".bin")];
           console.log("vitest " + args.map((arg) => JSON.stringify(arg)).join(" ") + " (in " + env.DIR + ")");
-          const result = spawnSync(process.execPath, [vitest, ...args], { cwd: dir, stdio: "inherit", env: { ...env, [pathKey]: [...bins, env[pathKey]].join(path.delimiter) } });
+          const node = fs.realpathSync.native(process.execPath);
+          const result = spawnSync(node, [vitest, ...args], { cwd: dir, stdio: "inherit", env: { ...env, [pathKey]: [...bins, env[pathKey]].join(path.delimiter) } });
           process.exit(result.status ?? 1);
 
       # Linux only, as upstream runs it.
