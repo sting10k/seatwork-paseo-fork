@@ -130,6 +130,11 @@ jobs:
           done
           sha256sum *.tgz > SHA256SUMS
           cat SHA256SUMS
+          # One file to download beside the eight, flat; fixed order, times, owners and modes keep it byte-equal for the same eight.
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=a=r,u+w --format=ustar -cf "daemon-$VERSION.tar" *.tgz SHA256SUMS
+          sha256sum "daemon-$VERSION.tar" > "daemon-$VERSION.tar.sha256"
+          cat "daemon-$VERSION.tar.sha256"
+          tar -tvf "daemon-$VERSION.tar"
           ls -l
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -143,7 +148,7 @@ jobs:
     needs: pack
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # The one job that writes: it makes the release and its tag.
+    # The one job that writes: it makes the release and its tag, or adds to a release of the same commit and the same eight files only what it lacks.
     permissions:
       contents: write
     steps:
@@ -160,25 +165,96 @@ jobs:
           REF: ${{ inputs.ref }}
           SHA: ${{ needs.pack.outputs.sha }}
         run: |
+          shopt -s inherit_errexit
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          tag="daemon-$VERSION"
+          api="repos/$GITHUB_REPOSITORY"
           cd tarballs
           sha256sum -c SHA256SUMS
-          files=(*.tgz SHA256SUMS)
-          test "${#files[@]}" = 8
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          {
-            echo "An unofficial build of Paseo's daemon: its seven npm packages from \`$REF\` at commit $SHA, with the seams listed in [SEATWORK.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$SHA/SEATWORK.md). It is not published to npm, and it is not a release of Paseo."
-            echo
-            echo "Built by run $run_url."
-            echo
-            echo "Install: download the eight files into one folder, then"
-            echo
-            echo '```'
-            echo "sha256sum -c SHA256SUMS"
-            echo "npm install --omit=dev $(printf './%s ' *.tgz)"
-            echo '```'
-            echo
-            echo "The seven tarballs go in one \`npm install\`: they pin each other at $VERSION, which the npm registry does not hold."
-          } > ../notes.md
-          cat ../notes.md
-          gh release create "daemon-$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "daemon $VERSION" --notes-file ../notes.md --prerelease
+          sha256sum -c "$tag.tar.sha256"
+          packed=(*.tgz SHA256SUMS)
+          test "${#packed[@]}" = 8
+          diff <(tar -tf "$tag.tar" | LC_ALL=C sort) <(printf '%s\n' "${packed[@]}" | LC_ALL=C sort)
+          files=("${packed[@]}" "$tag.tar" "$tag.tar.sha256")
+          test "$(ls -A | wc -l)" = 10
+          # The commit the tag names, or nothing when there is no such tag.
+          tag_commit() {
+            local ref type sha
+            if ! ref="$(gh api "$api/git/ref/tags/$tag" 2> "$RUNNER_TEMP/ref.err")"; then
+              grep -q 'HTTP 404' "$RUNNER_TEMP/ref.err" && return 0
+              cat "$RUNNER_TEMP/ref.err" >&2
+              return 1
+            fi
+            type="$(jq -r .object.type <<< "$ref")"
+            sha="$(jq -r .object.sha <<< "$ref")"
+            if [ "$type" = tag ]; then sha="$(gh api "$api/git/tags/$sha" --jq .object.sha)"; fi
+            echo "$sha"
+          }
+          tagged="$(tag_commit)"
+          echo "tag $tag: ${tagged:-none}"
+          releases="$(gh api --paginate "$api/releases?per_page=100" | jq -c --arg tag "$tag" '.[] | select(.tag_name == $tag) | {id, draft}')"
+          count="$(grep -c . <<< "$releases" || true)"
+          echo "releases on $tag: $count ${releases//$'\n'/ }"
+          if [ "$count" = 0 ]; then
+            if [ -n "$tagged" ] && [ "$tagged" != "$SHA" ]; then
+              echo "::error::tag $tag is on $tagged, not $SHA"
+              exit 1
+            fi
+            run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            {
+              echo "An unofficial build of Paseo's daemon: its seven npm packages from \`$REF\` at commit $SHA, with the seams listed in [SEATWORK.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$SHA/SEATWORK.md). It is not published to npm, and it is not a release of Paseo."
+              echo
+              echo "Built by run $run_url."
+              echo
+              echo "Install: download the eight files into one folder (\`$tag.tar\` holds the same eight: \`sha256sum -c $tag.tar.sha256 && tar -xf $tag.tar\`), then"
+              echo
+              echo '```'
+              echo "sha256sum -c SHA256SUMS"
+              echo "npm install --omit=dev $(printf './%s ' *.tgz)"
+              echo '```'
+              echo
+              echo "The seven tarballs go in one \`npm install\`: they pin each other at $VERSION, which the npm registry does not hold."
+            } > ../notes.md
+            cat ../notes.md
+            gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "daemon $VERSION" --notes-file ../notes.md --prerelease
+            exit 0
+          fi
+          # A release already there: the same commit and the same eight, or nothing changes. A tag is never moved, a file never replaced.
+          if [ "$count" != 1 ] || [ "$(jq -r .draft <<< "$releases")" != false ]; then
+            echo "::error::expected one published release on $tag"
+            exit 1
+          fi
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::tag $tag is on ${tagged:-nothing}, not $SHA"
+            exit 1
+          fi
+          held="$RUNNER_TEMP/held"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$held"
+          (cd "$held" && sha256sum -- *)
+          for name in $(ls -A "$held"); do
+            if ! printf '%s\n' "${files[@]}" | grep -qxF -- "$name"; then
+              echo "::error::release holds $name, which this workflow does not make"
+              exit 1
+            fi
+            if ! cmp -- "$held/$name" "$name"; then
+              echo "::error::release's $name differs from the one just packed"
+              sha256sum -- "$held/$name" "$name"
+              exit 1
+            fi
+          done
+          missing=()
+          for name in "${files[@]}"; do
+            if [ -e "$held/$name" ]; then continue; fi
+            if printf '%s\n' "${packed[@]}" | grep -qxF -- "$name"; then
+              echo "::error::release lacks $name, one of the eight"
+              exit 1
+            fi
+            missing+=("$name")
+          done
+          if [ "${#missing[@]}" = 0 ]; then
+            echo "release $tag already holds all ten files"
+            exit 0
+          fi
+          echo "uploading: ${missing[*]}"
+          gh release upload "$tag" "${missing[@]}" --repo "$GITHUB_REPOSITORY"
+          gh api "$api/releases/tags/$tag" --jq '.assets[] | [.name, .size, .digest] | @tsv'
