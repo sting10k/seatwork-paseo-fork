@@ -1,0 +1,100 @@
+name: daemon
+
+# By hand only: builds and tests the daemon packages of a seatwork-0xx branch on Linux and Windows.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch to build and test"
+        required: true
+        default: seatwork-021
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daemon-${{ inputs.ref }}
+  cancel-in-progress: false
+
+env:
+  # As upstream's ci.yml: no CUDA provider, and onnxruntime-node's postinstall download makes npm ci flaky.
+  ONNXRUNTIME_NODE_INSTALL: skip
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+
+jobs:
+  daemon:
+    name: daemon (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    steps:
+      - name: Log runner capacity
+        run: node -e "const os = require('node:os'); console.log(JSON.stringify({cpus: os.cpus().length, model: os.cpus()[0].model, ramGiB: os.totalmem() / 2 ** 30}))"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Upstream fetches origin/main for its worktree tests; this repository has no main, so it names the checked-out commit.
+      - name: Stand in origin/main
+        run: git update-ref refs/remotes/origin/main HEAD
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install the daemon packages
+        run: npm ci --include-workspace-root -w packages/protocol -w packages/relay -w packages/client -w packages/highlight -w packages/plugin -w packages/server -w packages/cli
+
+      - name: Build the daemon
+        run: npm run build:server
+
+      - name: Seams and version
+        shell: bash
+        run: |
+          node --input-type=module -e "const m = await import('./packages/server/dist/server/server/plugins/seams.js'); console.log('seams: ' + m.PLUGIN_SEAMS.join(' '))"
+          echo "paseo --version: $(node packages/cli/bin/paseo --version)"
+
+      - name: protocol tests
+        if: ${{ !cancelled() }}
+        run: npm run test --workspace=@getpaseo/protocol
+
+      - name: relay tests
+        if: ${{ !cancelled() }}
+        run: npm run test --workspace=@getpaseo/relay
+
+      - name: client tests
+        if: ${{ !cancelled() }}
+        run: npm run test --workspace=@getpaseo/client
+
+      - name: highlight tests
+        if: ${{ !cancelled() }}
+        run: npm run test --workspace=@getpaseo/highlight
+
+      - name: plugin SDK tests
+        if: ${{ !cancelled() }}
+        run: npm run test --workspace=@getpaseo/plugin
+
+      - name: server unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit --workspace=@getpaseo/server
+
+      - name: server integration tests
+        if: ${{ !cancelled() }}
+        run: npm run test:integration --workspace=@getpaseo/server
+
+      - name: built-in plugin tests
+        if: ${{ !cancelled() }}
+        run: npm run test --workspace=@getpaseo/builtin-plugins
+
+      - name: CLI source tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit --workspace=@getpaseo/cli
