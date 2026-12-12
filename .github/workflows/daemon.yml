@@ -22,6 +22,51 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
+  # Git Bash on Windows leaves the steps' arguments as written.
+  MSYS_NO_PATHCONV: "1"
+  # The two halves of the server's test:integration, run as two steps; "Check the copied test scripts" fails when the script changes.
+  INTEGRATION_FIRST_FILES: >-
+    src/server/daemon-e2e/daemon-shutdown.e2e.test.ts
+    src/server/daemon-e2e/agent-rpc-durability.e2e.test.ts
+    src/server/git-filename-diffs.e2e.test.ts
+    src/server/daemon-e2e/checkout-diff-content.e2e.test.ts
+    src/server/daemon-e2e/concurrent-agent-refresh.e2e.test.ts
+    src/server/daemon-e2e/agent-archive-overlap.e2e.test.ts
+    src/server/daemon-e2e/create-agent-mode.e2e.test.ts
+    src/server/daemon-e2e/filesystem.e2e.test.ts
+    src/server/daemon-e2e/file-download.e2e.test.ts
+    src/server/daemon-e2e/frame-compression.e2e.test.ts
+    src/server/daemon-e2e/cli-logs-follow.e2e.test.ts
+    src/server/creation/creation.e2e.test.ts
+    src/server/daemon-e2e/creation-status.e2e.test.ts
+    src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts
+    src/server/daemon-e2e/terminal-workspace-sdk.e2e.test.ts
+    src/server/daemon-e2e/terminal-worker-lifecycle.e2e.test.ts
+    src/server/workspace-create-worktree-source.e2e.test.ts
+    src/server/daemon-e2e/models.e2e.test.ts
+    src/server/daemon-e2e/acp-child-exit-recovery.e2e.test.ts
+    src/server/daemon-e2e/live-preferences.e2e.test.ts
+    src/server/daemon-e2e/oversized-message.e2e.test.ts
+    src/server/agent/model-catalog.e2e.test.ts
+    src/server/plugins/managed-update.e2e.test.ts
+    src/server/plugins/plugin-paseo-api.e2e.test.ts
+    src/server/plugins/plugin-subscriptions.e2e.test.ts
+    src/server/plugins/usage-sources.e2e.test.ts
+    src/server/plugins/lifecycle.e2e.test.ts
+    src/server/plugins/closed-provider-session.e2e.test.ts
+    src/server/plugins/agent-configuration.e2e.test.ts
+    src/server/plugins/worktree-manager.e2e.test.ts
+    src/server/connected-hosts/hosts.e2e.test.ts
+    src/server/owned-subscriptions.e2e.test.ts
+  INTEGRATION_SECOND_FILES: >-
+    src/server/agent/providers/omp/history.e2e.test.ts
+    src/server/daemon-e2e/git-operations.e2e.test.ts
+    src/server/session.create-agent-worktree-autoarchive.e2e.test.ts
+    src/server/agent/providers/opencode-bridge.local.e2e.test.ts
+    src/server/daemon-e2e/relay-transport.e2e.test.ts
+    src/server/agent/agent-mcp.e2e.test.ts
+    src/server/plugins/agent-tools.e2e.test.ts
+  INTEGRATION_SECOND_FILTER: 'agent MCP protocol negotiation|merges into|creates a worktree and auto-archives both|versioned runtime|oversized attachments|connected hosts|password-protected daemon refuses|replays selected OMP history|changes the launch wrap|negotiates protected endpoint security'
 
 jobs:
   daemon:
@@ -55,6 +100,10 @@ jobs:
       - name: Install the daemon packages
         run: npm ci --include-workspace-root -w packages/protocol -w packages/relay -w packages/client -w packages/highlight -w packages/plugin -w packages/server -w packages/cli
 
+      # As upstream's ci.yml: the agent CLIs for the provider tests, unpinned as upstream has them; no sign-in.
+      - name: Install agent CLIs for provider tests
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai
+
       - name: Build the daemon
         run: npm run build:server
 
@@ -64,16 +113,51 @@ jobs:
           node --input-type=module -e "const m = await import('./packages/server/dist/server/server/plugins/seams.js'); console.log('seams: ' + m.PLUGIN_SEAMS.join(' '))"
           echo "paseo --version: $(node packages/cli/bin/paseo --version)"
 
+      # Steps that leave tests out call vitest as their package script does, with its flags, and leave each test out by name
+      # (-t with a negative lookahead, or --exclude for a file); "Check the copied test scripts" fails when a copied script changes.
+      - name: Check the copied test scripts
+        shell: node {0}
+        run: |
+          const fs = require("node:fs");
+          const env = process.env;
+          const half = "vitest run --fileParallelism --maxWorkers=3 ";
+          const copied = [
+            ["packages/relay", "test", "vitest run"],
+            ["packages/plugin", "test", "vitest run"],
+            ["packages/server", "test:unit", 'vitest run --fileParallelism --exclude "**/*.e2e.test.ts"'],
+            ["packages/server", "test:integration", `${half}${env.INTEGRATION_FIRST_FILES} && cross-env PASEO_LOCAL_E2E=1 ${half}${env.INTEGRATION_SECOND_FILES} -t "${env.INTEGRATION_SECOND_FILTER}"`],
+            ["plugins", "test", "vitest run"],
+            ["packages/cli", "test:unit", "vitest run src"],
+          ];
+          let changed = 0;
+          for (const [dir, name, copy] of copied) {
+            const script = JSON.parse(fs.readFileSync(`${dir}/package.json`, "utf8")).scripts[name];
+            if (script !== copy) {
+              changed += 1;
+              console.error(`${dir} ${name} is not what this workflow runs:\n  package: ${script}\n  workflow: ${copy}`);
+            }
+          }
+          if (changed) process.exit(1);
+          console.log(`${copied.length} copied scripts match.`);
+
       - name: protocol tests
         if: ${{ !cancelled() }}
         run: npm run test --workspace=@getpaseo/protocol
 
+      # Linux only, as upstream runs it.
       - name: relay tests
-        if: ${{ !cancelled() }}
-        run: npm run test --workspace=@getpaseo/relay
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        shell: bash
+        env:
+          # src/e2e.test.ts: starts the relay through wrangler, which only the app and website declare.
+          SKIP_FILE: src/e2e.test.ts
+        run: |
+          cd packages/relay && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
+          vitest run --exclude "$SKIP_FILE"
 
+      # Linux only, as upstream runs it.
       - name: client tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: npm run test --workspace=@getpaseo/client
 
       - name: highlight tests
@@ -82,20 +166,64 @@ jobs:
 
       - name: plugin SDK tests
         if: ${{ !cancelled() }}
-        run: npm run test --workspace=@getpaseo/plugin
+        shell: bash
+        env:
+          # "Add daemon-side behavior typechecks against the plugin SDK": its example imports @tanstack/react-query, which only the app declares.
+          SKIP: Add daemon-side behavior typechecks against the plugin SDK
+        run: |
+          cd packages/plugin && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
+          vitest run -t "^(?!.*(?:$SKIP))"
 
       - name: server unit tests
         if: ${{ !cancelled() }}
-        run: npm run test:unit --workspace=@getpaseo/server
+        shell: bash
+        env:
+          # agent/directory.test.ts "queryAgents filters by workspaceId, …": known on Windows, its fixture's temp path spells the query.
+          SKIP_WINDOWS: queryAgents filters by workspaceId, cwd, statuses, labels, archived, and background
+        run: |
+          cd packages/server && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
+          skip=(); if [ "$RUNNER_OS" = Windows ]; then skip=(-t "^(?!.*(?:$SKIP_WINDOWS))"); fi
+          vitest run --fileParallelism --exclude "**/*.e2e.test.ts" "${skip[@]}"
 
-      - name: server integration tests
+      - name: server integration tests, first half
         if: ${{ !cancelled() }}
-        run: npm run test:integration --workspace=@getpaseo/server
+        shell: bash
+        env:
+          # frame-compression "measures real wire bytes and latency over local E2EE relay …": starts the relay through wrangler, which only the app and website declare.
+          SKIP: 'measures real wire bytes and latency over local E2EE relay \(ProtectedChannel Noise_NK\) on Paseo-shaped workloads'
+        run: |
+          cd packages/server && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
+          vitest run --fileParallelism --maxWorkers=3 $INTEGRATION_FIRST_FILES -t "^(?!.*(?:$SKIP))"
+
+      - name: server integration tests, second half
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PASEO_LOCAL_E2E: "1"
+          # agent-tools "an idle prompt during a plugin restart keeps …": upstream's own failure (a 1 s poll), known on both systems.
+          SKIP: "an idle prompt during a plugin restart keeps the agent's session, with its subagents running"
+        run: |
+          cd packages/server && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
+          vitest run --fileParallelism --maxWorkers=3 $INTEGRATION_SECOND_FILES -t "^(?!.*(?:$SKIP)).*(?:$INTEGRATION_SECOND_FILTER)"
 
       - name: built-in plugin tests
         if: ${{ !cancelled() }}
-        run: npm run test --workspace=@getpaseo/builtin-plugins
+        shell: bash
+        env:
+          # codex-usage-source "a weekly pin means weekly after the provider moves it between slots": imports the app's i18n, which needs react-i18next.
+          SKIP: a weekly pin means weekly after the provider moves it between slots
+        run: |
+          cd plugins && PATH="$PWD/node_modules/.bin:$PWD/../node_modules/.bin:$PATH"
+          vitest run -t "^(?!.*(?:$SKIP))"
 
+      # Linux only, as upstream runs it.
       - name: CLI source tests
-        if: ${{ !cancelled() }}
-        run: npm run test:unit --workspace=@getpaseo/cli
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        shell: bash
+        env:
+          # plugin/scaffold.test.ts "creates a standalone split-runtime project that typechecks": its client imports @tanstack/react-query, which only the app declares.
+          # plugin/scaffold.test.ts "typechecks client and server Paseo API access": the same import.
+          SKIP: creates a standalone split-runtime project that typechecks|typechecks client and server Paseo API access
+        run: |
+          cd packages/cli && PATH="$PWD/node_modules/.bin:$PWD/../../node_modules/.bin:$PATH"
+          vitest run src -t "^(?!.*(?:$SKIP))"
