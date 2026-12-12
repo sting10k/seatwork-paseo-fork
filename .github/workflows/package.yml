@@ -1,0 +1,184 @@
+name: package
+
+# By hand only: packs the seven daemon packages of a seatwork-0xx branch as npm tarballs and attaches them to a GitHub Release.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch to pack"
+        required: true
+        default: seatwork-021
+        type: string
+      version:
+        description: "Version of the seven packages, <upstream>-sw.<n>"
+        required: true
+        default: 0.21.1-sw.2
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  # As daemon.yml: no CUDA provider, and onnxruntime-node's postinstall download makes npm ci flaky.
+  ONNXRUNTIME_NODE_INSTALL: skip
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+  # Upstream's publish list (scripts/publish-release-packages.mjs, PUBLISH_WORKSPACES).
+  PACKAGES: "@getpaseo/highlight @getpaseo/relay @getpaseo/protocol @getpaseo/client @getpaseo/plugin @getpaseo/server @getpaseo/cli"
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install the daemon packages
+        run: npm ci --include-workspace-root -w packages/protocol -w packages/relay -w packages/client -w packages/highlight -w packages/plugin -w packages/server -w packages/cli
+
+      # Upstream's --prepare-canary takes only a canary.* suffix; this does its rewrite for <upstream>-sw.<n>, before the build that bakes the CLI's version.
+      - name: Set the version and the pins between the seven
+        shell: node {0}
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          const fs = require("node:fs");
+          const { VERSION, PACKAGES } = process.env;
+          const names = PACKAGES.split(" ");
+          const base = JSON.parse(fs.readFileSync("packages/server/package.json", "utf8")).version;
+          if (!/^\d+\.\d+\.\d+-sw\.\d+$/.test(VERSION) || VERSION.split("-")[0] !== base) {
+            console.error(`version ${VERSION} is not ${base}-sw.<n>`);
+            process.exit(1);
+          }
+          const dirs = JSON.parse(fs.readFileSync("package.json", "utf8")).workspaces;
+          let stamped = 0;
+          for (const dir of dirs) {
+            const file = `${dir}/package.json`;
+            const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+            if (!names.includes(pkg.name)) continue;
+            pkg.version = VERSION;
+            for (const section of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
+              for (const name of Object.keys(pkg[section] ?? {})) if (names.includes(name)) pkg[section][name] = VERSION;
+            }
+            fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+            stamped += 1;
+            console.log(`${pkg.name} ${VERSION} (${file})`);
+          }
+          if (stamped !== names.length) {
+            console.error(`stamped ${stamped} of ${names.length} packages`);
+            process.exit(1);
+          }
+
+      - name: Build the daemon
+        run: npm run build:server
+
+      - name: Refuse a build without S1-S12 or with another version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node --input-type=module -e "
+            const m = await import('./packages/server/dist/server/server/plugins/seams.js');
+            console.log('seams: ' + m.PLUGIN_SEAMS.join(' '));
+            const missing = Array.from({ length: 12 }, (_, i) => 'S' + (i + 1)).filter((id) => !m.PLUGIN_SEAMS.includes(id));
+            if (missing.length) { console.error('missing seams: ' + missing.join(' ')); process.exit(1); }
+          "
+          cli="$(node packages/cli/bin/paseo --version)"
+          echo "paseo --version: $cli"
+          test "$cli" = "$VERSION"
+
+      # --ignore-scripts: each prepack rebuilds what the step above built, and the server's builds the web UI from the app, which this install leaves out.
+      - name: Pack the seven
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          out="$RUNNER_TEMP/tarballs"
+          mkdir -p "$out"
+          args=()
+          for name in $PACKAGES; do args+=(--workspace="$name"); done
+          npm pack --ignore-scripts --pack-destination "$out" "${args[@]}"
+          cd "$out"
+          for name in $PACKAGES; do
+            file="$(echo "${name#@}" | tr / -)-$VERSION.tgz"
+            tar -xOzf "$file" package/package.json | node -e "
+              const pkg = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+              const names = process.env.PACKAGES.split(' ');
+              const pins = ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((s) => Object.entries(pkg[s] ?? {})).filter(([n]) => names.includes(n));
+              const wrong = pins.filter(([, v]) => v !== process.env.VERSION);
+              console.log(pkg.name + ' ' + pkg.version + ' pins: ' + (pins.map(([n, v]) => n + '@' + v).join(' ') || 'none'));
+              if (pkg.version !== process.env.VERSION || wrong.length) process.exit(1);
+            "
+          done
+          sha256sum *.tgz > SHA256SUMS
+          cat SHA256SUMS
+          ls -l
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tarballs
+          path: ${{ runner.temp }}/tarballs
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The one job that writes: it makes the release and its tag.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tarballs
+          path: tarballs
+
+      - name: Make the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REF: ${{ inputs.ref }}
+          SHA: ${{ needs.pack.outputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          cd tarballs
+          sha256sum -c SHA256SUMS
+          files=(*.tgz SHA256SUMS)
+          test "${#files[@]}" = 8
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "An unofficial build of Paseo's daemon: its seven npm packages from \`$REF\` at commit $SHA, with the seams listed in [SEATWORK.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$SHA/SEATWORK.md). It is not published to npm, and it is not a release of Paseo."
+            echo
+            echo "Built by run $run_url."
+            echo
+            echo "Install: download the eight files into one folder, then"
+            echo
+            echo '```'
+            echo "sha256sum -c SHA256SUMS"
+            echo "npm install --omit=dev $(printf './%s ' *.tgz)"
+            echo '```'
+            echo
+            echo "The seven tarballs go in one \`npm install\`: they pin each other at $VERSION, which the npm registry does not hold."
+          } > ../notes.md
+          cat ../notes.md
+          gh release create "daemon-$VERSION" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "daemon $VERSION" --notes-file ../notes.md --prerelease
