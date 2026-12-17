@@ -78,7 +78,7 @@ test("a plugin's deliveries are the plugin's prompts in its turn results, and a 
   const providerPrompts: string[] = [];
   const daemon = await createTestPaseoDaemon({
     paseoHomeRoot: path.join(root, "daemon"),
-    staticDir: path.join(root, "static"),
+    workDir: path.join(root, "work"),
     cleanup: false,
     pluginsEnabled: true,
     plugins: { [PLUGIN_ID]: { source: "directory", path: plugin, enabled: true } },

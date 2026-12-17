@@ -436,7 +436,7 @@ async function startRoom(prefix: string, script: Script = {}) {
   const provider = new FakeCodexClient(script);
   const daemon: TestPaseoDaemon = await createTestPaseoDaemon({
     paseoHomeRoot: path.join(root, "daemon"),
-    staticDir: path.join(root, "static"),
+    workDir: path.join(root, "work"),
     cleanup: false,
     pluginsEnabled: true,
     plugins: { [PLUGIN_ID]: { source: "directory", path: plugin, enabled: true } },

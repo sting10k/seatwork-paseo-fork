@@ -551,7 +551,7 @@ async function startRoom<Provider extends AgentClient = BackgroundClient>(
   await mkdir(workspace, { recursive: true });
   const daemon = await createTestPaseoDaemon({
     paseoHomeRoot: path.join(root, "daemon"),
-    staticDir: path.join(root, "static"),
+    workDir: path.join(root, "work"),
     cleanup: false,
     pluginsEnabled: true,
     plugins: { [PLUGIN_ID]: { source: "directory", path: plugin, enabled: true } },

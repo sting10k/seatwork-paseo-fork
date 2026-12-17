@@ -73,7 +73,7 @@ async function startDaemon(
   const scenario = { log: fixture.requests, loadSession: provider.loadSession };
   const daemon = await createTestPaseoDaemon({
     paseoHomeRoot: path.join(fixture.root, "daemon"),
-    staticDir: path.join(fixture.root, "static"),
+    workDir: path.join(fixture.root, "work"),
     cleanup,
     providerOverrides: {
       [PROVIDER_ID]: {
