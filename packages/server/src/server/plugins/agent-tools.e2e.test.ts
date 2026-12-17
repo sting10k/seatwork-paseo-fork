@@ -6,6 +6,7 @@ import path from "node:path";
 import { expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   Client as StandardMcpClient,
   StreamableHTTPClientTransport as StandardMcpHttpTransport,
@@ -18,6 +19,9 @@ import {
 } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { ownerRequest } from "../test-utils/owner-request.js";
+import { createTestLogger } from "../../test-utils/test-logger.js";
+import { ClaudeAgentClient } from "../agent/providers/claude/agent.js";
+import type { ClaudeQueryFactory, ClaudeQueryInput } from "../agent/providers/claude/query.js";
 import { importSessionFromPersistence } from "../agent/provider-session-import.js";
 import { buildProviderRegistry } from "../agent/provider-registry.js";
 import { BuiltinPluginLoader } from "./builtin/index.js";
@@ -542,6 +546,121 @@ export default function contribute`,
     expect(tools.find((tool) => tool.name === "plugin_echo")?._meta).toBeUndefined();
   } finally {
     await h.close();
+  }
+}, 60_000);
+
+test("S7: a Claude agent's in-process Paseo server, launched with a plugin's tools, lists the one marked alwaysLoad for eager loading and not the other", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "paseo-agent-tools-claude-"));
+  const launches: ClaudeQueryInput[] = [];
+  let endQuery!: () => void;
+  const queryEnded = new Promise<void>((resolve) => {
+    endQuery = resolve;
+  });
+  // Stands in for the Agent SDK's query: it records the options Claude Code would be launched with.
+  const queryFactory = ((input: ClaudeQueryInput) => {
+    launches.push(input);
+    return {
+      close: () => endQuery(),
+      return: async () => {
+        endQuery();
+        return { done: true, value: undefined };
+      },
+      applyFlagSettings: async () => undefined,
+      setModel: async () => undefined,
+      getContextUsage: async () => undefined,
+      [Symbol.asyncIterator]: () => ({
+        next: async () => {
+          await queryEnded;
+          return { done: true, value: undefined };
+        },
+      }),
+    };
+  }) as unknown as ClaudeQueryFactory;
+  const claude = new ClaudeAgentClient({
+    logger: createTestLogger(),
+    queryFactory,
+    resolveBinary: async () => "/test/claude/bin",
+    resolveVersion: async () => "2.1.300",
+  });
+  // Availability and the catalog come from the fake, so nothing looks for or starts a Claude binary.
+  const fake = createTestAgentClient("claude");
+  const provider: AgentClient = {
+    provider: "claude",
+    capabilities: claude.capabilities,
+    createSession: (config, context, options) => claude.createSession(config, context, options),
+    resumeSession: (handle, config, context, options) =>
+      claude.resumeSession(handle, config, context, options),
+    isAvailable: () => fake.isAvailable(),
+    fetchCatalog: (options) => fake.fetchCatalog(options),
+  };
+  const daemon = await createTestPaseoDaemon({
+    daemonVersion: "0.14.0-beta.1",
+    agentClients: { claude: provider },
+    mcpEnabled: true,
+  });
+  const client = new DaemonClient({
+    url: `ws://127.0.0.1:${daemon.port}/ws`,
+    appVersion: "0.14.0-beta.1",
+  });
+  const mcp = new Client({ name: "claude-sdk-stand-in", version: "1" });
+  try {
+    await client.connect();
+    await client.fetchAgents({ subscribe: {} });
+    await client.patchDaemonConfig({ pluginsEnabled: true });
+    const pluginDirectory = path.join(directory, "tools-test");
+    await mkdir(pluginDirectory);
+    await writeFile(
+      path.join(pluginDirectory, "paseo-plugin.json"),
+      JSON.stringify({ id: "tools-test", requirements: { paseo: ">=0.14.0-beta.1" } }),
+    );
+    await writeFile(
+      path.join(pluginDirectory, "index.server.ts"),
+      `
+import { z } from "zod";
+import { defineAgentTool } from "@getpaseo/plugin/server";
+const eager = defineAgentTool({
+  name: "eager_echo", description: "Loaded up front", alwaysLoad: true,
+  input: z.object({}), async execute() { return { text: "eager" }; },
+});
+const plain = defineAgentTool({
+  name: "plain_echo", description: "Deferred",
+  input: z.object({}), async execute() { return { text: "plain" }; },
+});
+export default function contribute(server) {
+  server.addHook("agent.open.before", async ({ request }) => ({ ...request, tools: [...request.tools, eager, plain] }));
+  return () => {};
+}
+`,
+    );
+    await client.installDirectoryPlugin(pluginDirectory);
+    const agent = await daemon.daemon.agentManager.createAgent(
+      { provider: "claude", cwd: directory },
+      undefined,
+      { workspaceId: undefined },
+    );
+    await client.sendMessage(agent.id, "go");
+    await expect.poll(() => launches.length).toBe(1);
+    const paseo = (
+      launches[0]!.options.mcpServers as Record<string, { type: string; instance?: unknown }>
+    ).paseo;
+    expect(paseo?.type).toBe("sdk");
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await (paseo!.instance as { connect(transport: unknown): Promise<void> }).connect(
+      serverTransport,
+    );
+    await mcp.connect(clientTransport);
+    const { tools } = await mcp.listTools();
+    expect(tools.find((tool) => tool.name === "eager_echo")?._meta).toEqual({
+      "anthropic/alwaysLoad": true,
+    });
+    expect(tools.find((tool) => tool.name === "plain_echo")).toBeDefined();
+    expect(tools.find((tool) => tool.name === "plain_echo")?._meta).toBeUndefined();
+  } finally {
+    endQuery();
+    await mcp.close();
+    await client.close();
+    await daemon.close();
+    await rm(directory, { recursive: true, force: true });
   }
 }, 60_000);
 
@@ -2425,34 +2544,39 @@ export default function contribute(server) {
 /** The protocol eras the agent endpoint serves: 2026-07-28 by its per-request envelope, a 2025 version statelessly. */
 const ENDPOINT_ERAS: readonly VersionNegotiationMode[] = [{ pin: "2026-07-28" }, "legacy"];
 
-/** A client of the newer MCP library on the agent endpoint, at `mode`'s era, sending `bearer` and naming `callerAgentId`. */
+/** A client of the newer MCP library on the agent endpoint, at `mode`'s era, sending `bearer` (or, given `ownerEndpoint`, as the daemon's owner over it) and naming `callerAgentId`. */
 async function eraClient(
   port: number,
   mode: VersionNegotiationMode,
-  { bearer, callerAgentId }: { bearer: string | null; callerAgentId?: string },
+  {
+    bearer,
+    ownerEndpoint,
+    callerAgentId,
+  }: { bearer: string | null; ownerEndpoint?: string; callerAgentId?: string },
 ) {
-  const url = new URL("/mcp/agents", `http://127.0.0.1:${port}`);
+  const url = new URL("/_internal/mcp/agents", `http://127.0.0.1:${port}`);
   if (callerAgentId) url.searchParams.set("callerAgentId", callerAgentId);
   const client = new StandardMcpClient(
     { name: "agent-endpoint-test", version: "1" },
     { versionNegotiation: { mode } },
   );
   const headers: Record<string, string> = bearer ? { Authorization: `Bearer ${bearer}` } : {};
-  await client.connect(new StandardMcpHttpTransport(url, { requestInit: { headers } }));
+  const requestInit = ownerEndpoint ? { ...ownerRequest(ownerEndpoint), headers } : { headers };
+  await client.connect(new StandardMcpHttpTransport(url, { requestInit }));
   expect(client.getNegotiatedProtocolVersion()).toMatch(
     mode === "legacy" ? /^2025-/ : /^2026-07-28$/,
   );
   return client;
 }
 
-/** How `caller` reaches the agent endpoint: an agent by its own token, anyone else by the daemon's local credential, naming `caller`. */
+/** How `caller` reaches the agent endpoint: an agent by its own token, anyone else as the daemon's owner over its owner endpoint, naming `caller`. */
 function credentialOf(
   daemon: Awaited<ReturnType<typeof createTestPaseoDaemon>>,
   caller: string | undefined,
 ) {
   const agentToken = caller ? daemon.daemon.agentManager.getAgentMcpToken(caller) : null;
   if (agentToken) return { bearer: agentToken };
-  return { bearer: readLocalCredential(daemon.paseoHome), callerAgentId: caller };
+  return { bearer: null, ownerEndpoint: daemon.ownerEndpoint!, callerAgentId: caller };
 }
 
 test("S7: a 2026-07-28 client and a 2025 client of the agent endpoint both get alwaysLoad's meta", async () => {
