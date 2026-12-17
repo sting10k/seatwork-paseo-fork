@@ -36,7 +36,7 @@ async function writePlugin(directory: string, source: string): Promise<void> {
   await writeFile(path.join(directory, "index.server.ts"), source);
 }
 
-/** A plugin that lets only a Lead create seats, reports the finish of "Quiet" ones itself, has "Blind" ones read their creator by id alone and keeps one env key a "Seat" seat opens with. */
+/** A plugin that lets only a Lead create seats and keeps one env key a "Seat" seat opens with. */
 async function writeSeatsPlugin(directory: string): Promise<void> {
   await writePlugin(
     directory,
@@ -45,13 +45,11 @@ async function writeSeatsPlugin(directory: string): Promise<void> {
 export default function contribute(server: PluginServerContext) {
   const leads = new Set<string>();
   server.before("agent.create", ({ request }) => {
-    const { agentId, parentAgentId, labels, notifyOnFinish } = request;
-    console.log(JSON.stringify({ hook: "create", title: request.config.title, agentId, parentAgentId, labels, notifyOnFinish }));
+    const { agentId, parentAgentId, labels } = request;
+    console.log(JSON.stringify({ hook: "create", title: request.config.title, agentId, parentAgentId, labels }));
     const title = request.config.title ?? "";
     if (title === "Lead") leads.add(agentId);
     if (parentAgentId && !leads.has(parentAgentId)) throw new Error("only a lead creates seats");
-    if (title.startsWith("Quiet")) return { ...request, notifyOnFinish: false, finishReportedBy: "Seats" };
-    if (title.startsWith("Blind")) return { ...request, promptSource: "id" };
     if (title === "Seat") return { ...request, env: { ...request.env, SEAT_ROLE: "lead" } };
     return request;
   });
@@ -173,7 +171,7 @@ async function agentTools(daemon: { port: number; paseoHome: string }, callerAge
   };
 }
 
-test("an agent-created seat's create hook reads its id, parent and labels, and can take over its finish notice", async () => {
+test("an agent-created seat's create hook reads its id, parent and labels", async () => {
   const room = await startDaemon({ pluginDirectory: await seatsPlugin() });
   try {
     const parent = await room.client.createAgent({
@@ -184,78 +182,28 @@ test("an agent-created seat's create hook reads its id, parent and labels, and c
     });
     const tools = await agentTools(room.daemon, parent.id);
     try {
-      const quiet = await tools.createAgent("Quiet peer", {
+      const peer = await tools.createAgent("Peer seat", {
         labels: { spec: "review" },
       });
-      const quietId = String(quiet.structuredContent?.agentId);
-      // The creator learns who reports the quiet peer's finish and is not sent to poll for it.
-      expect(quiet.structuredContent?.guidance).toEqual(expect.stringContaining("Seats"));
-      expect(quiet.structuredContent?.guidance).not.toMatch(/get_agent_status|get_agent_activity/);
-
+      const peerId = String(peer.structuredContent?.agentId);
       await expect
         .poll(() => room.hookLog("create"), { timeout: 10_000 })
         .toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              title: "Quiet peer",
-              agentId: quietId,
+              title: "Peer seat",
+              agentId: peerId,
               parentAgentId: parent.id,
               labels: expect.objectContaining({
                 spec: "review",
                 [PARENT_AGENT_ID_LABEL]: parent.id,
               }),
-              notifyOnFinish: true,
             }),
           ]),
         );
-      // The quiet peer finishes first: a notice of it would come no later than the loud peer's.
-      await expect
-        .poll(() => room.daemon.daemon.agentManager.getAgent(quietId)?.lifecycle)
-        .toBe("idle");
-      const loud = await tools.createAgent("Loud peer");
-      const loudId = String(loud.structuredContent?.agentId);
-      const notices = () =>
-        room.prompts.filter((prompt) => prompt.includes('kind="agent-notification"'));
-      await expect
-        .poll(notices, { timeout: 15_000 })
-        .toEqual(expect.arrayContaining([expect.stringContaining(loudId)]));
-      expect(notices().filter((prompt) => prompt.includes(quietId))).toEqual([]);
     } finally {
       await tools.close();
     }
-  } finally {
-    await room.close();
-  }
-}, 60_000);
-
-test("a create hook may have an agent-created seat's first prompt name its creator by id alone, without its title", async () => {
-  const room = await startDaemon({ pluginDirectory: await seatsPlugin() });
-  try {
-    const parent = await room.client.createAgent({
-      provider: "claude",
-      cwd: room.daemon.workDir,
-      title: "Lead",
-      modeId: "bypassPermissions",
-    });
-    const tools = await agentTools(room.daemon, parent.id);
-    try {
-      expect((await tools.createAgent("Blind peer")).isError).toBeFalsy();
-      expect((await tools.createAgent("Named peer")).isError).toBeFalsy();
-    } finally {
-      await tools.close();
-    }
-    const first = (title: string) =>
-      room.prompts.find((prompt) => prompt.includes(`Work as ${title}`));
-    await expect
-      .poll(() => Boolean(first("Blind peer") && first("Named peer")), {
-        timeout: 15_000,
-      })
-      .toBe(true);
-    // The sender is named in the marker that ends the prompt.
-    const marker = (prompt: string | undefined) => prompt?.split("\n").at(-1) ?? "";
-    expect(marker(first("Named peer"))).toContain('source-agent-title="Lead"');
-    expect(marker(first("Blind peer"))).toContain(`source-agent-id="${parent.id}"`);
-    expect(first("Blind peer")).not.toContain("Lead");
   } finally {
     await room.close();
   }

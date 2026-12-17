@@ -130,9 +130,6 @@ const beforeSchemas = {
       agentId: z.string().optional(),
       parentAgentId: z.string().nullable().optional(),
       labels: z.record(z.string(), z.string()).optional(),
-      notifyOnFinish: z.boolean().optional(),
-      finishReportedBy: z.string().min(1).max(64).optional(),
-      promptSource: z.enum(["full", "id"]).optional(),
       // A plugin built before the field may omit it from its result; it can't change it.
       workspaceId: z.string().nullable().optional(),
     })
@@ -404,16 +401,10 @@ type CreateRequest = z.infer<(typeof beforeSchemas)["agent.create.before"]>;
 
 /** What a create hook may set and left out keeps what the hook was handed; the ids and labels it may only read. */
 function settleCreateResult(previous: CreateRequest, next: CreateRequest) {
-  const notifyOnFinish = next.notifyOnFinish ?? previous.notifyOnFinish;
-  const finishReportedBy = next.finishReportedBy ?? previous.finishReportedBy;
-  const promptSource = next.promptSource ?? previous.promptSource;
   return {
     ...(previous.agentId !== undefined ? { agentId: previous.agentId } : {}),
     ...(previous.parentAgentId !== undefined ? { parentAgentId: previous.parentAgentId } : {}),
     ...(previous.labels !== undefined ? { labels: previous.labels } : {}),
-    ...(notifyOnFinish !== undefined ? { notifyOnFinish } : {}),
-    ...(finishReportedBy !== undefined ? { finishReportedBy } : {}),
-    ...(promptSource !== undefined ? { promptSource } : {}),
     metadata: next.metadata ?? previous.metadata,
     workspaceId: previous.workspaceId ?? null,
   };

@@ -186,7 +186,6 @@ import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { buildSessionConfig, extractAttention } from "../persistence-hooks.js";
 import { AgentRunningError, type AgentReloadOptions } from "./agent-reload.js";
-import type { PromptSourceNaming } from "./create-agent/prompt-source.js";
 
 const RELOAD_SESSION_CLOSE_TIMEOUT_MS = 3_000;
 const INTERRUPT_SESSION_TIMEOUT_MS = 30_000;
@@ -598,12 +597,6 @@ export interface CreateAgentOptions {
   owner?: AgentOwner;
   /** Background agents stay out of discovery, tabs, tracks and attention. Fixed at creation. */
   background?: boolean;
-  /** Whether the creating agent hears when this one finishes; an agent.create hook may change it. */
-  notifyOnFinish?: boolean;
-  /** Receives the notifyOnFinish the agent.create hooks settled on, and who reports the finish instead. */
-  onNotifyOnFinish?: (notifyOnFinish: boolean, finishReportedBy: string | null) => void;
-  /** Receives how the agent.create hooks settled the first prompt's naming of the creator. */
-  onPromptSource?: (promptSource: PromptSourceNaming) => void;
 }
 
 export interface AgentManagerOptions {
@@ -2602,11 +2595,7 @@ export class AgentManager {
         }),
         internal: config.internal,
       },
-      options: (() => {
-        options.onNotifyOnFinish?.(request.notifyOnFinish, request.finishReportedBy ?? null);
-        options.onPromptSource?.(request.promptSource ?? "full");
-        return { ...options, env: request.env, metadata: request.metadata ?? options.metadata };
-      })(),
+      options: { ...options, env: request.env, metadata: request.metadata ?? options.metadata },
     };
   }
 

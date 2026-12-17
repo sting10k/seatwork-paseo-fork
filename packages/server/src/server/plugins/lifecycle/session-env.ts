@@ -9,7 +9,6 @@ interface AgentCreateInput {
   env?: Record<string, string>;
   labels?: Record<string, string>;
   metadata: Record<string, JsonValue>;
-  notifyOnFinish?: boolean;
   workspaceId?: string | null;
 }
 
@@ -25,7 +24,6 @@ export function describeAgentCreate(
     config: input.config,
     env: input.env,
     metadata: input.metadata,
-    notifyOnFinish: input.notifyOnFinish ?? false,
     workspaceId: input.workspaceId ?? null,
   };
 }

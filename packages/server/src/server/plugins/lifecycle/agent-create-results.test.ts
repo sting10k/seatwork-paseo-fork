@@ -15,7 +15,6 @@ const CREATE: PluginHookRequests["agent.create.before"] = {
   config: { provider: "codex", cwd: "/project" },
   env: {},
   metadata: {},
-  notifyOnFinish: true,
   workspaceId: null,
 };
 
@@ -40,14 +39,11 @@ test("a create hook may return the whole request with its changes, or leave out 
   const hooks = new PluginHookHandlers(() => {});
   hooks.addHook("agent.create.before", async ({ request }) => ({
     ...request,
-    notifyOnFinish: false,
-    finishReportedBy: "Seats",
+    metadata: { spec: "review" },
   }));
   hooks.addHook("agent.create.before", async ({ request }) => ({
     config: request.config,
-    env: request.env,
-    finishReportedBy: request.finishReportedBy,
-    promptSource: "id" as const,
+    env: { ...request.env, SEAT_ROLE: "peer" },
   }));
   const seen: unknown[] = [];
   hooks.addHook("agent.create.before", async ({ request }) => {
@@ -58,9 +54,8 @@ test("a create hook may return the whole request with its changes, or leave out 
     agentId: CREATE.agentId,
     parentAgentId: CREATE.parentAgentId,
     labels: CREATE.labels,
-    notifyOnFinish: false,
-    finishReportedBy: "Seats",
-    promptSource: "id",
+    env: { SEAT_ROLE: "peer" },
+    metadata: { spec: "review" },
   };
   expect(seen).toEqual([expect.objectContaining(settled)]);
   expect(result).toMatchObject(settled);
@@ -68,12 +63,7 @@ test("a create hook may return the whole request with its changes, or leave out 
 
 test("a create hook that leaves out a field an earlier hook set keeps what that hook set", async () => {
   const hooks = new PluginHookHandlers(() => {});
-  const set = {
-    notifyOnFinish: false,
-    finishReportedBy: "Seats",
-    promptSource: "id" as const,
-    metadata: { spec: "review" },
-  };
+  const set = { metadata: { spec: "review" } };
   hooks.addHook("agent.create.before", async ({ request }) => ({ ...request, ...set }));
   hooks.addHook("agent.create.before", async ({ request }) => ({ config: request.config }));
   const result = await hooks.invoke("operation", "agent.create.before", CREATE, paseo);

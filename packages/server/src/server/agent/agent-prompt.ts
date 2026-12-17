@@ -13,7 +13,6 @@ import type { AgentManager, AgentPromptSubmissionOptions, ManagedAgent } from ".
 import { ForegroundPromptStart } from "./agent-run-state.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { ensureAgentLoaded } from "./agent-loading.js";
-import { namedCreator, type PromptSourceNaming } from "./create-agent/prompt-source.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
 
 export type AgentUnarchiveController = Pick<AgentManager, "notifyAgentState" | "unarchiveSnapshot">;
@@ -404,8 +403,6 @@ export interface StartCreatedAgentInitialPromptParams {
   prompt: AgentPromptInput | null;
   uploadedImages?: readonly UploadedImage[];
   source?: AgentPromptSource;
-  /** How the prompt names `source`; the hooks of an agent's create settle it. */
-  promptSource?: PromptSourceNaming;
   runOptions?: AgentRunOptions;
   logger: Logger;
 }
@@ -617,9 +614,7 @@ export async function startCreatedAgentInitialPrompt(
 
   const delivery = prepareAgentMessage(
     params.prompt,
-    await namedCreator(params.source, params.promptSource ?? "full", (source) =>
-      resolvePromptSource(source, params.agentManager, params.agentStorage),
-    ),
+    await resolvePromptSource(params.source, params.agentManager, params.agentStorage),
     params.runOptions?.clientMessageId,
   );
   const dispatchResult = await startAgentRun(

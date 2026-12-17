@@ -187,23 +187,6 @@ export interface PluginAgentCreateRequest {
   metadata?: Record<string, JsonValue>;
   /** The workspace the agent is created in, which `config.cwd` alone does not identify. */
   readonly workspaceId: string | null;
-  /**
-   * Whether the agent that creates this one is told when it finishes, errors or needs
-   * permission. False when no agent creates it; a hook may turn it off or on.
-   */
-  notifyOnFinish: boolean;
-  /**
-   * Who tells the creating agent when this one finishes, set by a hook that turns
-   * `notifyOnFinish` off to report it itself: a short display name (1 to 64 characters) that
-   * `create_agent`'s reply names in place of sending the creator to poll.
-   */
-  finishReportedBy?: string;
-  /**
-   * How the new agent's first prompt names the agent that creates it: `"full"` (the default)
-   * gives its id and title, `"id"` its id alone, for a plugin whose agents should not read
-   * their creator's title. A create no agent made has no creator to name.
-   */
-  promptSource?: "full" | "id";
 }
 
 /** Why the daemon cut a turn it was running. */
@@ -322,12 +305,11 @@ type PluginHookRequestResults = Omit<
   // Read-only fields added after the first SDK stay optional in a result; omitted means unchanged.
   "agent.create.before": Omit<
     PluginAgentCreateRequest,
-    "agentId" | "parentAgentId" | "labels" | "notifyOnFinish" | "workspaceId"
+    "agentId" | "parentAgentId" | "labels" | "workspaceId"
   > & {
     readonly agentId?: string;
     readonly parentAgentId?: string | null;
     readonly labels?: Readonly<Record<string, string>>;
-    notifyOnFinish?: boolean;
     readonly workspaceId?: string | null;
   };
   "agent.open.before": Omit<

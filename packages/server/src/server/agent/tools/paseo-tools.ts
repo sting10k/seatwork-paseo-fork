@@ -342,14 +342,6 @@ async function isExistingDirectory(path: string): Promise<boolean> {
   }
 }
 
-/** A creator Paseo does not notify is told who reports the finish, when a create hook named one, or how to observe it. */
-function unnotifiedCreateGuidance(finishReportedBy: string | null): string {
-  if (finishReportedBy) {
-    return `${finishReportedBy} will tell you when the created agent finishes. Do not poll for status; continue with other work until then.`;
-  }
-  return "Creation acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs.";
-}
-
 function isMissingPathError(error: unknown): boolean {
   if (typeof error !== "object" || error === null || !("code" in error)) return false;
   return error.code === "ENOENT" || error.code === "ENOTDIR";
@@ -2078,7 +2070,7 @@ function createToolCatalog(
       const selectedProvider = resolveRequiredProviderModel(parsedArgs.provider).provider;
       const createConfig = resolveCreateAgentConfig(selectedProvider, settings.systemPrompt);
       callerPolicy.assertMutableLabels(parsedArgs.labels);
-      const created = await createAgentCommand(
+      const { snapshot, initialPromptStarted } = await createAgentCommand(
         {
           agentManager,
           agentStorage,
@@ -2119,15 +2111,12 @@ function createToolCatalog(
         },
       );
 
-      const { snapshot, initialPromptStarted } = created;
       // Return immediately for async creation.
       const currentSnapshot = agentManager.getAgent(snapshot.id) ?? snapshot;
       const guidance =
-        callerAgentId && created.notifyOnFinish && initialPromptStarted
+        callerAgentId && notifyOnFinish && initialPromptStarted
           ? "You will get notified when the created agent finishes, errors, or needs permission. Do not poll for status; continue with other work until the notification arrives."
-          : unnotifiedCreateGuidance(
-              callerAgentId && initialPromptStarted ? created.finishReportedBy : null,
-            );
+          : "Creation acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs.";
       const response = {
         content: [],
         structuredContent: ensureValidJson({

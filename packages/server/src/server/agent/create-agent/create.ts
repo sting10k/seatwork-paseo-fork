@@ -26,7 +26,6 @@ import {
   inheritWorkspaceBackground,
   resolveCreateAgentIntent,
 } from "./intent.js";
-import type { PromptSourceNaming } from "./prompt-source.js";
 import type { ProviderOptions, UploadedImage } from "@getpaseo/protocol/agent-types";
 import { foldFeatureValues, type LegacyFeatureValues } from "../option-controls.js";
 
@@ -129,10 +128,6 @@ export interface CreateAgentCommandResult {
   liveSnapshot: ManagedAgent;
   initialPromptStarted: boolean;
   initialPromptError: unknown | null;
-  /** The creating agent is told when this one finishes, as asked or as a create hook settled. */
-  notifyOnFinish: boolean;
-  /** Who reports the finish when a create hook took the notice over; null when none did. */
-  finishReportedBy: string | null;
   createdWorktree?: CreatePaseoWorktreeWorkflowResult;
 }
 
@@ -177,32 +172,6 @@ interface ResolvedCreateAgent {
   createdWorktree?: CreatePaseoWorktreeWorkflowResult;
 }
 
-/** Only an agent creating another can be told when it finishes, so only then may a hook settle it. */
-function finishNotice(input: CreateAgentCommandInput): {
-  notifyOnFinish: boolean;
-  finishReportedBy: string | null;
-  onNotifyOnFinish: (value: boolean, reportedBy: string | null) => void;
-} | null {
-  if (input.kind !== "mcp" || !input.callerAgentId) return null;
-  const notice = {
-    notifyOnFinish: input.notifyOnFinish,
-    finishReportedBy: null as string | null,
-    onNotifyOnFinish: (value: boolean, reportedBy: string | null) => {
-      notice.notifyOnFinish = value;
-      notice.finishReportedBy = reportedBy;
-    },
-  };
-  return notice;
-}
-
-/** What the hooks settled about the finish notice; nothing for a create no agent made. */
-function settledNotice(notice: ReturnType<typeof finishNotice>) {
-  return {
-    notifyOnFinish: notice?.notifyOnFinish ?? false,
-    finishReportedBy: notice?.finishReportedBy ?? null,
-  };
-}
-
 export async function createAgentCommand(
   dependencies: CreateAgentCommandDependencies,
   input: CreateAgentCommandInput,
@@ -212,18 +181,11 @@ export async function createAgentCommand(
       ? await resolveSessionCreateAgent(dependencies, input)
       : await resolveMcpCreateAgent(dependencies, input);
 
-  const notice = finishNotice(input);
-  let promptSource: PromptSourceNaming = "full";
   const snapshot = await dependencies.agentManager.createAgent(
     resolved.config,
     input.kind === "session" ? input.agentId : undefined,
-    {
-      ...(notice ? { ...resolved.createOptions, ...notice } : resolved.createOptions),
-      // only a prompt from an agent names its creator
-      ...(resolved.source ? { onPromptSource: (value) => (promptSource = value) } : {}),
-    },
+    resolved.createOptions,
   );
-  const { notifyOnFinish, finishReportedBy } = settledNotice(notice);
 
   if (input.kind === "session") await input.onAgentReady?.(snapshot);
 
@@ -234,7 +196,10 @@ export async function createAgentCommand(
     input.onCreated?.({ agentId: snapshot.id, createdWorktree: resolved.createdWorktree ?? null });
   }
   const notification =
-    input.kind === "mcp" && notifyOnFinish && input.callerAgentId && resolved.prompt !== undefined
+    input.kind === "mcp" &&
+    input.notifyOnFinish &&
+    input.callerAgentId &&
+    resolved.prompt !== undefined
       ? await requireFinishSubscriptions(dependencies).register(
           {
             childAgentId: snapshot.id,
@@ -246,15 +211,12 @@ export async function createAgentCommand(
       : undefined;
 
   if (resolved.prompt !== undefined) {
-    const sendResult = await sendInitialPrompt(
-      dependencies,
-      resolved,
-      snapshot,
-      promptSource,
-    ).catch(async (error) => {
-      await notification?.reject();
-      throw error;
-    });
+    const sendResult = await sendInitialPrompt(dependencies, resolved, snapshot).catch(
+      async (error) => {
+        await notification?.reject();
+        throw error;
+      },
+    );
     notification?.accept();
     initialPromptStarted = sendResult.started;
     liveSnapshot = sendResult.liveSnapshot;
@@ -266,8 +228,6 @@ export async function createAgentCommand(
     liveSnapshot,
     initialPromptStarted,
     initialPromptError,
-    notifyOnFinish,
-    finishReportedBy,
     ...(resolved.createdWorktree ? { createdWorktree: resolved.createdWorktree } : {}),
   };
 }
@@ -503,7 +463,6 @@ async function sendInitialPrompt(
   dependencies: CreateAgentCommandDependencies,
   resolved: ResolvedCreateAgent,
   snapshot: ManagedAgent,
-  promptSource: PromptSourceNaming,
 ): Promise<{ started: boolean; liveSnapshot: ManagedAgent; error?: unknown }> {
   try {
     const prompt = resolved.prompt;
@@ -518,7 +477,6 @@ async function sendInitialPrompt(
       prompt,
       ...(resolved.uploadedImages ? { uploadedImages: resolved.uploadedImages } : {}),
       source: resolved.source,
-      promptSource,
       runOptions: resolved.runOptions,
       logger: resolved.promptLogger ?? dependencies.logger,
     });

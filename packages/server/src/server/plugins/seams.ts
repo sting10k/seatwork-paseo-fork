@@ -6,7 +6,7 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "S2", // agents.ref(id).reload({ systemPrompt })
   "S3", // agents.ref(id).deliver(text, { when: "idle" | "now", messageId })
   "S4", // server.paseo at contribute; agent update and delete, projects.remove, providers.listUsageReports
-  "S5", // agent.create.before sees agentId, parentAgentId, labels, notifyOnFinish (may set it, with finishReportedBy), and may set promptSource; agent.open.before persistEnv keeps named env across resume
+  "S5", // agent.create.before sees agentId, parentAgentId and labels; agent.open.before persistEnv keeps named env across resume
   "S6", // an agent stays running while its background work runs; agent.finish.after reports each finish once
   "S7", // agent tool alwaysLoad lists a tool eagerly, on Codex too; on Codex, preapproved runs it without an approval prompt
   "S8", // Codex provider options take features.goals
