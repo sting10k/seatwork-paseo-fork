@@ -636,8 +636,9 @@ Fork only (SEATWORK.md S7): `alwaysLoad: true` lists the tool on Paseo's MCP ser
 `_meta["anthropic/alwaysLoad"]`, so Claude Code loads it up front instead of deferring it behind its
 tool search. Codex chooses this per server only: when a session opens with a marked tool, Paseo has
 Codex list every tool of its MCP server directly instead of in code mode's deferred tools, Paseo's
-own included. The choice is taken when a session opens, as `preapproved`'s is. Other providers
-ignore it.
+own included. The choice is taken when a session opens, as `preapproved`'s is. Paseo serves the
+same mark to every agent it gives its tools: from a server in the agent's own process for Claude,
+OMP and OpenCode with its bridge, and at its MCP endpoint for the others.
 
 Fork only (SEATWORK.md S7): `preapproved: true` lets a Codex agent call the tool without an approval
 prompt: Paseo sets that tool's `approval_mode` to `approve` on its MCP server. Only the marked tool

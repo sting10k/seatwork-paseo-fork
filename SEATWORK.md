@@ -4,12 +4,12 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Every seam of this list is on branch `move/0216`, the stack moved onto upstream `v0.21.6`. Git
-says the rest:
-`git describe --tags --abbrev=0 --exclude='*-*' move/0216` prints the upstream tag it sits on;
-`git log --oneline --reverse <that tag>..move/0216` lists the stack, a commit or more per seam
+This stack is released from branch `seatwork-021`, the fork's branch for upstream's 0.21 releases.
+Git says the rest, in a checkout of the stack:
+`git describe --tags --abbrev=0 --exclude='*-*' HEAD` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..HEAD` lists the stack, a commit or more per seam
 beside the carried fixes and the test and document commits;
-`git describe --tags --abbrev=0 move/0216` names the newest tag on it, and
+`git describe --tags --abbrev=0 HEAD` names the newest tag on it, and
 `git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
@@ -122,11 +122,14 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   `127.0.0.1` that serves only `/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a
   loopback host.
   Which agents reach it is decided at each launch (`resolveSessionToolSupport` in
-  `agent/agent-manager.ts`): a provider whose client declares `supportsNativePaseoTools` (Claude;
-  OMP; OpenCode with its bridge) is handed the caller's tool catalog in the launch context and
-  serves Paseo's tools from a server in its own process, and gets no token; every other
-  provider (Codex and the ACP agents among them) reaches this endpoint with a token. An internal session, and one whose config names its own
-  `paseo` MCP server, gets neither.
+  `agent/agent-manager.ts`). Paseo's tools go to an agent only where they are wanted: the session
+  is not internal, its config names no `paseo` MCP server of its own, and Paseo's tools are on for
+  the daemon and the provider's tool policy, or voice is on. Then a provider whose client declares
+  `supportsNativePaseoTools` (Claude; OMP; OpenCode with its bridge) is handed the caller's tool
+  catalog in the launch context, by the daemon's catalog factory (`bootstrap.ts` sets it), and
+  serves Paseo's tools from a server in its own process, with no token; any other provider (Codex
+  and the ACP agents among them) reaches this endpoint with a token, where the daemon serves it.
+  An agent for which they are not wanted gets neither.
   The fork adds nothing; its proofs that a client of either version gets the same, and is refused
   the same without a credential, are in `plugins/agent-tools.e2e.test.ts`.
 - **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
@@ -254,9 +257,8 @@ only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
   `systemPrompt.snapshot: false`, and that conversation sends it at every later launch. So: a live
   reload with a changed prompt resumes with `snapshot: false` and the new prompt; a live reload with
   the same prompt keeps the record; a stored reload sends nothing and the next open does the same
-  by the same rule, as the record keeps its persistence. A conversation from before the move onto
-  `v0.21.6` has no receipt, and one already detached stays so: each sends `snapshot: false`
-  whatever the text.
+  by the same rule, as the record keeps its persistence. A conversation whose persistence holds no
+  receipt, and one already detached, sends `snapshot: false` at every launch, whatever the text.
 
 Wire: `agent.reload.request` → `agent.reload.response` (`AgentReloadRequestMessageSchema`,
 `AgentReloadResponseMessageSchema` in `packages/protocol/src/messages.ts`), permission
