@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 import type { AgentPromptInput, AgentSessionConfig } from "../agent/agent-sdk-types.js";
@@ -36,10 +36,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(rpc("reload"), ({ agentId, systemPrompt }) =>
     paseo.agents.ref(agentId).reload({ systemPrompt }).catch((error) => ({ refused: error.code })),
   );
-  server.handle(rpc("delete_agent"), async ({ agentId }) => {
-    await paseo.agents.ref(agentId).delete();
-    return null;
-  });
   server.handle(rpc("remove_project"), ({ projectId }) => paseo.projects.remove(projectId));
   // Two usage sources that count their fetches; a report's used share is its source's count.
   const fetches = { alpha: 0, beta: 0 };
@@ -246,69 +242,6 @@ test("S4: a plugin lists usage reports by report id, fetched again only when for
   expect(await invoke(client, "usage_reports", { agentId: "missing-agent" })).toEqual({
     error: expect.stringContaining("Unknown agent"),
   });
-}, 60_000);
-
-/** The files under the daemon's home whose name carries this id. */
-async function filesNaming(root: string, id: string): Promise<string[]> {
-  const entries = await readdir(root, { recursive: true });
-  return entries.filter((entry) => path.basename(entry).includes(id));
-}
-
-test("S4: a plugin deletes an archived agent and a running one, records and all, as paseo delete does", async () => {
-  const fixture = await createFixture();
-  let releaseHeld: () => void = () => undefined;
-  const held = new Promise<void>((resolve) => {
-    releaseHeld = resolve;
-  });
-  const { daemon, client } = await startDaemon(fixture, {
-    cleanup: true,
-    beforeTurnComplete: async (prompt) => {
-      if (promptText(prompt).includes("hold")) await held;
-    },
-  });
-  onTestFinished(async () => {
-    releaseHeld();
-    await client.close();
-    await daemon.close();
-  });
-  const create = async (title: string) =>
-    (
-      await client.createAgent({
-        config: { provider: "claude", model: "haiku", cwd: fixture.workspace },
-        title,
-      })
-    ).id;
-  const listed = async () =>
-    (await client.fetchAgentHistory({ page: { limit: 200 } })).entries.map(
-      (entry) => entry.agent.id,
-    );
-
-  const archived = await create("Archived seat");
-  await client.sendMessage(archived, "hello");
-  expect((await client.waitForFinish(archived, 30_000)).status).toBe("idle");
-  await client.archiveAgent(archived);
-  const running = await create("Running seat");
-  await client.sendMessage(running, "hold this turn");
-  await expect
-    .poll(async () => (await client.fetchAgent(running))?.agent.status, {
-      timeout: 10_000,
-    })
-    .toBe("running");
-  await daemon.daemon.agentStorage.flush();
-  for (const agentId of [archived, running]) {
-    expect(await listed()).toContain(agentId);
-    expect(await filesNaming(daemon.paseoHome, agentId)).not.toEqual([]);
-  }
-
-  for (const agentId of [archived, running]) {
-    await invoke(client, "delete_agent", { agentId });
-    expect(await listed()).not.toContain(agentId);
-    expect(await client.fetchAgent(agentId)).toBeNull();
-  }
-  await daemon.daemon.agentStorage.flush();
-  for (const agentId of [archived, running]) {
-    expect(await filesNaming(daemon.paseoHome, agentId)).toEqual([]);
-  }
 }, 60_000);
 
 test("S2: a plugin reloads an idle agent's system prompt, is refused mid-turn, and the prompt outlives a restart", async () => {

@@ -635,8 +635,6 @@ export interface PaseoAgentHandle {
    */
   commands(options?: PaseoAgentCommandsOptions): Promise<PaseoAgentCommandsResult>;
   archive(): Promise<{ archivedAt: string }>;
-  /** Removes the agent and its stored records, as `paseo delete` does; a running turn ends with it. */
-  delete(): Promise<void>;
   detach(): Promise<void>;
   subscribe(handler: (update: PaseoAgentUpdate) => void): () => void;
 }
@@ -1486,10 +1484,6 @@ function createAgentHandleFactory(
           current = { ...current, archivedAt: result.archivedAt };
         }
         return result;
-      },
-      delete: async () => {
-        await daemonClient.deleteAgent(id);
-        current = null;
       },
       detach: async () => {
         await daemonClient.detachAgent(id);
