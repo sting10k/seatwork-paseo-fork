@@ -303,7 +303,7 @@ async function startRoom(root: string, log: string) {
   await mkdir(workspace, { recursive: true });
   const options = {
     paseoHomeRoot: path.join(root, "daemon"),
-    staticDir: path.join(root, "static"),
+    workDir: path.join(root, "work"),
     cleanup: false,
     pluginsEnabled: true,
     plugins: { [PLUGIN_ID]: { source: "directory" as const, path: plugin, enabled: true } },

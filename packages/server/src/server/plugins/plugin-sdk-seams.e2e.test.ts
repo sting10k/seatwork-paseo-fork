@@ -109,7 +109,7 @@ async function startDaemon(
 ): Promise<{ daemon: TestPaseoDaemon; client: DaemonClient }> {
   const daemon = await createTestPaseoDaemon({
     paseoHomeRoot: path.join(fixture.root, "daemon"),
-    staticDir: path.join(fixture.root, "static"),
+    workDir: path.join(fixture.root, "work"),
     cleanup: options.cleanup,
     agentClients: createTestAgentClients({
       onStartTurn: options.onStartTurn,

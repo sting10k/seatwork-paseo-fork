@@ -55,7 +55,7 @@ async function startDaemon(fixture: Fixture): Promise<DaemonClient> {
 async function startDaemonAt(fixture: Fixture): Promise<{ client: DaemonClient; url: string }> {
   const daemon = await createTestPaseoDaemon({
     paseoHomeRoot: path.join(fixture.root, "daemon"),
-    staticDir: path.join(fixture.root, "static"),
+    workDir: path.join(fixture.root, "work"),
   });
   const url = `ws://127.0.0.1:${daemon.port}/ws`;
   const client = new DaemonClient({ url });

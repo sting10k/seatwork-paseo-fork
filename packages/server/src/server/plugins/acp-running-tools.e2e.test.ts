@@ -120,7 +120,7 @@ async function startRoom(
   };
   const daemon = await createTestPaseoDaemon({
     paseoHomeRoot: path.join(root, "daemon"),
-    staticDir: path.join(root, "static"),
+    workDir: path.join(root, "work"),
     cleanup: false,
     providerOverrides: {
       [PROVIDER_ID]: {
