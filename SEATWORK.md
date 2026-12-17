@@ -4,11 +4,12 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-Every seam of this list is on branch `seatwork-021`. Git says the rest:
-`git describe --tags --abbrev=0 --exclude='*-*' seatwork-021` prints the upstream tag it sits on;
-`git log --oneline --reverse <that tag>..seatwork-021` lists the stack, a commit or more per seam
+Every seam of this list is on branch `move/0216`, the stack moved onto upstream `v0.21.6`. Git
+says the rest:
+`git describe --tags --abbrev=0 --exclude='*-*' move/0216` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..move/0216` lists the stack, a commit or more per seam
 beside the carried fixes and the test and document commits;
-`git describe --tags --abbrev=0 seatwork-021` names the newest release on it, and
+`git describe --tags --abbrev=0 move/0216` names the newest tag on it, and
 `git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
 (`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
@@ -17,29 +18,33 @@ where there is one. Hook names are upstream's
 ## Ids
 
 This stack carries eleven seams, `S1` to `S11`: `S1` to `S9` with the ids `v0.15.4-sw.3` gave them,
-and `S10` and `S11`, new. This table is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon
-reads one.
+and `S10` and `S11` as `v0.21.1-sw.2` gave them. `S12` of `v0.21.1-sw.2` (a provider's
+`allowProviderSwitch: false`, and a plugin's `server.beforeReady`, the barrier its start held) is gone
+on the owner's word: an in-chat switch of a seat's provider is upstream's to carry out again (see
+"In-chat provider switching"). Its id is not given to another seam. This table is the only place an
+id of `v0.15.4-sw.1` appears; nothing in the daemon reads one.
 
-| v0.15.4-sw.1 | v0.15.4-sw.3                                                  | This stack                                                                 |
-| ------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| S0           | gone: upstream's install-origin check refuses the update      | gone                                                                       |
-| S1           | S1, without `result.toolCalls`                                | S1, without the `timeline` field (see S1)                                  |
-| S2           | S2                                                            | S2                                                                         |
-| S3           | S3                                                            | S3                                                                         |
-| S4           | S4                                                            | S4                                                                         |
-| S5           | S5                                                            | S5, on upstream's results that leave fields out                            |
-| S7           | gone: the generic config patch ignores the skill selection    | gone                                                                       |
-| S8           | gone                                                          | gone                                                                       |
-| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, on Claude, and by an option on Codex and custom ACP (see S6)           |
-| S11          | gone: upstream's reload stops the old instance, then builds   | gone                                                                       |
-| S13          | gone: `extraArgs.settings`                                    | gone                                                                       |
-| S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                                                         |
-| S15          | S8                                                            | S8                                                                         |
-| S16          | gone                                                          | gone                                                                       |
-| S18          | gone: `extraArgs.settings`                                    | gone                                                                       |
-| S19          | S9                                                            | S9, cut to the kind (see S9)                                               |
-| none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see S10) |
-| none         | none                                                          | S11, new (see S11)                                                         |
+| v0.15.4-sw.1 | v0.15.4-sw.3                                                  | v0.21.1-sw.2                                                               | This stack                                                                   |
+| ------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| S0           | gone: upstream's install-origin check refuses the update      | gone                                                                       | gone                                                                         |
+| S1           | S1, without `result.toolCalls`                                | S1, without the `timeline` field (see S1)                                  | S1                                                                           |
+| S2           | S2                                                            | S2                                                                         | S2                                                                           |
+| S3           | S3                                                            | S3                                                                         | S3                                                                           |
+| S4           | S4                                                            | S4                                                                         | S4, without `delete` (see S4)                                                |
+| S5           | S5                                                            | S5, on upstream's results that leave fields out                            | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) |
+| S7           | gone: the generic config patch ignores the skill selection    | gone                                                                       | gone                                                                         |
+| S8           | gone                                                          | gone                                                                       | gone                                                                         |
+| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, on Claude, and by an option on Codex and custom ACP (see S6)           | S6                                                                           |
+| S11          | gone: upstream's reload stops the old instance, then builds   | gone                                                                       | gone                                                                         |
+| S13          | gone: `extraArgs.settings`                                    | gone                                                                       | gone                                                                         |
+| S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                                                         | S7                                                                           |
+| S15          | S8                                                            | S8                                                                         | S8                                                                           |
+| S16          | gone                                                          | gone                                                                       | gone                                                                         |
+| S18          | gone: `extraArgs.settings`                                    | gone                                                                       | gone                                                                         |
+| S19          | S9                                                            | S9, cut to the kind (see S9)                                               | S9                                                                           |
+| none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see S10) | S10                                                                          |
+| none         | none                                                          | S11, new (see S11)                                                         | S11                                                                          |
+| none         | none                                                          | S12, new                                                                   | gone: the owner's word; in-chat provider switching is upstream's again       |
 
 ## The seam list
 
@@ -74,14 +79,23 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   Codex's own trust rules apply.
 - **In-chat provider switching.** Upstream (#11410, `switchAgentProvider` in `agent/agent-manager.ts`)
   switches an existing agent to another provider under the same id, copying its `systemPrompt` and
-  opening the target with `reason: "create"` without running `agent.create.before` or
-  `agent.create.after`. The fork adds no seam to block or rewrite it, keeps S1/S5/S6 invariants
-  across the switch and its crash recovery (`closeLiveSessionForSwitch`, `reconcilePendingProviderSwitchUnlocked`,
-  and `interruptRunForSwitch`), and plugins whose contracts depend on create hooks or a fixed
-  provider per seat do not expect seats to switch providers in place.
+  opening the target with `reason: "create"`: the target's `agent.open.before` runs, and
+  `agent.create.before` and `agent.create.after` do not. The fork has no guard of its own against
+  it, on the owner's word: a switch the app or a client asks for is carried out for any provider, and
+  a plugin that gives a seat its provider learns of the switch only from the agent's new provider and
+  that opening. The fork keeps S1/S5/S6 invariants across the switch and its crash recovery
+  (`closeLiveSessionForSwitch`, `reconcilePendingProviderSwitchUnlocked`, and
+  `interruptRunForSwitch`).
 - **ACP MCP capability filtering.** Upstream (`acpMcpServers` in `agent/providers/acp-agent.ts`)
   withholds HTTP MCP servers from `session/new` / `session/load` / `session/resume` when the ACP
   agent reports `mcpCapabilities.http === false`. The fork adds nothing.
+- **Deleting an agent.** A plugin's client deletes no agent: an agent is deleted by upstream's
+  `paseo delete` (`delete_agent_request`), which closes it, removes its record and drops its
+  timeline, archived or not, or from the app. The CLI's `--json` answer names the agents it deleted.
+- **The finish notice and the creator's name in an agent's own create.** An agent creating another
+  through `create_agent` gets upstream's finish notice by the tool's `notifyOnFinish`, and upstream's
+  reply; the child's first prompt names its creator by title and id, as upstream's envelope does.
+  The create hook neither reads nor settles either.
 - **The skill selection.** Nothing in the fork lets a plugin change which of Paseo's orchestration
   skills are installed. The generic config patch (`paseo.config.patch`, `set_daemon_config_request`)
   ignores `skills.selection`: upstream's patch schema passes an unknown key through and the config
@@ -107,6 +121,12 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   primary listener when it is TCP on a loopback or wildcard address, else a server of its own on
   `127.0.0.1` that serves only `/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a
   loopback host.
+  Which agents reach it is decided at each launch (`resolveSessionToolSupport` in
+  `agent/agent-manager.ts`): a provider whose client declares `supportsNativePaseoTools` (Claude;
+  OMP; OpenCode with its bridge) is handed the caller's tool catalog in the launch context and
+  serves Paseo's tools from a server in its own process, and gets no token; every other
+  provider (Codex and the ACP agents among them) reaches this endpoint with a token. An internal session, and one whose config names its own
+  `paseo` MCP server, gets neither.
   The fork adds nothing; its proofs that a client of either version gets the same, and is refused
   the same without a credential, are in `plugins/agent-tools.e2e.test.ts`.
 - **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
@@ -134,8 +154,12 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
     tools are bound to the old instance.
   - **After ready.** Upstream's session attachments (#10106, `plugins/session-attachments.ts`)
     rerun the new instance's `agent.open.before`, with `reason: "refresh"`, for each live session
-    at its next tool listing, plugin tool call or prompt, and swap in that instance's tools at once:
-    a busy agent, and one S6 holds, gets them at its next call without reopening. An agent's
+    at its next tool listing, plugin tool call or prompt, and swap in that instance's tools at once.
+    An agent that reaches Paseo's tools at the endpoint (see "The agent tools' endpoint") lists them
+    at its next listing, busy or held by S6, without reopening. An agent served in its own process
+    lists the tools and schemas its launch was handed until its session reopens; a call it makes
+    runs the restarted plugin's tool of that name, and one the new instance no longer has answers a
+    tool result with an error ("Plugin tool is not available: <name>"). An agent's
     session reopens before its next prompt while it is at rest, and only when the provider launch
     the rerun gives differs from the running one (`launchesMatch`, which compares
     `launchContract`); upstream (#11938) also defers the reopen while provider subagents,
@@ -223,6 +247,16 @@ only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
 - What a reload changes at the model is the provider's: the new prompt reaches the model only where
   the provider sends a system prompt when it opens the session again. Upstream's ACP provider sends
   none; S10's `systemPromptMeta` makes it send one (see S10).
+- **On Claude**, upstream (#13170) keeps the system prompt Claude Code recorded for a conversation
+  while the composed append (the agent's system prompt with what the daemon and plugins append) is
+  the one a receipt in the session's persistence names (`planPromptSnapshot` in
+  `agent/providers/claude/agent.ts`); a resume without a matching receipt sends
+  `systemPrompt.snapshot: false`, and that conversation sends it at every later launch. So: a live
+  reload with a changed prompt resumes with `snapshot: false` and the new prompt; a live reload with
+  the same prompt keeps the record; a stored reload sends nothing and the next open does the same
+  by the same rule, as the record keeps its persistence. A conversation from before the move onto
+  `v0.21.6` has no receipt, and one already detached stays so: each sends `snapshot: false`
+  whatever the text.
 
 Wire: `agent.reload.request` → `agent.reload.response` (`AgentReloadRequestMessageSchema`,
 `AgentReloadResponseMessageSchema` in `packages/protocol/src/messages.ts`), permission
@@ -307,13 +341,11 @@ test stubs (`test-utils/session-stubs.ts`, `session.test.ts`, `session.workspace
 A plugin gets its client and the seam list from its start, and the agent, project and usage calls
 it needs there. The contract: `PluginServerContext` (`paseo`, the plugin's own client, the one
 hooks and handlers get; `seams`) in `packages/plugin/src/server/contracts.ts`;
-`PaseoAgentHandle.update` (`PaseoAgentUpdateOptions`) and `.delete`, `PaseoProjectActions.remove`,
+`PaseoAgentHandle.update` (`PaseoAgentUpdateOptions`), `PaseoProjectActions.remove`,
 and `PaseoProviderActions.listUsageReports` (`PaseoUsageReportsOptions`, `PaseoUsageReportsResult`)
 in `packages/client/src/index.ts`.
 
 - `update` sets the name and adds labels as given.
-- `delete` sends `delete_agent_request`: the agent is closed, its record removed and its timeline
-  dropped, archived or not.
 - `listUsageReports` sends upstream's `usage.list_reports.request` and answers its reports: one
   agent's session (`agentId`; an agent the daemon does not know is refused) or the reports named by
   `reportIds`, not both; `forceRefresh` fetches again inside the cache time; `onReport` gets each
@@ -321,18 +353,18 @@ in `packages/client/src/index.ts`.
   the older usage listing instead, without a word, and a request by agent answers no report.
 
 **Why upstream does not give it.** Upstream gives a plugin its client only inside hooks and
-handlers, and its SDK has no agent update or delete, project removal or the newer usage listing.
+handlers, and its SDK has no agent update, project removal or the newer usage listing. An agent is
+deleted by upstream's CLI (see "Deleting an agent").
 
 **Upstream files:** `packages/plugin/src/server/contracts.ts`,
 `packages/server/src/server/plugins/plugin-process.ts`, `packages/client/src/index.ts`,
-`packages/client/src/index.test.ts`, `public-docs/sdk/reference.md` (a row). New: `plugins/seams.ts`; tested in
+`public-docs/sdk/reference.md` (a row). New: `plugins/seams.ts`; tested in
 `plugins/plugin-sdk-seams.e2e.test.ts`.
 
 ## S5: the create hook knows the new agent; an opening keeps env
 
-`agent.create.before` sees the new agent's id, its creator (from the `paseo.parent-agent-id` label),
-its labels and whether its creator hears of its finish, and may settle that notice and how the first
-prompt names the creator; `agent.open.before` may name keys of its env that Paseo keeps. The
+`agent.create.before` sees the new agent's id, its creator (from the `paseo.parent-agent-id` label)
+and its labels; `agent.open.before` may name keys of its env that Paseo keeps. The
 contract: `PluginAgentCreateRequest` and `PluginSessionOpenRequest` (`persistEnv`) in
 `packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
 the Seatwork fork's paragraph under "Hooks" and the field table of "agent.open.before".
@@ -341,14 +373,11 @@ the Seatwork fork's paragraph under "Hooks" and the field table of "agent.open.b
   result may be the whole request with its changes, or only the fields it sets; the next hook and
   the create read the request with those changes. It may leave out any field. `agentId`,
   `parentAgentId` and `labels` it may only read: one that changes any of them refuses the create
-  ("agent.create.before hooks cannot change the agent id, parent or labels"). `notifyOnFinish`,
-  `finishReportedBy`, `promptSource` and `metadata` it leaves out keep what it was handed, an
-  earlier hook's change among them. Throwing refuses the create; an agent creating through
-  `create_agent` gets the error as the tool's error.
-- The `notifyOnFinish` the hooks return decides whether the finish notice is registered, and
-  `create_agent`'s reply follows it. With `finishReportedBy`, the reply names who will report and
-  tells the creator not to poll, where upstream's sends it to `get_agent_status`.
-- `promptSource: "id"` leaves the creator's title out of the first prompt's envelope; the id stays.
+  ("agent.create.before hooks cannot change the agent id, parent or labels"). `config`, `env` and
+  `metadata` it leaves out keep what it was handed, an earlier hook's change among them. Throwing
+  refuses the create; an agent creating through `create_agent` gets the error as the tool's error.
+- The finish notice of an agent's own create and how its first prompt names the creator are
+  upstream's (see "The finish notice and the creator's name in an agent's own create").
 - `persistEnv` on `agent.open.before` names keys of the hook's `env`, each of which must be in it;
   a result that leaves `persistEnv` out keeps the keys the request came with. Paseo stores them as
   `persistedEnv` in the agent's record and gives them back in `request.env` on resume and refresh. A
@@ -364,7 +393,7 @@ the Seatwork fork's paragraph under "Hooks" and the field table of "agent.open.b
   restart.
 
 **Why upstream does not give it.** Upstream's create hook sees `config`, `env` and `metadata`, so it
-cannot tell who creates or settle the finish notice; upstream keeps a create's env (`launchEnv`) but
+cannot tell which agent it makes, who creates it or with which labels; upstream keeps a create's env (`launchEnv`) but
 none of an opening's, and its refresh replays a plugin's open from the request the session was
 opened with, without the env the open kept. Upstream's rule that a result may leave fields out (`PluginHookRequestResults`)
 took the place of S5's own read-only fields: S5 puts its fields under that rule and adds none beside it.
@@ -373,13 +402,11 @@ so they are kept.
 
 **Upstream files:** `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
 and under `packages/server/src/server`: `plugins/lifecycle/index.ts` (the create and open entries of
-`validateBeforeResult`), `agent/agent-manager.ts`, `agent/agent-prompt.ts`, `agent/agent-storage.ts`,
-`agent/agent-projections.ts`, `agent/create-agent/create.ts`, `agent/tools/paseo-tools.ts`,
-`agent/mcp-server.test.ts`, `plugins/session-attachments.ts` (the refresh base and `persistEnv` in
+`validateBeforeResult`), `agent/agent-manager.ts`, `agent/agent-storage.ts`,
+`agent/agent-projections.ts`, `plugins/session-attachments.ts` (the refresh base and `persistEnv` in
 the launch contract), `plugins/agent-tools.ts` and `plugins/index.ts` (`sessionLaunched` hands the
 base on); `public-docs/plugins/hooks.md`. New: `plugins/lifecycle/session-env.ts`,
-`agent/create-agent/prompt-source.ts`, `plugins/lifecycle/agent-create-results.test.ts`,
-`plugins/agent-create-hook.e2e.test.ts`.
+`plugins/lifecycle/agent-create-results.test.ts`, `plugins/agent-create-hook.e2e.test.ts`.
 
 ## S6: an agent with background work still running is not finished
 
@@ -738,8 +765,10 @@ contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
 "Attach tools to agents".
 
 - **`alwaysLoad`.** The tool is listed on Paseo's MCP server with `_meta["anthropic/alwaysLoad"]`,
-  to a client of either protocol version the endpoint serves (see "What the fork leaves to
-  upstream"), so Claude Code loads it up front instead of deferring it behind its tool search, while Paseo's
+  by either delivery (see "The agent tools' endpoint"): the server a Claude agent runs in its own
+  process is built from the catalog its launch was handed by the same function
+  (`createPaseoMcpServer` in `agent/mcp-server.ts`) as the endpoint's, which lists it so to a client
+  of either protocol version. So Claude Code loads it up front instead of deferring it behind its tool search, while Paseo's
   other tools stay deferred. Codex chooses exposure per MCP server only: when a session opens with a
   marked tool, Paseo hands the provider `eagerPaseoTools` in the launch context and Codex gets
   `omit_tools_from = ["code_mode"]` on the injected `paseo` server, so every tool of that server,
@@ -753,8 +782,9 @@ contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
   unmarked tools and unmarked plugin tools keep Codex's rules. Other providers ignore it.
 - Both are taken when a session opens, and both are part of the launch contract upstream's refresh
   compares (`launchContract` in `plugins/session-attachments.ts`; see "After ready"): a plugin
-  restarted to mark a tool reopens the idle session at its next prompt with the new grants, and a
-  busy agent's MCP lists the new mark at its next listing without reopening.
+  restarted to mark a tool reopens the idle session at its next prompt with the new grants. A busy
+  or held agent at the endpoint lists the new mark at its next listing without reopening; one
+  served in its own process (Claude) lists its launch's marks until it reopens.
 
 **Why upstream does not give it.** Claude Code defers every tool of the injected `paseo` server,
 and Codex in code mode lists them only inside `exec`; Codex asks before every call to that server's
