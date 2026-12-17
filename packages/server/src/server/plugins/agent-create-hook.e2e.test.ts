@@ -173,7 +173,7 @@ test("an agent-created seat's create hook reads its id, parent and labels", asyn
   try {
     const parent = await room.client.createAgent({
       provider: "claude",
-      cwd: room.daemon.staticDir,
+      cwd: room.daemon.workDir,
       title: "Lead",
       modeId: "bypassPermissions",
     });
@@ -211,7 +211,7 @@ test("a create hook refuses a seat by who creates it, before the seat exists or 
   try {
     const parent = await room.client.createAgent({
       provider: "claude",
-      cwd: room.daemon.staticDir,
+      cwd: room.daemon.workDir,
       title: "Peer",
       modeId: "bypassPermissions",
     });
@@ -239,7 +239,7 @@ test("env a session_open hook names in persistEnv comes back to the next session
   try {
     const agent = await first.client.createAgent({
       provider: "claude",
-      cwd: first.daemon.staticDir,
+      cwd: first.daemon.workDir,
       title: "Seat",
       modeId: "bypassPermissions",
     });
@@ -310,7 +310,7 @@ test("a plugin restarted after an agent's create is handed the env the create ke
   try {
     const agent = await room.client.createAgent({
       provider: "claude",
-      cwd: room.daemon.staticDir,
+      cwd: room.daemon.workDir,
       title: "Seat",
       modeId: "bypassPermissions",
     });
@@ -364,7 +364,7 @@ test("a plugin restarted to keep one more env key reopens the idle session at it
   try {
     const agent = await first.client.createAgent({
       provider: "claude",
-      cwd: first.daemon.staticDir,
+      cwd: first.daemon.workDir,
       title: "Seat",
       modeId: "bypassPermissions",
     });
@@ -412,7 +412,7 @@ test("a plugin restarted after an earlier one cleared the kept env is handed non
   try {
     const agent = await room.client.createAgent({
       provider: "claude",
-      cwd: room.daemon.staticDir,
+      cwd: room.daemon.workDir,
       title: "Seat",
       modeId: "bypassPermissions",
     });

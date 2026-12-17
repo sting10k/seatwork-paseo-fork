@@ -161,7 +161,7 @@ async function createIdleAgent(
 ): Promise<string> {
   const agent = await client.createAgent({
     provider: "claude",
-    cwd: daemon.staticDir,
+    cwd: daemon.workDir,
     title: "Delivery target",
     modeId,
   });
@@ -417,7 +417,7 @@ test("a delivery to an agent the daemon does not know, or to an internal one, is
     ).resolves.toEqual({ refused: "agent_not_found" });
     // Paseo's own helpers, such as its branch-name generator, run as internal agents.
     const internal = await room.daemon.daemon.agentManager.createAgent(
-      { provider: "claude", cwd: room.daemon.staticDir, internal: true },
+      { provider: "claude", cwd: room.daemon.workDir, internal: true },
       undefined,
       { workspaceId: undefined },
     );
