@@ -117,7 +117,7 @@ jobs:
         run: |
           const fs = require("node:fs");
           const env = process.env;
-          const half = "vitest run --fileParallelism --maxWorkers=3 ";
+          const half = "vitest run --fileParallelism ";
           const copied = [
             ["packages/relay", "test", "vitest run"],
             ["packages/plugin", "test", "vitest run"],
@@ -203,7 +203,7 @@ jobs:
         shell: node {0}
         env:
           DIR: packages/server
-          ARGS: --fileParallelism --maxWorkers=3 ${{ env.INTEGRATION_FIRST_FILES }}
+          ARGS: --fileParallelism ${{ env.INTEGRATION_FIRST_FILES }}
           # frame-compression "measures real wire bytes and latency over local E2EE relay …": starts the relay through wrangler, which only the app and website declare.
           SKIP: 'measures real wire bytes and latency over local E2EE relay \(ProtectedChannel Noise_NK\) on Paseo-shaped workloads'
         run: *run_vitest
@@ -213,7 +213,7 @@ jobs:
         shell: node {0}
         env:
           DIR: packages/server
-          ARGS: --fileParallelism --maxWorkers=3 ${{ env.INTEGRATION_SECOND_FILES }}
+          ARGS: --fileParallelism ${{ env.INTEGRATION_SECOND_FILES }}
           FILTER: ${{ env.INTEGRATION_SECOND_FILTER }}
           PASEO_LOCAL_E2E: "1"
           # agent-tools "an idle prompt during a plugin restart keeps …": upstream's own failure (a 1 s poll), known on both systems.
