@@ -154,7 +154,10 @@ async function firstCallOffers(input: {
   plugin?: { alwaysLoad: boolean };
 }): Promise<OfferedTools & { calls: string[] }> {
   const directory = await mkdtemp(path.join(tmpdir(), "paseo-codex-offered-"));
-  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  // On Windows the Codex tree can still hold the folder after the daemon's close; rm retries with linear backoff, about 3 s of waits in all.
+  cleanups.push(() =>
+    rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }),
+  );
   const codexHome = path.join(directory, "codex-home");
   const callLog = path.join(directory, "calls.log");
   const stub = await startStubModel();

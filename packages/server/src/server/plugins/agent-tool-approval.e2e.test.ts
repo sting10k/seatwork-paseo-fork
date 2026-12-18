@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pino from "pino";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { CodexAppServerAgentClient } from "../agent/providers/codex-app-server-agent.js";
@@ -111,8 +111,15 @@ async function startStubModel(toolName: string): Promise<Server> {
   return server;
 }
 
+// On Windows the Codex tree can still hold the folder after the daemon's close; rm retries with linear backoff, about 3 s of waits in all.
+function removeThrowawayHome(directory: string) {
+  return rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
 async function runCodexTurnCalling(toolName: string) {
   const directory = await mkdtemp(path.join(tmpdir(), "paseo-tool-approval-"));
+  // After the assertions, so that a hold on the folder past the retries fails as its own error.
+  onTestFinished(() => removeThrowawayHome(directory));
   const codexHome = path.join(directory, "codex-home");
   const callLog = path.join(directory, "calls.log");
   const model = await startStubModel(toolName);
@@ -181,7 +188,6 @@ async function runCodexTurnCalling(toolName: string) {
     await daemon.close();
     vi.unstubAllEnvs();
     model.close();
-    await rm(directory, { recursive: true, force: true });
   }
 }
 
