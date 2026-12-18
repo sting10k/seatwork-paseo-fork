@@ -28,27 +28,27 @@ switch of a seat's provider is upstream's to carry out again (see "In-chat provi
 The subjects of this stack's commits made before its renumbering carry the earlier ids; this table
 maps them. It is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon reads one.
 
-| v0.15.4-sw.1 | v0.15.4-sw.3                                                  | v0.21.1-sw.2                                                               | This stack                                                                   |
-| ------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| S0           | gone: upstream's install-origin check refuses the update      | gone                                                                       | gone                                                                         |
-| S1           | S1, without `result.toolCalls`                                | S1, without the `timeline` field (see S1)                                  | S1                                                                           |
-| S2           | S2                                                            | S2                                                                         | S2                                                                           |
-| S3           | S3                                                            | S3                                                                         | S3                                                                           |
-| S4           | S4                                                            | S4                                                                         | S4, without `delete` (see S4)                                                |
-| S5           | S5                                                            | S5, on upstream's results that leave fields out                            | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) |
-| S7           | gone: the generic config patch ignores the skill selection    | gone                                                                       | gone                                                                         |
-| S8           | gone                                                          | gone                                                                       | gone                                                                         |
-| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, on Claude, and by an option on Codex and custom ACP (see S6)           | S6                                                                           |
-| S11          | gone: upstream's reload stops the old instance, then builds   | gone                                                                       | gone                                                                         |
-| S13          | gone: `extraArgs.settings`                                    | gone                                                                       | gone                                                                         |
-| S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                                                         | S7                                                                           |
-| S15          | S8                                                            | S8                                                                         | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       |
-| S16          | gone                                                          | gone                                                                       | gone                                                                         |
-| S18          | gone: `extraArgs.settings`                                    | gone                                                                       | gone                                                                         |
-| S19          | S9                                                            | S9, cut to the kind (see S9)                                               | S8, was `S9`                                                                 |
-| none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see S10) | S9, was `S10`                                                                |
-| none         | none                                                          | S11, new (see S11)                                                         | S10, was `S11`                                                               |
-| none         | none                                                          | S12, new                                                                   | gone: the owner's word; in-chat provider switching is upstream's again       |
+| v0.15.4-sw.1 | v0.15.4-sw.3                                                  | v0.21.1-sw.2                                                                          | This stack                                                                   |
+| ------------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| S0           | gone: upstream's install-origin check refuses the update      | gone                                                                                  | gone                                                                         |
+| S1           | S1, without `result.toolCalls`                                | S1, without the `timeline` field (see S1)                                             | S1                                                                           |
+| S2           | S2                                                            | S2                                                                                    | S2                                                                           |
+| S3           | S3                                                            | S3                                                                                    | S3                                                                           |
+| S4           | S4                                                            | S4                                                                                    | S4, without `delete` (see S4)                                                |
+| S5           | S5                                                            | S5, on upstream's results that leave fields out                                       | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) |
+| S7           | gone: the generic config patch ignores the skill selection    | gone                                                                                  | gone                                                                         |
+| S8           | gone                                                          | gone                                                                                  | gone                                                                         |
+| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, on Claude, and by an option on Codex and custom ACP (see S6)                      | S6                                                                           |
+| S11          | gone: upstream's reload stops the old instance, then builds   | gone                                                                                  | gone                                                                         |
+| S13          | gone: `extraArgs.settings`                                    | gone                                                                                  | gone                                                                         |
+| S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                                                                    | S7                                                                           |
+| S15          | S8                                                            | S8                                                                                    | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       |
+| S16          | gone                                                          | gone                                                                                  | gone                                                                         |
+| S18          | gone: `extraArgs.settings`                                    | gone                                                                                  | gone                                                                         |
+| S19          | S9                                                            | S9, cut to the kind (see this page's S8)                                              | S8, was `S9`                                                                 |
+| none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see this page's S9) | S9, was `S10`                                                                |
+| none         | none                                                          | S11, new (see this page's S10)                                                        | S10, was `S11`                                                               |
+| none         | none                                                          | S12, new                                                                              | gone: the owner's word; in-chat provider switching is upstream's again       |
 
 ## The seam list
 
@@ -95,9 +95,11 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   agent reports `mcpCapabilities.http === false`. The fork adds nothing.
 - **Codex goals.** Paseo starts every Codex app server with `--enable goals` when the Codex
   version takes it (`codex-app-server-agent.ts`), which outranks the Codex home's own
-  configuration, so every Codex agent runs with goals on. Upstream's strict options schema
-  (`agent/providers/codex/options.ts`) refuses a `features.goals` key: a provider laid with one is
-  refused until it is laid again without it.
+  configuration, so every Codex agent runs with goals on. A provider whose options hold a
+  `features.goals` key is laid and loaded unchecked, but every create and every resume of an agent
+  on it is refused when the Codex session is built (`validateProviderOptions` against upstream's
+  strict schema, `agent/providers/codex/options.ts`, in `codex-app-server-agent.ts`), and an agent
+  whose own stored options hold the key is refused at every resume, whatever its provider holds.
 - **Deleting an agent.** A plugin's client deletes no agent: an agent is deleted by upstream's
   `paseo delete` (`delete_agent_request`), which closes it, removes its record and drops its
   timeline, archived or not, or from the app. The CLI's `--json` answer names the agents it deleted.
