@@ -17,38 +17,31 @@ where there is one. Hook names are upstream's
 
 ## Ids
 
-This stack carries ten seams, `S1` to `S10`. `S1` to `S7` have the ids `v0.15.4-sw.3` gave them.
+This stack carries ten seams, `S1` to `S10`. `S1` to `S7` have the ids they have on `v0.21.1-sw.2`.
 `S8` of `v0.21.1-sw.2` (Codex provider options taking `features.goals`) is gone on the owner's word
 (see "Codex goals"), and the seams after it each took the id before theirs: `S8` is Claude Code's
 kind of an API error (`S9` of `v0.21.1-sw.2`), `S9` a custom ACP provider's `systemPromptMeta`
 (`S10`), `S10` declared modes and `probeAcp` (`S11`). So `S8`, `S9` and `S10` name another seam on
-a daemon of `v0.21.1-sw.2` or an earlier tag. `S12` of `v0.21.1-sw.2` (a provider's `allowProviderSwitch: false`, and
+a daemon of `v0.21.1-sw.2`. `S12` of `v0.21.1-sw.2` (a provider's `allowProviderSwitch: false`, and
 a plugin's `server.beforeReady`, the barrier its start held) is gone on the owner's word: an in-chat
 switch of a seat's provider is upstream's to carry out again (see "In-chat provider switching").
 The subjects of this stack's commits made before its renumbering carry the earlier ids; this table
-maps them. It is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon reads one.
+maps them.
 
-| v0.15.4-sw.1 | v0.15.4-sw.3                                                  | v0.21.1-sw.2                                                                          | This stack                                                                   |
-| ------------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| S0           | gone: upstream's install-origin check refuses the update      | gone                                                                                  | gone                                                                         |
-| S1           | S1, without `result.toolCalls`                                | S1, without the `timeline` field (see S1)                                             | S1                                                                           |
-| S2           | S2                                                            | S2                                                                                    | S2                                                                           |
-| S3           | S3                                                            | S3                                                                                    | S3                                                                           |
-| S4           | S4                                                            | S4                                                                                    | S4, without `delete` (see S4)                                                |
-| S5           | S5                                                            | S5, on upstream's results that leave fields out                                       | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) |
-| S7           | gone: the generic config patch ignores the skill selection    | gone                                                                                  | gone                                                                         |
-| S8           | gone                                                          | gone                                                                                  | gone                                                                         |
-| S9           | S6, `agent.finish.after` without `turnIds` and `omittedTurns` | S6, on Claude, and by an option on Codex and custom ACP (see S6)                      | S6                                                                           |
-| S11          | gone: upstream's reload stops the old instance, then builds   | gone                                                                                  | gone                                                                         |
-| S13          | gone: `extraArgs.settings`                                    | gone                                                                                  | gone                                                                         |
-| S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                                                                    | S7                                                                           |
-| S15          | S8                                                            | S8                                                                                    | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       |
-| S16          | gone                                                          | gone                                                                                  | gone                                                                         |
-| S18          | gone: `extraArgs.settings`                                    | gone                                                                                  | gone                                                                         |
-| S19          | S9                                                            | S9, cut to the kind (see this page's S8)                                              | S8, was `S9`                                                                 |
-| none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see this page's S9) | S9, was `S10`                                                                |
-| none         | none                                                          | S11, new (see this page's S10)                                                        | S10, was `S11`                                                               |
-| none         | none                                                          | S12, new                                                                              | gone: the owner's word; in-chat provider switching is upstream's again       |
+| v0.21.1-sw.2                                               | This stack                                                                   |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| S1                                                         | S1                                                                           |
+| S2                                                         | S2                                                                           |
+| S3                                                         | S3                                                                           |
+| S4                                                         | S4, without `delete` (see S4)                                                |
+| S5                                                         | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) |
+| S6                                                         | S6                                                                           |
+| S7                                                         | S7                                                                           |
+| S8, Codex provider options taking `features.goals`         | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       |
+| S9, Claude Code's kind of an API error                     | S8, was `S9`                                                                 |
+| S10, a custom ACP provider's `systemPromptMeta`            | S9, was `S10`                                                                |
+| S11, declared modes and `probeAcp`                         | S10, was `S11`                                                               |
+| S12, `allowProviderSwitch: false` and `server.beforeReady` | gone: the owner's word; in-chat provider switching is upstream's again       |
 
 ## The seam list
 
@@ -362,8 +355,7 @@ in `packages/client/src/index.ts`.
 - `listUsageReports` sends upstream's `usage.list_reports.request` and answers its reports: one
   agent's session (`agentId`; an agent the daemon does not know is refused) or the reports named by
   `reportIds`, not both; `forceRefresh` fetches again inside the cache time; `onReport` gets each
-  report as it comes. On a daemon that does not advertise `usageSources`, upstream's client sends
-  the older usage listing instead, without a word, and a request by agent answers no report.
+  report as it comes.
 
 **Why upstream does not give it.** Upstream gives a plugin its client only inside hooks and
 handlers, and its SDK has no agent update, project removal or the newer usage listing. An agent is
@@ -485,10 +477,6 @@ S9's check take.
   when the runtime exits is still announced (`exited()` in `pending-work.ts`).
 - **Codex and a custom ACP provider** hold when their provider entry's options ask: "S6 on Codex"
   and "S6 on ACP" below. Without the key, each holds nothing, as upstream has it.
-- **A daemon of an earlier tag** advertises the same `S6` and holds Claude alone: its strict Codex
-  options schema refuses `holdBackgroundCommands` when a Codex agent is created, and its ACP options
-  schema passes `holdRunningTools` through and holds nothing. The id does not tell the two apart, so
-  a plugin that writes the keys is installed after the daemon that knows them.
 - **Other providers hold nothing.** A session without `hasPendingBackgroundWork` is never pending.
   Upstream from 0.16.0 keeps a background-work inventory for every provider (`agent/background-work/`,
   the `background_work` stream event) and holds nothing with it. Codex's lists one kind, a shell
@@ -900,9 +888,7 @@ into the ACP options schema. It goes under a provider entry's `options`, as upst
   one is refused with `agent_running`. Without `systemPromptMeta` a reload still answers as S2 says,
   but nothing the ACP agent reads changes.
 - Without `systemPromptMeta`, every request is upstream's to the byte (no `_meta`), before and after
-  a reload (tested). Upstream's ACP tests stand untouched. A key of the wider seam the tags on
-  0.16 read as `S10` (`sessionMeta`, `failOnStopReasons`, `additionalDirectories`) passes the check and does
-  nothing.
+  a reload (tested). Upstream's ACP tests stand untouched.
 - A plugin lays such a provider through the config patch: `ProviderOverrideSchema` takes `options`
   as a record of unknown values, so no protocol change. The key is checked where it is used, in the
   registry, which knows the provider's id: a bad value is accepted by the patch and refused with
