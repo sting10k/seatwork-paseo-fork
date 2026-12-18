@@ -17,12 +17,16 @@ where there is one. Hook names are upstream's
 
 ## Ids
 
-This stack carries eleven seams, `S1` to `S11`: `S1` to `S9` with the ids `v0.15.4-sw.3` gave them,
-and `S10` and `S11` as `v0.21.1-sw.2` gave them. `S12` of `v0.21.1-sw.2` (a provider's
-`allowProviderSwitch: false`, and a plugin's `server.beforeReady`, the barrier its start held) is gone
-on the owner's word: an in-chat switch of a seat's provider is upstream's to carry out again (see
-"In-chat provider switching"). Its id is not given to another seam. This table is the only place an
-id of `v0.15.4-sw.1` appears; nothing in the daemon reads one.
+This stack carries ten seams, `S1` to `S10`. `S1` to `S7` have the ids `v0.15.4-sw.3` gave them.
+`S8` of `v0.21.1-sw.2` (Codex provider options taking `features.goals`) is gone on the owner's word
+(see "Codex goals"), and the seams after it each took the id before theirs: `S8` is Claude Code's
+kind of an API error (`S9` of `v0.21.1-sw.2`), `S9` a custom ACP provider's `systemPromptMeta`
+(`S10`), `S10` declared modes and `probeAcp` (`S11`). So `S8`, `S9` and `S10` name another seam on
+a daemon of `v0.21.1-sw.2` or an earlier tag. `S12` of `v0.21.1-sw.2` (a provider's `allowProviderSwitch: false`, and
+a plugin's `server.beforeReady`, the barrier its start held) is gone on the owner's word: an in-chat
+switch of a seat's provider is upstream's to carry out again (see "In-chat provider switching").
+The subjects of this stack's commits made before its renumbering carry the earlier ids; this table
+maps them. It is the only place an id of `v0.15.4-sw.1` appears; nothing in the daemon reads one.
 
 | v0.15.4-sw.1 | v0.15.4-sw.3                                                  | v0.21.1-sw.2                                                               | This stack                                                                   |
 | ------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -38,18 +42,18 @@ id of `v0.15.4-sw.1` appears; nothing in the daemon reads one.
 | S11          | gone: upstream's reload stops the old instance, then builds   | gone                                                                       | gone                                                                         |
 | S13          | gone: `extraArgs.settings`                                    | gone                                                                       | gone                                                                         |
 | S14          | S7, without the re-attach and without `preapproved` on Claude | S7                                                                         | S7                                                                           |
-| S15          | S8                                                            | S8                                                                         | S8                                                                           |
+| S15          | S8                                                            | S8                                                                         | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       |
 | S16          | gone                                                          | gone                                                                       | gone                                                                         |
 | S18          | gone: `extraArgs.settings`                                    | gone                                                                       | gone                                                                         |
-| S19          | S9                                                            | S9, cut to the kind (see S9)                                               | S9                                                                           |
-| none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see S10) | S10                                                                          |
-| none         | none                                                          | S11, new (see S11)                                                         | S11                                                                          |
+| S19          | S9                                                            | S9, cut to the kind (see S9)                                               | S8, was `S9`                                                                 |
+| none         | none                                                          | S10, cut to `systemPromptMeta`: the tags on 0.16 carry four keys (see S10) | S9, was `S10`                                                                |
+| none         | none                                                          | S11, new (see S11)                                                         | S10, was `S11`                                                               |
 | none         | none                                                          | S12, new                                                                   | gone: the owner's word; in-chat provider switching is upstream's again       |
 
 ## The seam list
 
 `server.seams: readonly string[]` on `PluginServerContext` lists the ids this build carries:
-`S1` to `S11`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
+`S1` to `S10`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
 Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 
 ## What the fork leaves to upstream
@@ -89,6 +93,11 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 - **ACP MCP capability filtering.** Upstream (`acpMcpServers` in `agent/providers/acp-agent.ts`)
   withholds HTTP MCP servers from `session/new` / `session/load` / `session/resume` when the ACP
   agent reports `mcpCapabilities.http === false`. The fork adds nothing.
+- **Codex goals.** Paseo starts every Codex app server with `--enable goals` when the Codex
+  version takes it (`codex-app-server-agent.ts`), which outranks the Codex home's own
+  configuration, so every Codex agent runs with goals on. Upstream's strict options schema
+  (`agent/providers/codex/options.ts`) refuses a `features.goals` key: a provider laid with one is
+  refused until it is laid again without it.
 - **Deleting an agent.** A plugin's client deletes no agent: an agent is deleted by upstream's
   `paseo delete` (`delete_agent_request`), which closes it, removes its record and drops its
   timeline, archived or not, or from the app. The CLI's `--json` answer names the agents it deleted.
@@ -249,7 +258,7 @@ only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
 - The prompt is persisted with the agent record and survives a daemon restart.
 - What a reload changes at the model is the provider's: the new prompt reaches the model only where
   the provider sends a system prompt when it opens the session again. Upstream's ACP provider sends
-  none; S10's `systemPromptMeta` makes it send one (see S10).
+  none; S9's `systemPromptMeta` makes it send one (see S9).
 - **On Claude**, upstream (#13170) keeps the system prompt Claude Code recorded for a conversation
   while the composed append (the agent's system prompt with what the daemon and plugins append) is
   the one a receipt in the session's persistence names (`planPromptSnapshot` in
@@ -427,7 +436,7 @@ provider keys: `CodexBackgroundCommandsOptionsShape` in
 `packages/server/src/server/agent/providers/codex/background-commands.ts`, which Codex's strict
 options schema takes, and `ACPRunningToolsOptionsShape` in
 `packages/server/src/server/agent/providers/acp-running-tools.ts`, which the ACP options schema and
-S10's check take.
+S9's check take.
 
 - **The hold.** Where the manager would make an agent idle after a turn, it keeps it `running`
   while `hasPendingBackgroundWork()` is true (`agent/finish-hold.ts`). So everything that means done
@@ -701,7 +710,7 @@ agents' messages to a held agent included.
 ### S6 on ACP
 
 A custom ACP provider (`extends: "acp"`) may set `holdRunningTools: true` in its `options`, beside
-S10's key. It serves any ACP agent; whether an agent behaves as the rule below expects is that
+S9's key. It serves any ACP agent; whether an agent behaves as the rule below expects is that
 agent's, so an entry turns it on only for a program seen to.
 
 - **The count.** The session keeps its own set of tool calls, from live frames only: a call enters on
@@ -748,7 +757,7 @@ work alive. The settle rule for the agent's tail is upstream's.
 stream. In `acp-agent.ts`: an import, a field built in the constructor, `hasPendingBackgroundWork()`,
 one-line calls where a prompt is sent and its response taken, where a frame and a permission request
 are read, in `interrupt` with no prompt open, in `canStopRuntime`, `close` and the process's exit,
-and the stream passed through the session's tap. In `acp-options.ts`: the schema entry; in S10's
+and the stream passed through the session's tap. In `acp-options.ts`: the schema entry; in S9's
 `acp-session-options.ts`: the key in the check by the provider's id. The logic is in
 `acp-running-tools.ts`.
 
@@ -809,29 +818,16 @@ launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools
 `agent/tools/types.ts`, `agent/providers/codex-app-server-agent.ts`,
 `agent/providers/codex-app-server-agent.test.ts`, `plugins/agent-tools.e2e.test.ts`;
 `public-docs/plugins/hooks.md`. New: `agent/tools/eager-tool-meta.ts`,
-`agent/tools/preapproved-tools.ts`, `agent/tools/codex-paseo-server.ts`, `plugins/agent-tool-approval.e2e.test.ts` and, with S8,
+`agent/tools/preapproved-tools.ts`, `agent/tools/codex-paseo-server.ts`, `plugins/agent-tool-approval.e2e.test.ts` and
 `plugins/codex-offered-tools.e2e.test.ts` (both run a real Codex app-server on a stub Responses
 endpoint and skip without `codex`).
 
-## S8: Codex provider options take `features.goals`
-
-A Codex provider's options may set `features.goals`. Paseo sends the options as the thread's config
-at `thread/start`, `thread/resume` and `turn/start`, and the config a thread starts or resumes with
-outranks Paseo's `--enable goals` launch flag, so `false` keeps goals off for that agent alone. An
-open agent takes a change at its next opening.
-
-**Why upstream does not give it.** Paseo launches every Codex app-server with `--enable goals`,
-which outranks the user's config, and its strict options schema refused `features.goals`.
-
-**Upstream files:** `packages/server/src/server/agent/providers/codex/options.ts`,
-`public-docs/sdk/provider-options.md` and `.zh-CN.md`. Tested in `plugins/codex-offered-tools.e2e.test.ts`.
-
-## S9: a Claude turn that failed on an API error carries Claude Code's kind of error
+## S8: a Claude turn that failed on an API error carries Claude Code's kind of error
 
 Upstream (#8480) fails a Claude turn that Claude Code ends with an `is_error` result (a plan's limit,
 a rate limit, an overload, a refused sign-in or model): `turn_failed` with Claude Code's result text.
 The assistant frame before that result names the error's kind (`error: "rate_limit"`), and upstream
-uses the frame only to withhold its text. S9 keeps the kind: the failed turn's `code` is that kind,
+uses the frame only to withhold its text. S8 keeps the kind: the failed turn's `code` is that kind,
 as the SDK's `SDKAssistantMessageError` names it, none mapped or judged: `authentication_failed`,
 `oauth_org_not_allowed`, `account_on_hold`, `verification_required`, `billing_error`, `rate_limit`,
 `overloaded`, `invalid_request`, `model_not_found`, `server_error`, `unknown`, `max_output_tokens`,
@@ -876,7 +872,7 @@ failed turn, the kind taken and laid on it; the logic is in `api-error-kind.ts`.
 `public-docs/plugins/hooks.md`. New: `agent/providers/claude/api-error-kind.ts`,
 `agent/providers/claude/agent.api-error-kind.test.ts`.
 
-## S10: a custom ACP provider's system prompt
+## S9: a custom ACP provider's system prompt
 
 An ACP provider may set one more key in its `options` (or the older `params`), beside upstream's
 `auto_accept`, `supportsMcpServers` and `clientCapabilities`: a custom provider that
@@ -902,8 +898,8 @@ into the ACP options schema. It goes under a provider entry's `options`, as upst
   one is refused with `agent_running`. Without `systemPromptMeta` a reload still answers as S2 says,
   but nothing the ACP agent reads changes.
 - Without `systemPromptMeta`, every request is upstream's to the byte (no `_meta`), before and after
-  a reload (tested). Upstream's ACP tests stand untouched. A key of the wider S10 that the tags on
-  0.16 read (`sessionMeta`, `failOnStopReasons`, `additionalDirectories`) passes the check and does
+  a reload (tested). Upstream's ACP tests stand untouched. A key of the wider seam the tags on
+  0.16 read as `S10` (`sessionMeta`, `failOnStopReasons`, `additionalDirectories`) passes the check and does
   nothing.
 - A plugin lays such a provider through the config patch: `ProviderOverrideSchema` takes `options`
   as a record of unknown values, so no protocol change. The key is checked where it is used, in the
@@ -916,18 +912,18 @@ into the ACP options schema. It goes under a provider entry's `options`, as upst
 **Why upstream does not give it.** Upstream's ACP provider opens sessions with `cwd` and `mcpServers`
 alone: an agent's system prompt never reaches an ACP agent, so S2's reload changes nothing it reads.
 
-**Why a provider file changes.** What S10 carries lives in the ACP provider alone: it builds the
+**Why a provider file changes.** What S9 carries lives in the ACP provider alone: it builds the
 session requests. In `acp-agent.ts`: an import and `_meta` spread into the agent's own three
 requests that open a session. In `acp-options.ts`: the schema entry. The logic is in
 `acp-session-options.ts`.
 
 **Upstream files:** under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
-`agent/providers/acp-options.ts`, `agent/provider-registry.ts` (S10's option checked by the
+`agent/providers/acp-options.ts`, `agent/provider-registry.ts` (S9's option checked by the
 provider's id). New: `agent/providers/acp-session-options.ts`; tested in
 `agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a stub
 agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
 
-## S11: a custom ACP provider may declare its modes; a plugin may list an ACP program once
+## S10: a custom ACP provider may declare its modes; a plugin may list an ACP program once
 
 A provider that `extends: "acp"` may give its modes in its config, beside `models`. With both given,
 its catalogue is what the config says, and nothing of a lay, a listing, a warm-up or a refresh starts
@@ -966,7 +962,7 @@ The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSc
   list as "none" and an absent one as "unknown". Proven on the same stand-in: 0 starts, where the
   same provider without `modes` is started.
 - **Upstream's background refresh** (every enabled provider's catalogue, at an interval) leaves out
-  every custom ACP provider, declared or not, by `catalogRefresh: "on_demand"`; S11 adds nothing to
+  every custom ACP provider, declared or not, by `catalogRefresh: "on_demand"`; S10 adds nothing to
   it. Proven at the snapshot manager with upstream's injected timers and stand-ins that are the
   providers' commands themselves, so their `--version` counts too: no start of a custom ACP
   provider over several intervals, at construction and after a config change lays one, while a
@@ -987,9 +983,9 @@ The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSc
 - **On any other provider `modes` is ignored**: the key is read only where a custom ACP provider is
   built. A refusal would have to sit in `ProviderOverridesSchema`'s refinement, which the patch does
   not run and which fails the whole config file at load; a built-in's modes are its own.
-- **A daemon without S11** takes a patch with `modes` without a word: the reply and `config.get` show
+- **A daemon without S10** takes a patch with `modes` without a word: the reply and `config.get` show
   the key until the daemon restarts, `config.json` drops it, and the registry ignores it, so the
-  provider is probed as upstream. A plugin checks `S11` before it counts on the key.
+  provider is probed as upstream. A plugin checks `S10` before it counts on the key.
 
 **A plugin's listing of an ACP program.** With its lists declared, a provider is never started to
 list them, so a plugin learns what an agent offers today only by asking for it. One call starts an
@@ -997,8 +993,8 @@ ACP program once and answers what one session of it gives. The contract:
 `PaseoProviderActions.probeAcp` with `PaseoAcpProbeInput` and `PaseoAcpProbeResult` in `packages/client/src/index.ts`, from
 `ProviderAcpProbeRequestMessageSchema` and `ProviderAcpProbeResponseMessageSchema` in
 `packages/protocol/src/messages.ts` (`env` goes over the daemon's environment; `options` are checked as
-an ACP provider's are, S10's key among them, and upstream's own keys shape the probe's `initialize`
-as they do a provider's; S10's `systemPromptMeta` reaches no agent, a probe having no system prompt);
+an ACP provider's are, S9's key among them, and upstream's own keys shape the probe's `initialize`
+as they do a provider's; S9's `systemPromptMeta` reaches no agent, a probe having no system prompt);
 for a plugin's author, `public-docs/sdk/reference.md`, its row.
 
 - **What it does.** The ACP client's own catalogue read, as `fetchCatalog` makes it: the program
@@ -1010,7 +1006,7 @@ for a plugin's author, `public-docs/sdk/reference.md`, its row.
   answered by `provider.acp_probe.response`.
 - **It takes the program, not a provider id**, so it holds for an agent no provider is laid for. A
   provider laid without its lists, to be read, is started at the lay and at each Refresh, which is
-  what S11 exists to stop. What any provider's config declares does not change the answer.
+  what S10 exists to stop. What any provider's config declares does not change the answer.
 - **It keeps nothing.** No catalogue of the snapshot manager is read, written or dropped, no
   `providers_snapshot_update` is sent, the config is not touched.
 - **Bounds.** The limit is the daemon's catalogue refresh limit (`catalogRefreshTimeoutMs`; its
@@ -1024,8 +1020,8 @@ for a plugin's author, `public-docs/sdk/reference.md`, its row.
   `timed_out` (the limit, named in `error`), `failed` (a refused `initialize` or `session/new`, with
   the agent's own message in `error`).
 - **Nothing of Paseo's sends it**: the app, the CLI and the MCP tools never do; it runs only on a
-  client's or plugin's request. A daemon without S11 leaves the request unanswered (the client's
-  call times out), so a plugin checks `S11` first.
+  client's or plugin's request. A daemon without S10 leaves the request unanswered (the client's
+  call times out), so a plugin checks `S10` first.
 
 **Why upstream does not give it.** A custom ACP provider's config can give its models but not its
 modes, and a provider with no modes is probed for them: each lay and each Refresh of such a
