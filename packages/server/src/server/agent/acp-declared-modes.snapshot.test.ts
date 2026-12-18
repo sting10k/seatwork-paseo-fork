@@ -135,7 +135,7 @@ function startManager(options: {
 }
 
 // The stand-in is a shell script run as the provider's command, which Windows cannot execute.
-describe.skipIf(process.platform === "win32")("S11 at the snapshot manager", () => {
+describe.skipIf(process.platform === "win32")("S10 at the snapshot manager", () => {
   test("custom ACP providers, declared or not, get no start from the background refresh over several intervals, at construction and when a config change lays them, while a provider derived from a built-in beside them is read at each interval", async () => {
     const root = await tempRoot();
     const derived = await standIn(root, "derived-entry");

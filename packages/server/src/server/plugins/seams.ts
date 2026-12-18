@@ -9,7 +9,7 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "S5", // agent.create.before sees agentId, parentAgentId and labels; agent.open.before persistEnv keeps named env across resume
   "S6", // an agent stays running while its background work runs; agent.finish.after reports each finish once
   "S7", // agent tool alwaysLoad lists a tool eagerly, on Codex too; on Codex, preapproved runs it without an approval prompt
-  "S9", // a Claude turn that failed on an API error carries Claude Code's kind of error as its code
-  "S10", // a custom ACP provider's options: systemPromptMeta
-  "S11", // a custom ACP provider may declare its modes; with its models too, nothing starts its program to list it; providers.probeAcp lists a program once
+  "S8", // a Claude turn that failed on an API error carries Claude Code's kind of error as its code
+  "S9", // a custom ACP provider's options: systemPromptMeta
+  "S10", // a custom ACP provider may declare its modes; with its models too, nothing starts its program to list it; providers.probeAcp lists a program once
 ];

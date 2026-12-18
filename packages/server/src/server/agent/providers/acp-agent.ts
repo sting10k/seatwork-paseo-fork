@@ -1277,7 +1277,7 @@ export class ACPAgentClient implements AgentClient {
     return catalog;
   }
 
-  /** The catalogue one probe session gives, with the mode the agent opened it in (S11's probe). */
+  /** The catalogue one probe session gives, with the mode the agent opened it in (S10's probe). */
   async readCatalog(
     options: FetchCatalogOptions,
     context?: ProviderRefreshContext,

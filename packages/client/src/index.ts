@@ -736,7 +736,7 @@ export interface PaseoProviderActions {
   ): Promise<PaseoUsageReportsResult>;
   subscribe(handler: (update: PaseoProviderSnapshotUpdate) => void): () => void;
   /**
-   * S11: one listing of an ACP program, whatever any provider declares: the daemon starts the
+   * S10: one listing of an ACP program, whatever any provider declares: the daemon starts the
    * command once, opens one session in `cwd` (the home folder when absent) and closes it, and
    * answers the models and modes that session gives. Nothing is kept. A failure is `code` with
    * `error`, and empty lists.

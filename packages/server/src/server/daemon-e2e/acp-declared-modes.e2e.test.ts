@@ -112,7 +112,7 @@ async function layListAndRefresh(client: DaemonClient, fixture: Fixture, declare
   await client.refreshProvidersSnapshot({ providers: [PROVIDER_ID] });
 }
 
-test("S11: an ACP provider laid with its models and modes is listed and refreshed in every folder without its program starting", async () => {
+test("S10: an ACP provider laid with its models and modes is listed and refreshed in every folder without its program starting", async () => {
   const fixture = await createFixture();
   const client = await startDaemon(fixture);
 
@@ -142,7 +142,7 @@ test("S11: an ACP provider laid with its models and modes is listed and refreshe
   }
 }, 90_000);
 
-test("S11: an empty modes list declares that the agent has none: nothing starts, and a create that names a mode is refused", async () => {
+test("S10: an empty modes list declares that the agent has none: nothing starts, and a create that names a mode is refused", async () => {
   const fixture = await createFixture();
   const client = await startDaemon(fixture);
 
@@ -158,7 +158,7 @@ test("S11: an empty modes list declares that the agent has none: nothing starts,
   expect(await starts(fixture)).toBe(0);
 }, 90_000);
 
-test("S11: the same provider without modes has its program started to list it, and again at each refresh", async () => {
+test("S10: the same provider without modes has its program started to list it, and again at each refresh", async () => {
   const fixture = await createFixture();
   const client = await startDaemon(fixture);
 
@@ -168,7 +168,7 @@ test("S11: the same provider without modes has its program started to list it, a
   expect(await starts(fixture)).toBeGreaterThanOrEqual(3);
 }, 90_000);
 
-test("S11: an agent created on such a provider in a declared mode starts the program once and takes its modes from its own session", async () => {
+test("S10: an agent created on such a provider in a declared mode starts the program once and takes its modes from its own session", async () => {
   const fixture = await createFixture();
   const client = await startDaemon(fixture);
   await layListAndRefresh(client, fixture, { modes: DECLARED_MODES });
@@ -307,7 +307,7 @@ async function settle(updates: unknown[], quietMs: number, maxMs: number): Promi
   }
 }
 
-test("S11: a plugin's probe of a laid provider's program starts it once and answers what the program gives, not what is declared; the laid provider's entries do not change", async () => {
+test("S10: a plugin's probe of a laid provider's program starts it once and answers what the program gives, not what is declared; the laid provider's entries do not change", async () => {
   const fixture = await createFixture();
   const { client, url } = await startDaemonAt(fixture);
   await layListAndRefresh(client, fixture, { modes: DECLARED_MODES });
@@ -371,7 +371,7 @@ test("S11: a plugin's probe of a laid provider's program starts it once and answ
   ]);
 }, 90_000);
 
-test("S11: a probe of a program no provider names starts it once, in the home folder when none is given", async () => {
+test("S10: a probe of a program no provider names starts it once, in the home folder when none is given", async () => {
   const fixture = await createFixture();
   const client = await startDaemon(fixture);
 
@@ -383,7 +383,7 @@ test("S11: a probe of a program no provider names starts it once, in the home fo
   expect(isRunning(pids[0]!)).toBe(false);
 }, 90_000);
 
-test("S11: a probe whose options an ACP provider's create would refuse comes back invalid_input, and starts nothing", async () => {
+test("S10: a probe whose options an ACP provider's create would refuse comes back invalid_input, and starts nothing", async () => {
   const fixture = await createFixture();
   const client = await startDaemon(fixture);
 
@@ -397,7 +397,7 @@ test("S11: a probe whose options an ACP provider's create would refuse comes bac
   expect(await startedPids(fixture)).toEqual([]);
 }, 90_000);
 
-test("S11: a probe the program refuses, a probe it never answers and a probe of a missing program come back as errors, with no process left", async () => {
+test("S10: a probe the program refuses, a probe it never answers and a probe of a missing program come back as errors, with no process left", async () => {
   // The daemon's catalogue refresh limit, which the probe also keeps, read when the daemon starts.
   vi.stubEnv("PASEO_PROVIDER_REFRESH_TIMEOUT_MS", "1500");
   onTestFinished(() => void vi.unstubAllEnvs());
@@ -436,7 +436,7 @@ async function standInProgram(fixture: Fixture): Promise<string> {
 }
 
 test.skipIf(process.platform === "win32")(
-  "S11: a probe runs its program once, for the ACP session alone: no launch check runs it with --version",
+  "S10: a probe runs its program once, for the ACP session alone: no launch check runs it with --version",
   async () => {
     const fixture = await createFixture();
     const client = await startDaemon(fixture);

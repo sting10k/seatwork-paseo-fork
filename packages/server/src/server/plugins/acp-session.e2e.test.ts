@@ -15,7 +15,7 @@ const STUB = fileURLToPath(
 
 const SESSION_OPTIONS = { systemPromptMeta: "stub.role.text" };
 
-/** The `_meta` S10 sends for an agent whose system prompt is `prompt`. */
+/** The `_meta` S9 sends for an agent whose system prompt is `prompt`. */
 function metaFor(prompt: string) {
   return { stub: { role: { text: prompt } } };
 }
@@ -128,7 +128,7 @@ async function promptedSessions(fixture: Fixture): Promise<Set<string>> {
   );
 }
 
-test("S10: the system prompt reaches each session the agent opens, and S2's reload reaches the next open", async () => {
+test("S9: the system prompt reaches each session the agent opens, and S2's reload reaches the next open", async () => {
   const fixture = await createFixture();
   const first = await startDaemon(fixture, { options: SESSION_OPTIONS, loadSession: true }, false);
   const agent = await first.client.createAgent({
@@ -208,7 +208,7 @@ test("S10: the system prompt reaches each session the agent opens, and S2's relo
   }
 }, 90_000);
 
-test("S10 unset: an ACP provider without systemPromptMeta sends no _meta, before and after a reload", async () => {
+test("S9 unset: an ACP provider without systemPromptMeta sends no _meta, before and after a reload", async () => {
   const fixture = await createFixture();
   const running = await startDaemon(fixture, { loadSession: true }, true);
   onTestFinished(async () => {
@@ -234,7 +234,7 @@ test("S10 unset: an ACP provider without systemPromptMeta sends no _meta, before
   expect(opened.filter((request) => "_meta" in request.params)).toEqual([]);
 }, 60_000);
 
-test("S10: a create on a provider with a bad option value is refused with an error that names the provider and the option", async () => {
+test("S9: a create on a provider with a bad option value is refused with an error that names the provider and the option", async () => {
   const fixture = await createFixture();
   const running = await startDaemon(
     fixture,
@@ -252,7 +252,7 @@ test("S10: a create on a provider with a bad option value is refused with an err
   expect(await openings(fixture)).toEqual([]);
 }, 60_000);
 
-test("S10: a create whose own options carry a bad value is refused with an error that names the provider and the option", async () => {
+test("S9: a create whose own options carry a bad value is refused with an error that names the provider and the option", async () => {
   const fixture = await createFixture();
   const running = await startDaemon(fixture, { options: SESSION_OPTIONS, loadSession: true }, true);
   onTestFinished(async () => {
