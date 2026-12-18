@@ -8,6 +8,7 @@ import pino from "pino";
 import { expect, test, vi } from "vitest";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { createTempDir } from "../../test-utils/temp-dir.js";
 import { CodexAppServerAgentClient } from "../agent/providers/codex-app-server-agent.js";
 import type { AgentPermissionRequest } from "../agent/agent-sdk-types.js";
 
@@ -25,7 +26,6 @@ function pluginSource(callLog: string): string {
 import { appendFileSync } from "node:fs";
 import { z } from "zod";
 import { defineAgentTool } from "@getpaseo/plugin/server";
-import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 const tool = (name, preapproved) => defineAgentTool({
   name, description: "Records a note", preapproved,
   input: z.object({ text: z.string() }),
@@ -112,7 +112,8 @@ async function startStubModel(toolName: string): Promise<Server> {
 }
 
 async function runCodexTurnCalling(toolName: string) {
-  const directory = await createTempDir("paseo-tool-approval-", { cleanup: "manual" });
+  // Removed after the assertions, with upstream's retries for a folder the Codex tree still holds.
+  const directory = await createTempDir("paseo-tool-approval-");
   const codexHome = path.join(directory, "codex-home");
   const callLog = path.join(directory, "calls.log");
   const model = await startStubModel(toolName);
@@ -181,7 +182,6 @@ async function runCodexTurnCalling(toolName: string) {
     await daemon.close();
     vi.unstubAllEnvs();
     model.close();
-    await removeTempDir(directory);
   }
 }
 
