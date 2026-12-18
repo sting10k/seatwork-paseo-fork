@@ -65,6 +65,20 @@ env:
     src/server/agent/agent-mcp.e2e.test.ts
     src/server/plugins/agent-tools.e2e.test.ts
   INTEGRATION_SECOND_FILTER: 'agent MCP protocol negotiation|merges into|creates a worktree and auto-archives both|versioned runtime|oversized attachments|connected hosts|password-protected daemon refuses|replays selected OMP history|changes the launch wrap|negotiates protected endpoint security'
+  # The stack's own e2e files, which upstream's test:integration does not name; "Check every stack e2e file is run" fails when the stack adds or changes one that no step names.
+  SEAM_E2E_FILES: >-
+    src/server/daemon-e2e/acp-declared-modes.e2e.test.ts
+    src/server/plugins/acp-running-tools.e2e.test.ts
+    src/server/plugins/acp-session.e2e.test.ts
+    src/server/plugins/agent-create-hook.e2e.test.ts
+    src/server/plugins/agent-finished.e2e.test.ts
+    src/server/plugins/agent-tool-approval.e2e.test.ts
+    src/server/plugins/codex-background-commands.e2e.test.ts
+    src/server/plugins/codex-offered-tools.e2e.test.ts
+    src/server/plugins/delivery.e2e.test.ts
+    src/server/plugins/plugin-sdk-seams.e2e.test.ts
+    src/server/plugins/turn-deliveries.e2e.test.ts
+    src/server/plugins/turns.e2e.test.ts
 
 jobs:
   daemon:
@@ -136,6 +150,36 @@ jobs:
           }
           if (changed) process.exit(1);
           console.log(`${copied.length} copied scripts match.`);
+
+      # Fails when an e2e file the stack adds or changes over its upstream tag (v + the root package.json version, fetched from upstream) is named by no step.
+      - name: Check every stack e2e file is run
+        shell: node {0}
+        run: |
+          const { execFileSync } = require("node:child_process");
+          const fs = require("node:fs");
+          const env = process.env;
+          const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
+          const version = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+          if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`root package.json version ${version} is not an upstream release`);
+          git("fetch", "--no-tags", "https://github.com/getpaseo/paseo.git", `refs/tags/v${version}:refs/seatwork/upstream`);
+          const base = git("rev-parse", "refs/seatwork/upstream^{commit}").trim();
+          try {
+            execFileSync("git", ["merge-base", "--is-ancestor", base, "HEAD"]);
+          } catch {
+            console.error(`v${version} (${base}) is not an ancestor of HEAD: the stack's files over it cannot be read`);
+            process.exit(1);
+          }
+          const stack = git("diff", "--name-only", "--no-renames", "--diff-filter=d", base, "HEAD", "--", "packages/")
+            .split("\n")
+            .filter((file) => file.endsWith(".e2e.test.ts"));
+          const files = (list) => list.split(/\s+/).filter(Boolean).map((file) => `packages/server/${file}`);
+          const named = new Set([env.INTEGRATION_FIRST_FILES, env.INTEGRATION_SECOND_FILES, env.SEAM_E2E_FILES].flatMap(files));
+          const stale = files(env.SEAM_E2E_FILES).filter((file) => !fs.existsSync(file));
+          const unrun = stack.filter((file) => !named.has(file));
+          for (const file of unrun) console.error(`${file}: the stack adds or changes it over v${version}, and no step runs it`);
+          for (const file of stale) console.error(`${file}: SEAM_E2E_FILES names it, and the tree has no such file`);
+          if (unrun.length || stale.length) process.exit(1);
+          console.log(`${stack.length} e2e files of the stack over v${version} (${base}), each run by a step:\n  ${stack.join("\n  ")}`);
 
       - name: protocol tests
         if: ${{ !cancelled() }}
@@ -221,6 +265,24 @@ jobs:
           # relay-transport "password-protected daemon refuses a relay client without the password": the same relay.
           # relay-transport "updated client negotiates protected endpoint security through the relay": the same relay.
           SKIP: "an idle prompt during a plugin restart keeps the agent's session, with its subagents running|connected hosts route RPC and binary traffic through local E2EE relay and recover scopes|password-protected daemon refuses a relay client without the password|updated client negotiates protected endpoint security through the relay"
+        run: *run_vitest
+
+      - name: seam e2e tests
+        if: ${{ !cancelled() }}
+        shell: node {0}
+        env:
+          DIR: packages/server
+          ARGS: --fileParallelism ${{ env.SEAM_E2E_FILES }}
+        run: *run_vitest
+
+      # The S7 cases of agent-tools, whose other cases upstream's second half filters.
+      - name: seam e2e tests, S7 cases of agent-tools
+        if: ${{ !cancelled() }}
+        shell: node {0}
+        env:
+          DIR: packages/server
+          ARGS: src/server/plugins/agent-tools.e2e.test.ts
+          FILTER: "S7:"
         run: *run_vitest
 
       - name: built-in plugin tests
