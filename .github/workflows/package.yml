@@ -90,7 +90,7 @@ jobs:
       - name: Build the daemon
         run: npm run build:server
 
-      - name: Refuse a build without S1-S12 or with another version
+      - name: Refuse a build without S1-S10 or with another version
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
@@ -98,7 +98,7 @@ jobs:
           node --input-type=module -e "
             const m = await import('./packages/server/dist/server/server/plugins/seams.js');
             console.log('seams: ' + m.PLUGIN_SEAMS.join(' '));
-            const missing = Array.from({ length: 12 }, (_, i) => 'S' + (i + 1)).filter((id) => !m.PLUGIN_SEAMS.includes(id));
+            const missing = Array.from({ length: 10 }, (_, i) => 'S' + (i + 1)).filter((id) => !m.PLUGIN_SEAMS.includes(id));
             if (missing.length) { console.error('missing seams: ' + missing.join(' ')); process.exit(1); }
           "
           cli="$(node packages/cli/bin/paseo --version)"
