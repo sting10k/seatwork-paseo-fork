@@ -1,4 +1,4 @@
-// A stdio ACP agent for S11's tests. argv[2] is a JSON scenario:
+// A stdio ACP agent for S10's tests. argv[2] is a JSON scenario:
 //   starts: a file one JSON line { pid } is appended to each time the program starts
 //   log:    a file each session request is appended to as { method, params }, one JSON line each
 //   refuse: session/new is refused with this message

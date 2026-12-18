@@ -48,7 +48,7 @@ export const ProviderProfileModelSchema = z.object({
   thinkingOptions: z.array(ProviderProfileThinkingOptionSchema).optional(),
 });
 
-// S11: modes a provider that extends "acp" declares, so its catalogue needs no probe of its program.
+// S10: modes a provider that extends "acp" declares, so its catalogue needs no probe of its program.
 export const ProviderProfileModeSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),

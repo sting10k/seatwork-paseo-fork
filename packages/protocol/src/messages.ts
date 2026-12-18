@@ -2669,7 +2669,7 @@ export const AgentReloadRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
-// S11: one listing of an ACP program, started once with this command, env and folder (the home
+// S10: one listing of an ACP program, started once with this command, env and folder (the home
 // folder when none); what any provider's config declares does not change the answer.
 export const ProviderAcpProbeRequestMessageSchema = z.object({
   type: z.literal("provider.acp_probe.request"),

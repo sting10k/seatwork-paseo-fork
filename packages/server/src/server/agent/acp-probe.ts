@@ -21,7 +21,7 @@ function failure(code: ACPProbeFailureCode, error: unknown): ACPProbeAnswer {
 }
 
 /**
- * S11: one listing of an ACP program on a plugin's request, whatever any provider declares: the
+ * S10: one listing of an ACP program on a plugin's request, whatever any provider declares: the
  * program started once, one probe session opened and closed as the ACP client's own catalogue
  * opens it, no prompt sent, nothing kept. One probe runs at a time; a later call waits its turn.
  * Once `stopped` aborts, a running probe ends its program and a later one starts nothing.
