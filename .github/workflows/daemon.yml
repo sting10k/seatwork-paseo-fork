@@ -91,11 +91,53 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 110
+    # Room for the server steps on Windows under upstream's cap of 2 fork workers (packages/server/vitest.config.ts at 0.22.1).
+    timeout-minutes: 150
     steps:
       - name: Log runner capacity
         run: |
           node -e "const os = require('node:os'); console.log(JSON.stringify({cpus: os.cpus().length, model: os.cpus()[0].model, ramGiB: os.totalmem() / 2 ** 30}))"
+
+      # As upstream's ci.yml at 0.22.1 for its Windows server jobs, whose vitest config now caps Windows at 2 fork workers: Defender skips the workspace, the temp folders and the test processes.
+      - name: Configure Windows Defender exclusions
+        if: ${{ runner.os == 'Windows' }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          [string[]]$paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $env:TEMP,
+            $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Temp" })
+          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+          $processes = @("node.exe", "git.exe", "sh.exe", "bash.exe", "gh.exe", "esbuild.exe")
+
+          Write-Host "Requested Defender ExclusionPath: $($paths -join '; ')"
+          Write-Host "Requested Defender ExclusionProcess: $($processes -join '; ')"
+
+          try {
+            if ($paths -and $paths.Count -gt 0) {
+              Add-MpPreference -ExclusionPath $paths
+              Write-Host "Add-MpPreference -ExclusionPath succeeded."
+            }
+          } catch {
+            Write-Warning "Add-MpPreference -ExclusionPath failed: $($_.Exception.Message)"
+          }
+
+          try {
+            Add-MpPreference -ExclusionProcess $processes
+            Write-Host "Add-MpPreference -ExclusionProcess succeeded."
+          } catch {
+            Write-Warning "Add-MpPreference -ExclusionProcess failed: $($_.Exception.Message)"
+          }
+
+          try {
+            $pref = Get-MpPreference
+            Write-Host "Effective Defender ExclusionPath: $($pref.ExclusionPath -join '; ')"
+            Write-Host "Effective Defender ExclusionProcess: $($pref.ExclusionProcess -join '; ')"
+          } catch {
+            Write-Warning "Get-MpPreference failed: $($_.Exception.Message)"
+          }
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
