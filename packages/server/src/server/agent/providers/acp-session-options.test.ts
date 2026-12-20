@@ -44,7 +44,7 @@ async function openings(): Promise<Array<{ method: string; params: { _meta?: unk
     .filter((request) => request.method !== "session/prompt");
 }
 
-test("S9: the daemon's appended prompt follows the agent's own at the named path, a blank line between", async () => {
+test("S8: the daemon's appended prompt follows the agent's own at the named path, a blank line between", async () => {
   const session = await configuredClient().createSession({
     provider: "stub",
     cwd: dir,
@@ -64,7 +64,7 @@ test("S9: the daemon's appended prompt follows the agent's own at the named path
   ]);
 });
 
-test("S9: the daemon's appended prompt follows the agent's own on session/load and session/resume too", async () => {
+test("S8: the daemon's appended prompt follows the agent's own on session/load and session/resume too", async () => {
   const prompts = {
     systemPrompt: "the role",
     daemonAppendSystemPrompt: "the daemon's addition",
@@ -108,7 +108,7 @@ function createOn(options: Record<string, unknown>) {
   return registry.stub.createClient(logger).createSession({ provider: "stub", cwd: dir });
 }
 
-test("S9: a provider whose systemPromptMeta is not a dotted path of keys opens no session", async () => {
+test("S8: a provider whose systemPromptMeta is not a dotted path of keys opens no session", async () => {
   await expect(createOn({ systemPromptMeta: "stub..role" })).rejects.toThrow();
   expect(await openings()).toEqual([]);
 });

@@ -1,4 +1,4 @@
-// A stdio ACP agent for S9's and S6's tests. argv[2] is a JSON scenario:
+// A stdio ACP agent for S8's and S6's tests. argv[2] is a JSON scenario:
 //   log:         a file each request is appended to as { method, params }, one JSON line each;
 //                a session/new line also names the session it opened
 //   loadSession: the agent loads sessions (session/load); else it resumes them (session/resume)

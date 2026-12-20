@@ -1,4 +1,4 @@
-// S9: a custom ACP provider's session options. They put the agent's system prompt in the `_meta`
+// S8: a custom ACP provider's session options. They put the agent's system prompt in the `_meta`
 // of its own session requests. See SEATWORK.md.
 import { z } from "zod";
 import type { AgentSessionConfig } from "../agent-sdk-types.js";
@@ -6,7 +6,7 @@ import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { composeSystemPromptParts } from "../system-prompt.js";
 import { ACPRunningToolsOptionsShape } from "./acp-running-tools.js";
 
-/** The S9 keys of `ACPProviderOptionsSchema`; a provider that sets none sends what upstream sends. */
+/** The S8 keys of `ACPProviderOptionsSchema`; a provider that sets none sends what upstream sends. */
 export const ACPSessionOptionsShape = {
   systemPromptMeta: z
     .string()
@@ -25,7 +25,7 @@ type ACPSessionMetaSource = Pick<
 
 /**
  * Returns an ACP client's session options unchanged, or throws an error that names the provider and
- * each of S9's and S6's options that is not valid, before the validator's own words.
+ * each of S8's and S6's options that is not valid, before the validator's own words.
  */
 export function checkACPSessionOptions(
   providerId: string,
