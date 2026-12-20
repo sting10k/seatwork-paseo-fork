@@ -2512,9 +2512,14 @@ export class AgentManager {
     awaited.onAwaitedChange((agentId) => this.dispatch({ type: "waiting_on", agentId }));
   }
 
-  /** The live session started work that will start another turn by itself. */
+  /** The live session started work that will start another turn by itself, or work its turn left running holds it. */
   hasPendingWakeup(agentId: string): boolean {
-    return this.agents.get(agentId)?.session.hasPendingWakeup?.() ?? false;
+    const agent = this.agents.get(agentId);
+    if (!agent) return false;
+    return (
+      agent.session.hasPendingWakeup?.() === true ||
+      this.finishHold.isHeld(agent, this.runs.hasRun(agentId))
+    );
   }
 
   private publishBackgroundWork(agentId: string, items: AgentBackgroundWorkItem[] | null): void {
@@ -6624,7 +6629,10 @@ export class AgentManager {
     return { status: "settled" };
   }
 
-  /** Lets an agent that only its background work kept running go idle, or claim a ready queued follow-up as a turn's end does. */
+  /**
+   * Lets an agent that only its background work kept running go idle, or claim a ready queued follow-up as a turn's end does.
+   * Subscriptions take an idle agent's settling from a background work frame, as when work ends after an idle turn end.
+   */
   private releaseHeldAgent(agent: ActiveManagedAgent): void {
     if (
       agent.pendingTurnClaim === "replacement" ||
@@ -6639,6 +6647,7 @@ export class AgentManager {
       return;
     }
     this.touchUpdatedAt(agent);
+    this.publishBackgroundWork(agent.id, this.backgroundWork.list(agent.id));
     this.emitState(agent);
   }
 

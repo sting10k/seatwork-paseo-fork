@@ -578,8 +578,26 @@ async function createPeer(
     cwd: room.workspace,
     title: "Lead",
   });
+  const created = await (
+    await agentToolsOf(room, lead.id)
+  )({
+    name: "create_agent",
+    args: { title: "Peer", provider: "claude/scripted", initialPrompt },
+  });
+  const peerId = String(created.structuredContent?.agentId);
+  await expect.poll(() => room.provider.sessions.length, { timeout: 10_000 }).toBe(2);
+  const leadSession = room.provider.sessions[0]!;
+  const notices = () => noticesAbout(leadSession, peerId);
+  return { leadId: lead.id, peerId, notices };
+}
+
+/** The agent tools an agent calls, reached as the owner names it the caller. */
+async function agentToolsOf(
+  room: Awaited<ReturnType<typeof startRoom<BackgroundClient>>>,
+  callerAgentId: string,
+) {
   const url = new URL("/_internal/mcp/agents", `http://127.0.0.1:${room.daemon.port}`);
-  url.searchParams.set("callerAgentId", lead.id);
+  url.searchParams.set("callerAgentId", callerAgentId);
   const mcp = await experimental_createMCPClient({
     transport: new StreamableHTTPClientTransport(url, {
       requestInit: ownerRequest(room.daemon.ownerEndpoint!),
@@ -593,18 +611,14 @@ async function createPeer(
     mcp,
     "callTool",
   ).bind(mcp);
-  const created = await callTool({
-    name: "create_agent",
-    args: { title: "Peer", provider: "claude/scripted", initialPrompt },
-  });
-  const peerId = String(created.structuredContent?.agentId);
-  await expect.poll(() => room.provider.sessions.length, { timeout: 10_000 }).toBe(2);
-  const leadSession = room.provider.sessions[0]!;
-  const notices = () =>
-    leadSession.prompts.filter(
-      (prompt) => prompt.includes('kind="agent-notification"') && prompt.includes(peerId),
-    );
-  return { leadId: lead.id, peerId, notices };
+  return callTool;
+}
+
+/** The subscription notices about `agentId` a session was prompted with. */
+function noticesAbout(session: BackgroundSession, agentId: string): string[] {
+  return session.prompts.filter(
+    (prompt) => prompt.includes('kind="agent-notification"') && prompt.includes(agentId),
+  );
 }
 
 async function createHeldAgent(
@@ -894,7 +908,135 @@ test("background work that settles with no turn after it still releases the agen
     .poll(() => hooks(room.log, peerId, "agent.finished"), { timeout: 10_000 })
     .toEqual([expect.objectContaining({ outcome: { kind: "idle" } })]);
   await expect.poll(notices, { timeout: 20_000 }).toHaveLength(1);
+  expect(notices()[0]).toContain(`Agent ${peerId} (Peer) finished.`);
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(notices()).toHaveLength(1);
 }, 60_000);
+
+test("a held agent's silent release is told to each subscriber it did not report to itself", async () => {
+  const room = await startRoom("finish-seam-settle-two-");
+  const { leadId, peerId, notices } = await createPeer(room);
+  await expect
+    .poll(async () => (await hooks(room.log, peerId, "agent.turn_ended")).length, {
+      timeout: 20_000,
+    })
+    .toBe(1);
+  const watcher = await room.client.createAgent({
+    provider: "claude",
+    cwd: room.workspace,
+    title: "Watcher",
+  });
+  await expect.poll(() => room.provider.sessions.length, { timeout: 10_000 }).toBe(3);
+  const watcherNotices = () => noticesAbout(room.provider.sessions[2]!, peerId);
+  await (
+    await agentToolsOf(room, watcher.id)
+  )({
+    name: "subscribe_agent",
+    args: { agentId: peerId },
+  });
+  // While held, the peer reports to its Lead itself and starts no further work.
+  await room.client.sendAgentMessage(leadId, "The checks run; that is all from me", {
+    sourceAgentId: peerId,
+    activeTurnBehavior: "queue",
+  });
+
+  room.provider.sessionOf(BACKGROUND_PROMPT).settle();
+  await expect.poll(watcherNotices, { timeout: 20_000 }).toHaveLength(1);
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(watcherNotices()).toHaveLength(1);
+  expect(notices()).toEqual([]);
+}, 60_000);
+
+test("a turn sent now to a held agent ends held, and the release after it is told to the subscriber once", async () => {
+  const room = await startRoom("finish-seam-settle-replaced-");
+  const { peerId, notices } = await createPeer(room);
+  const ended = async () => (await hooks(room.log, peerId, "agent.turn_ended")).length;
+  await expect.poll(ended, { timeout: 20_000 }).toBe(1);
+
+  await room.client.invokePluginRpc(PLUGIN_ID, "deliver", {
+    agentId: peerId,
+    text: "Next task",
+    when: "now",
+  });
+  await expect.poll(ended, { timeout: 10_000 }).toBe(2);
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(lifecycleOf(room.daemon, peerId)).toBe("running");
+  expect(notices()).toEqual([]);
+
+  room.provider.sessionOf(BACKGROUND_PROMPT).settle();
+  await expect.poll(notices, { timeout: 20_000 }).toHaveLength(1);
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(notices()).toHaveLength(1);
+}, 60_000);
+
+test("a person's Stop of a held agent is reported stopped to plugins and finished to its subscriber, once each", async () => {
+  const room = await startRoom("finish-seam-settle-stopped-");
+  const { peerId, notices } = await createPeer(room);
+  await expect
+    .poll(async () => (await hooks(room.log, peerId, "agent.turn_ended")).length, {
+      timeout: 20_000,
+    })
+    .toBe(1);
+  expect(lifecycleOf(room.daemon, peerId)).toBe("running");
+
+  await room.client.cancelAgent(peerId);
+  await expect.poll(() => lifecycleOf(room.daemon, peerId), { timeout: 10_000 }).toBe("idle");
+  await expect
+    .poll(() => hooks(room.log, peerId, "agent.finished"), { timeout: 10_000 })
+    .toEqual([expect.objectContaining({ outcome: { kind: "stopped" } })]);
+  await expect.poll(notices, { timeout: 20_000 }).toHaveLength(1);
+  expect(notices()[0]).toContain(`Agent ${peerId} (Peer) finished.`);
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(notices()).toHaveLength(1);
+}, 60_000);
+
+test("a grandparent waits while its grandchild is held, and hears of its child once, after the child heard of the release", async () => {
+  const room = await startRoom("finish-seam-settle-three-");
+  const { leadId, peerId, notices } = await createPeer(room, OPEN_PROMPT);
+  await expect.poll(() => room.provider.sessions.length, { timeout: 10_000 }).toBe(2);
+  const peerSession = room.provider.sessionOf(OPEN_PROMPT);
+  const created = await (
+    await agentToolsOf(room, peerId)
+  )({
+    name: "create_agent",
+    args: { title: "Child", provider: "claude/scripted", initialPrompt: BACKGROUND_PROMPT },
+  });
+  const childId = String(created.structuredContent?.agentId);
+  await expect
+    .poll(async () => (await hooks(room.log, childId, "agent.turn_ended")).length, {
+      timeout: 20_000,
+    })
+    .toBe(1);
+  expect(lifecycleOf(room.daemon, childId)).toBe("running");
+
+  // The Lead's wait, read at each change of it, with whether the peer had heard of its child yet.
+  const manager = room.daemon.daemon.agentManager;
+  const waits: Array<{ waitingOn: number; peerHeard: boolean }> = [];
+  const unsubscribe = manager.subscribe(
+    (event) => {
+      if (event.type !== "waiting_on") return;
+      waits.push({
+        waitingOn: manager.getAgentWaitingOn(leadId),
+        peerHeard: noticesAbout(peerSession, childId).length > 0,
+      });
+    },
+    { agentId: leadId, replayState: false },
+  );
+  onTestFinished(unsubscribe);
+
+  peerSession.finishOpenTurn();
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(lifecycleOf(room.daemon, peerId)).toBe("idle");
+  expect(manager.getAgentWaitingOn(leadId)).toBeGreaterThan(0);
+  expect(notices()).toEqual([]);
+
+  room.provider.sessionOf(BACKGROUND_PROMPT).settle();
+  await expect.poll(() => noticesAbout(peerSession, childId), { timeout: 20_000 }).toHaveLength(1);
+  await expect.poll(notices, { timeout: 20_000 }).toHaveLength(1);
+  await new Promise((resolve) => setTimeout(resolve, NOTICE_WINDOW_MS));
+  expect(notices()).toHaveLength(1);
+  expect(waits.filter((wait) => !wait.peerHeard && wait.waitingOn === 0)).toEqual([]);
+}, 90_000);
 
 test("a settling the daemon reads after new work started does not release the agent", async () => {
   const room = await startRoom("finish-seam-settle-late-");
