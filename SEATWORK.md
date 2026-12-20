@@ -538,7 +538,7 @@ reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 
 **Upstream files**, under `packages/server/src/server` unless named: `agent/agent-manager.ts`,
 `agent/agent-sdk-types.ts`, `agent/provider-registry.ts`, `agent/plugin-delivery/index.ts`,
-`agent/mcp-server.test.ts`, `agent/providers/claude/agent.ts`,
+`agent/providers/claude/agent.ts`,
 `agent/providers/claude/agent.runtime-exit.test.ts`, `agent/providers/claude/runtime-safety.ts`,
 `plugins/lifecycle/turns.ts`, `plugins/lifecycle/handlers.test.ts` (the legacy name),
 `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,

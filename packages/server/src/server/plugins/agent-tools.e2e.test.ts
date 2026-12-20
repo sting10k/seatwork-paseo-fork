@@ -2679,7 +2679,7 @@ test("the agent endpoint withholds the tools its provider disables from the agen
   }
 }, 60_000);
 
-test("the agent endpoint refuses a client of either era with neither an agent's token nor the local credential, and holds an agent's token to its own id", async () => {
+test("the agent endpoint refuses a client of either era with neither an agent's token nor the daemon's owner endpoint, and holds an agent's token to its own id", async () => {
   const h = await setup();
   try {
     const attached = await h.create({ x: "y" });

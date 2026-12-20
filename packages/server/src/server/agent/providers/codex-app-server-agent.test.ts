@@ -2807,7 +2807,7 @@ describe("Codex app-server provider", () => {
     const session = await createProviderWithFakeAppServer(appServer).createSession(
       createConfig({
         providerOptions: { sandbox_mode: "read-only" },
-        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/mcp/agents" } },
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/_internal/mcp/agents" } },
       }),
       { agentId: "agent-1", preapprovedPaseoTools: ["plugin_note"], eagerPaseoTools: true },
     );
@@ -2818,7 +2818,7 @@ describe("Codex app-server provider", () => {
       };
       const paseo = threadStart.config["mcp_servers.paseo"];
       expect(paseo).toMatchObject({
-        url: "http://127.0.0.1/mcp/agents",
+        url: "http://127.0.0.1/_internal/mcp/agents",
         tools: { plugin_note: { approval_mode: "approve" } },
         omit_tools_from: ["code_mode"],
       });
@@ -2837,7 +2837,7 @@ describe("Codex app-server provider", () => {
       createConfig({
         providerOptions: { sandbox_mode: "read-only" },
         mcpServers: {
-          paseo: { type: "http", url: "http://127.0.0.1/mcp/agents" },
+          paseo: { type: "http", url: "http://127.0.0.1/_internal/mcp/agents" },
           "team.docs": { type: "http", url: "http://127.0.0.1/mcp/docs" },
         },
       }),
@@ -2850,7 +2850,7 @@ describe("Codex app-server provider", () => {
       };
       const servers = threadStart.config.mcp_servers;
       expect(servers?.paseo).toMatchObject({
-        url: "http://127.0.0.1/mcp/agents",
+        url: "http://127.0.0.1/_internal/mcp/agents",
         tools: { plugin_note: { approval_mode: "approve" } },
         omit_tools_from: ["code_mode"],
       });
@@ -2868,7 +2868,7 @@ describe("Codex app-server provider", () => {
     const session = await createProviderWithFakeAppServer(appServer).createSession(
       createConfig({
         providerOptions: { sandbox_mode: "read-only" },
-        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/mcp/agents" } },
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/_internal/mcp/agents" } },
         toolPolicy: buildVoiceModeToolPolicy(undefined),
       }),
       {
@@ -2883,7 +2883,7 @@ describe("Codex app-server provider", () => {
         config: Record<string, unknown>;
       };
       expect(threadStart.config["mcp_servers.paseo"]).toMatchObject({
-        url: "http://127.0.0.1/mcp/agents",
+        url: "http://127.0.0.1/_internal/mcp/agents",
         tools: {
           speak: { approval_mode: "approve" },
           plugin_note: { approval_mode: "approve" },
