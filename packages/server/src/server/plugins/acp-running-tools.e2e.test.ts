@@ -6,6 +6,7 @@ import { RUNNING_TOOLS_TURN_TIMES } from "../agent/providers/acp-running-tools.j
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { createTempDir } from "../../test-utils/temp-dir.js";
 
 const PLUGIN_ID = "acp-running-tools-seam";
 const PROVIDER_ID = "stub-acp";
@@ -64,7 +65,6 @@ interface Recorded {
 const pluginSource = (log: string) => `import { appendFileSync } from "node:fs";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { createTempDir } from "../../test-utils/temp-dir.js";
 
 const any = z.any();
 

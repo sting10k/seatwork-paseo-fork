@@ -5,6 +5,7 @@ import { expect, onTestFinished, test } from "vitest";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { createTempDir } from "../../test-utils/temp-dir.js";
 
 const PLUGIN_ID = "acp-session-seam";
 const PROVIDER_ID = "stub-acp";
@@ -22,7 +23,6 @@ function metaFor(prompt: string) {
 /** A plugin that reloads agents on request. */
 const pluginSource = `import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { createTempDir } from "../../test-utils/temp-dir.js";
 
 const any = z.any();
 

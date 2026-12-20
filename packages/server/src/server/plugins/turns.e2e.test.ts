@@ -20,6 +20,7 @@ import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { ownerRequest } from "../test-utils/owner-request.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 const PLUGIN_ID = "turn-seam";
 const CAPABILITIES = {
@@ -253,7 +254,6 @@ async function createRecordingPlugin(root: string, log: string): Promise<string>
     `import { appendFileSync } from "node:fs";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 const send = defineRpc({
   name: "send",
@@ -552,8 +552,7 @@ test("after a daemon stops without closing a running turn, its next start ends t
 }, 90_000);
 
 test("Seatwork fork (S1): rows kept under the id of a turn not started are not given to another turn that starts next", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "turn-seam-stray-"));
-  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const root = await createTempDir("turn-seam-stray-");
   const log = path.join(root, "hooks.jsonl");
   const { options, workspace } = await startRoom(root, log);
   const daemon = await createTestPaseoDaemon(options);
@@ -576,8 +575,7 @@ test("Seatwork fork (S1): rows kept under the id of a turn not started are not g
 }, 60_000);
 
 test("Seatwork fork (S1): rows kept for a turn a closed runtime never started are not given to a turn of its next session under the same id", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "turn-seam-stray-close-"));
-  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const root = await createTempDir("turn-seam-stray-close-");
   const log = path.join(root, "hooks.jsonl");
   const { options, workspace } = await startRoom(root, log);
   const daemon = await createTestPaseoDaemon(options);

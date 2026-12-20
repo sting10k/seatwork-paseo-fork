@@ -5,6 +5,7 @@ import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { createTempDir } from "../../test-utils/temp-dir.js";
 
 const PLUGIN_ID = "turn-deliveries";
 /** A plugin's text as an agent must read it: markup, quotes and a shell command, unescaped. */
@@ -34,7 +35,6 @@ async function writePlugin(directory: string, log: string): Promise<void> {
     `import { appendFileSync } from "node:fs";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { createTempDir } from "../../test-utils/temp-dir.js";
 
 const deliver = defineRpc({
   name: "deliver",

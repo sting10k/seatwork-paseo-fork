@@ -9,6 +9,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { CodexAppServerAgentClient } from "../agent/providers/codex-app-server-agent.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 // What a Codex agent's first model call offers, from a real Codex app-server against a stub
 // Responses endpoint and a throwaway CODEX_HOME: no model spend. Both models are code mode.
@@ -27,7 +28,6 @@ function pluginSource(alwaysLoad: boolean, callLog: string): string {
 import { appendFileSync } from "node:fs";
 import { z } from "zod";
 import { defineAgentTool } from "@getpaseo/plugin/server";
-import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 const tool = defineAgentTool({
   name: "plugin_note", description: "Records a note", alwaysLoad: ${alwaysLoad}, preapproved: true,
   input: z.object({ text: z.string() }),
