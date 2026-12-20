@@ -2512,14 +2512,9 @@ export class AgentManager {
     awaited.onAwaitedChange((agentId) => this.dispatch({ type: "waiting_on", agentId }));
   }
 
-  /** The live session started work that will start another turn by itself, or work its turn left running holds it. */
+  /** The live session started work that will start another turn by itself. */
   hasPendingWakeup(agentId: string): boolean {
-    const agent = this.agents.get(agentId);
-    if (!agent) return false;
-    return (
-      agent.session.hasPendingWakeup?.() === true ||
-      this.finishHold.isHeld(agent, this.runs.hasRun(agentId))
-    );
+    return this.agents.get(agentId)?.session.hasPendingWakeup?.() ?? false;
   }
 
   private publishBackgroundWork(agentId: string, items: AgentBackgroundWorkItem[] | null): void {
