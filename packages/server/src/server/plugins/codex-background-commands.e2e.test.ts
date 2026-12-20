@@ -366,18 +366,22 @@ class FakeCodexClient implements AgentClient {
     };
   }
 
-  /** Each spawn is a new app-server process, as Codex's is: the first one's, then a fresh one per reconnect. */
+  /**
+   * Each spawn is a new app-server process, as Codex's is: the first one's, then a fresh one per reconnect.
+   * The lists hold the agents a test creates; the daemon's internal agents, such as a new workspace's namer, stay out.
+   */
   async createSession(config: Parameters<AgentClient["createSession"]>[0]): Promise<AgentSession> {
+    const listed = config.internal !== true;
     const codex = new FakeCodex(this.script);
-    this.codex.push(codex);
+    if (listed) this.codex.push(codex);
     let spawned = 0;
     const session = new CodexAppServerAgentSession(config, null, createTestLogger(), async () => {
       if (spawned++ === 0) return codex.server.child;
       const fresh = new FakeCodex(this.script);
-      this.codex.push(fresh);
+      if (listed) this.codex.push(fresh);
       return fresh.server.child;
     });
-    this.sessions.push(session);
+    if (listed) this.sessions.push(session);
     return session;
   }
 
