@@ -22,6 +22,8 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
+  # The seam ids of the stack on 0.22.1 (its seams.ts), exactly: one missing or one more fails the step, since the stack on 0.21.6 gave S8 and S9 to other seams.
+  SEAMS: S1 S2 S3 S4 S5 S6 S7 S8 S9
   # The two halves of the server's test:integration, run as two steps; "Check the copied test scripts" fails when the script changes.
   INTEGRATION_FIRST_FILES: >-
     src/server/daemon-e2e/daemon-shutdown.e2e.test.ts
@@ -124,13 +126,23 @@ jobs:
       - name: Seams and version
         shell: bash
         run: |
-          node --input-type=module -e "const m = await import('./packages/server/dist/server/server/plugins/seams.js'); console.log('seams: ' + m.PLUGIN_SEAMS.join(' '))"
+          seams=0
+          node --input-type=module -e "
+            const m = await import('./packages/server/dist/server/server/plugins/seams.js');
+            const want = process.env.SEAMS.split(' ');
+            console.log('seams: ' + m.PLUGIN_SEAMS.join(' '));
+            const missing = want.filter((id) => !m.PLUGIN_SEAMS.includes(id));
+            const extra = m.PLUGIN_SEAMS.filter((id) => !want.includes(id));
+            if (missing.length || extra.length) { console.error('seams missing: ' + (missing.join(' ') || 'none') + '; not expected: ' + (extra.join(' ') || 'none')); process.exit(1); }
+          " || seams=1
           echo "paseo --version: $(node packages/cli/bin/paseo --version)"
           echo "codex --version: $(codex --version 2>&1)"
           node -e "const { execFileSync } = require('node:child_process'); let out; try { out = execFileSync('which', ['codex'], { encoding: 'utf8' }).trim(); } catch (error) { out = 'not found (' + (error.code || error.status) + ')'; } console.log('which codex, as the Codex e2e files ask from node: ' + out);"
+          exit "$seams"
 
       # Steps that leave tests out run vitest with their package script's flags, copied here; this step fails when a copied script changes.
       - name: Check the copied test scripts
+        if: ${{ !cancelled() }}
         shell: node {0}
         run: |
           const fs = require("node:fs");
@@ -157,6 +169,7 @@ jobs:
 
       # Fails when an e2e file the stack adds or changes over its upstream tag (v + the root package.json version, fetched from upstream) is named by no step.
       - name: Check every stack e2e file is run
+        if: ${{ !cancelled() }}
         shell: node {0}
         run: |
           const { execFileSync } = require("node:child_process");

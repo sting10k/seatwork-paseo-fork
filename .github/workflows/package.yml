@@ -27,6 +27,8 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
+  # The seam ids of the stack on 0.22.1 (its seams.ts), exactly: one missing or one more fails the step, since the stack on 0.21.6 gave S8 and S9 to other seams.
+  SEAMS: S1 S2 S3 S4 S5 S6 S7 S8 S9
   # Upstream's publish list (scripts/publish-release-packages.mjs, PUBLISH_WORKSPACES).
   PACKAGES: "@getpaseo/highlight @getpaseo/relay @getpaseo/protocol @getpaseo/client @getpaseo/plugin @getpaseo/server @getpaseo/cli"
 
@@ -90,16 +92,18 @@ jobs:
       - name: Build the daemon
         run: npm run build:server
 
-      - name: Refuse a build without S1-S10 or with another version
+      - name: Refuse a build whose seams are not the SEAMS list, or with another version
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
         run: |
           node --input-type=module -e "
             const m = await import('./packages/server/dist/server/server/plugins/seams.js');
+            const want = process.env.SEAMS.split(' ');
             console.log('seams: ' + m.PLUGIN_SEAMS.join(' '));
-            const missing = Array.from({ length: 10 }, (_, i) => 'S' + (i + 1)).filter((id) => !m.PLUGIN_SEAMS.includes(id));
-            if (missing.length) { console.error('missing seams: ' + missing.join(' ')); process.exit(1); }
+            const missing = want.filter((id) => !m.PLUGIN_SEAMS.includes(id));
+            const extra = m.PLUGIN_SEAMS.filter((id) => !want.includes(id));
+            if (missing.length || extra.length) { console.error('seams missing: ' + (missing.join(' ') || 'none') + '; not expected: ' + (extra.join(' ') || 'none')); process.exit(1); }
           "
           cli="$(node packages/cli/bin/paseo --version)"
           echo "paseo --version: $cli"
