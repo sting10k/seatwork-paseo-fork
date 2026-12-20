@@ -7,7 +7,7 @@ on:
       ref:
         description: "Branch to build and test"
         required: true
-        default: seatwork-021
+        default: seatwork-022
         type: string
 
 permissions:

@@ -7,12 +7,12 @@ on:
       ref:
         description: "Branch to pack"
         required: true
-        default: seatwork-021
+        default: seatwork-022
         type: string
       version:
         description: "Version of the seven packages, <upstream>-sw.<n>"
         required: true
-        default: 0.21.1-sw.2
+        default: 0.22.1-sw.1
         type: string
 
 permissions:
