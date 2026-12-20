@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { BUILTIN_PROVIDER_IDS } from "@getpaseo/protocol/provider-manifest";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 
+import { invalidateExecutableCache } from "../../executable-resolution/executable-resolution.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { spawnProcess } from "../../utils/spawn.js";
 import type { ProviderOverride } from "./provider-launch-config.js";
@@ -163,10 +164,12 @@ describe.skipIf(process.platform === "win32")("S9 at the snapshot manager", () =
     };
     const timers = new ManualTimers();
     const manager = startManager({ timers, providers: atStart });
-    // Each interval reads the derived provider again, and its read ends before the next.
+    // Each interval reads the derived provider again, and its read ends before the next. The
+    // executables' cache is cleared first, as a manual refresh does, so each read starts a program.
     const intervals = async () => {
       for (let interval = 1; interval <= 3; interval++) {
         const before = (await derived.starts()).length;
+        invalidateExecutableCache();
         await timers.advance(INTERVAL_MS);
         await vi.waitFor(
           async () => {
