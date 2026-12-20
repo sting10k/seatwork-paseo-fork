@@ -82,6 +82,9 @@ env:
     src/server/plugins/plugin-sdk-seams.e2e.test.ts
     src/server/plugins/turn-deliveries.e2e.test.ts
     src/server/plugins/turns.e2e.test.ts
+  # The stack's cases in agent-tools, whose other cases the second half's filter leaves out; plain names joined by |, each checked to name a case of the file.
+  STACK_CASES_FILE: src/server/plugins/agent-tools.e2e.test.ts
+  STACK_CASES_FILTER: "S7:|the agent endpoint offers and runs a plugin tool only for the agent it is attached to, on either protocol era|the agent endpoint withholds the tools its provider disables from the agent, on either protocol era|the agent endpoint refuses a client of either era with neither an agent's token nor the local credential, and holds an agent's token to its own id"
 
 jobs:
   daemon:
@@ -209,7 +212,8 @@ jobs:
           if (changed) process.exit(1);
           console.log(`${copied.length} copied scripts match.`);
 
-      # Fails when an e2e file the stack adds or changes over its upstream tag (v + the root package.json version, fetched from upstream) is named by no step.
+      # Fails when an e2e file the stack adds or changes over its upstream tag (v + the root package.json version, fetched from upstream) is named by no step,
+      # when a case the stack adds or renames in a file the second half filters is taken by no filter, and when STACK_CASES_FILTER names no case.
       - name: Check every stack e2e file is run
         if: ${{ !cancelled() }}
         shell: node {0}
@@ -237,8 +241,37 @@ jobs:
           const unrun = stack.filter((file) => !named.has(file));
           for (const file of unrun) console.error(`${file}: the stack adds or changes it over v${version}, and no step runs it`);
           for (const file of stale) console.error(`${file}: SEAM_E2E_FILES names it, and the tree has no such file`);
-          if (unrun.length || stale.length) process.exit(1);
+          // Titles of test()/it() or describe() calls written as one string; a describe title the filter takes counts for every case of the file, which may pass a case it does not hold.
+          const titles = (ref, file, call) => {
+            let text;
+            try {
+              text = git("show", `${ref}:${file}`);
+            } catch {
+              return [];
+            }
+            const pattern = new RegExp(`\\b${call}(?:\\.\\w+(?:\\([^()]*\\))?)*\\(\\s*(["'\`])((?:\\\\.|(?!\\1)[^\\\\\\n])*)\\1`, "g");
+            return [...text.matchAll(pattern)].map((match) => match[2]);
+          };
+          const second = new RegExp(env.INTEGRATION_SECOND_FILTER);
+          const stackFile = `packages/server/${env.STACK_CASES_FILE}`;
+          const stackCases = new RegExp(env.STACK_CASES_FILTER);
+          const unfiltered = [];
+          for (const file of files(env.INTEGRATION_SECOND_FILES).filter((file) => stack.includes(file))) {
+            const before = new Set(titles(base, file, "(?:test|it)"));
+            const describes = titles("HEAD", file, "describe");
+            for (const name of titles("HEAD", file, "(?:test|it)").filter((name) => !before.has(name))) {
+              if (second.test(name) || describes.some((title) => second.test(title))) continue;
+              if (file === stackFile && stackCases.test(name)) continue;
+              unfiltered.push(`${file}: the stack's case "${name}" is taken by no step's filter`);
+            }
+          }
+          const cases = titles("HEAD", stackFile, "(?:test|it)");
+          const unmatched = env.STACK_CASES_FILTER.split("|").filter((part) => !cases.some((name) => name.includes(part)));
+          for (const line of unfiltered) console.error(line);
+          for (const part of unmatched) console.error(`STACK_CASES_FILTER names "${part}", and no case of ${stackFile} holds it`);
+          if (unrun.length || stale.length || unfiltered.length || unmatched.length) process.exit(1);
           console.log(`${stack.length} e2e files of the stack over v${version} (${base}), each run by a step:\n  ${stack.join("\n  ")}`);
+          console.log(`${cases.filter((name) => stackCases.test(name)).length} cases of ${stackFile} taken by STACK_CASES_FILTER, every part of it a case.`);
 
       - name: protocol tests
         if: ${{ !cancelled() }}
@@ -334,15 +367,14 @@ jobs:
           ARGS: --fileParallelism ${{ env.SEAM_E2E_FILES }}
         run: *run_vitest
 
-      # The cases the stack adds to agent-tools, whose other cases upstream's second half filters.
-      # A case the stack adds to a file upstream's script already names must be added to this filter by hand: the file check cannot see it.
+      # The cases the stack adds to agent-tools, whose other cases upstream's second half filters; "Check every stack e2e file is run" fails on a stack case no filter takes.
       - name: seam e2e tests, the stack's cases of agent-tools (S7 and the agent endpoint)
         if: ${{ !cancelled() }}
         shell: node {0}
         env:
           DIR: packages/server
-          ARGS: src/server/plugins/agent-tools.e2e.test.ts
-          FILTER: "S7:|the agent endpoint offers and runs a plugin tool only for the agent it is attached to, on either protocol era|the agent endpoint withholds the tools its provider disables from the agent, on either protocol era|the agent endpoint refuses a client of either era with neither an agent's token nor the local credential, and holds an agent's token to its own id"
+          ARGS: ${{ env.STACK_CASES_FILE }}
+          FILTER: ${{ env.STACK_CASES_FILTER }}
         run: *run_vitest
 
       - name: built-in plugin tests
