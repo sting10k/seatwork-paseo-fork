@@ -99,10 +99,7 @@ class BackgroundSession implements AgentSession {
     const turnId = `background-turn-${this.nextTurn++}`;
     const text = promptText(prompt);
     const index = this.prompts.push(text);
-    setTimeout(
-      () => this.play(turnId, text, options?.clientMessageId ? null : `message-${index}`),
-      0,
-    );
+    setTimeout(() => this.play(turnId, text, `message-${index}`, options?.clientMessageId), 0);
     return { turnId };
   }
 
@@ -231,16 +228,20 @@ class BackgroundSession implements AgentSession {
     for (const callback of this.subscribers) callback(event);
   }
 
-  private play(turnId: string, prompt: string, messageId: string | null): void {
+  /** The prompt's echo carries the provider's id, and the daemon's id when it sent one, as Claude's provider gives it. */
+  private play(turnId: string, prompt: string, messageId: string, clientMessageId?: string): void {
     this.emit({ type: "turn_started", provider: "claude", turnId });
-    if (messageId) {
-      this.emit({
-        type: "timeline",
-        provider: "claude",
-        turnId,
-        item: { type: "user_message", text: prompt, messageId },
-      });
-    }
+    this.emit({
+      type: "timeline",
+      provider: "claude",
+      turnId,
+      item: {
+        type: "user_message",
+        text: prompt,
+        messageId,
+        ...(clientMessageId ? { clientMessageId } : {}),
+      },
+    });
     if (
       [BACKGROUND_PROMPT, STOPPABLE_PROMPT, FAILING_PROMPT].some((text) => prompt.includes(text))
     ) {
