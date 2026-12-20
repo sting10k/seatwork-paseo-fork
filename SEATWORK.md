@@ -4,7 +4,7 @@ This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a 
 `server.seams`, never by version. Each section says what the seam is, the upstream files it
 touches and why upstream alone does not give it.
 
-This stack is released from branch `seatwork-021`, the fork's branch for upstream's 0.21 releases.
+This stack is released from branch `seatwork-022`, the fork's branch for upstream's 0.22 releases.
 Git says the rest, in a checkout of the stack:
 `git describe --tags --abbrev=0 --exclude='*-*' HEAD` prints the upstream tag it sits on;
 `git log --oneline --reverse <that tag>..HEAD` lists the stack, a commit or more per seam
@@ -17,36 +17,37 @@ where there is one. Hook names are upstream's
 
 ## Ids
 
-This stack carries ten seams, `S1` to `S10`. `S1` to `S7` have the ids they have on `v0.21.1-sw.2`.
-`S8` of `v0.21.1-sw.2` (Codex provider options taking `features.goals`) is gone on the owner's word
-(see "Codex goals"), and the seams after it each took the id before theirs: `S8` is Claude Code's
-kind of an API error (`S9` of `v0.21.1-sw.2`), `S9` a custom ACP provider's `systemPromptMeta`
-(`S10`), `S10` declared modes and `probeAcp` (`S11`). So `S8`, `S9` and `S10` name another seam on
-a daemon of `v0.21.1-sw.2`. `S12` of `v0.21.1-sw.2` (a provider's `allowProviderSwitch: false`, and
-a plugin's `server.beforeReady`, the barrier its start held) is gone on the owner's word: an in-chat
-switch of a seat's provider is upstream's to carry out again (see "In-chat provider switching").
-The subjects of this stack's commits made before its renumbering carry the earlier ids; this table
-maps them.
+This stack carries nine seams, `S1` to `S9`. `S1` to `S7` have the ids they have on `v0.21.6-sw.1`
+and on `v0.21.1-sw.2`. `S8` of `v0.21.6-sw.1` (Claude Code's kind of an API error) is gone on the
+owner's word: upstream (#13216) sets a failed Claude turn's `code` itself. The seams after it each
+took the id before theirs: `S8` is a custom ACP provider's `systemPromptMeta` (`S9` of
+`v0.21.6-sw.1`), `S9` declared modes and `probeAcp` (`S10`). So `S8` and `S9` name another seam on a
+daemon of `v0.21.6-sw.1`, and on one of `v0.21.1-sw.2`, whose ids the first column gives. `S8` of
+`v0.21.1-sw.2` (Codex provider options taking `features.goals`) is gone on the owner's word (see
+"Codex goals"), and so is its `S12` (a provider's `allowProviderSwitch: false`, and a plugin's
+`server.beforeReady`, the barrier its start held): an in-chat switch of a seat's provider is
+upstream's to carry out again (see "In-chat provider switching"). The subjects of this stack's
+commits made before a renumbering carry the earlier ids; this table maps them.
 
-| v0.21.1-sw.2                                               | This stack                                                                   |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| S1                                                         | S1                                                                           |
-| S2                                                         | S2                                                                           |
-| S3                                                         | S3                                                                           |
-| S4                                                         | S4, without `delete` (see S4)                                                |
-| S5                                                         | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) |
-| S6                                                         | S6                                                                           |
-| S7                                                         | S7                                                                           |
-| S8, Codex provider options taking `features.goals`         | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       |
-| S9, Claude Code's kind of an API error                     | S8, was `S9`                                                                 |
-| S10, a custom ACP provider's `systemPromptMeta`            | S9, was `S10`                                                                |
-| S11, declared modes and `probeAcp`                         | S10, was `S11`                                                               |
-| S12, `allowProviderSwitch: false` and `server.beforeReady` | gone: the owner's word; in-chat provider switching is upstream's again       |
+| v0.21.1-sw.2                                               | v0.21.6-sw.1                                                                 | This stack                                                        |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| S1                                                         | S1                                                                           | S1                                                                |
+| S2                                                         | S2                                                                           | S2                                                                |
+| S3                                                         | S3                                                                           | S3                                                                |
+| S4                                                         | S4, without `delete` (see S4)                                                | S4                                                                |
+| S5                                                         | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) | S5                                                                |
+| S6                                                         | S6                                                                           | S6, on upstream's agent subscriptions (see S6)                    |
+| S7                                                         | S7                                                                           | S7                                                                |
+| S8, Codex provider options taking `features.goals`         | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       | gone                                                              |
+| S9, Claude Code's kind of an API error                     | S8                                                                           | gone: the owner's word; upstream sets a failed Claude turn's code |
+| S10, a custom ACP provider's `systemPromptMeta`            | S9                                                                           | S8                                                                |
+| S11, declared modes and `probeAcp`                         | S10                                                                          | S9                                                                |
+| S12, `allowProviderSwitch: false` and `server.beforeReady` | gone: the owner's word; in-chat provider switching is upstream's again       | gone                                                              |
 
 ## The seam list
 
 `server.seams: readonly string[]` on `PluginServerContext` lists the ids this build carries:
-`S1` to `S10`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
+`S1` to `S9`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
 Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 
 ## What the fork leaves to upstream
@@ -97,9 +98,13 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   `paseo delete` (`delete_agent_request`), which closes it, removes its record and drops its
   timeline, archived or not, or from the app. The CLI's `--json` answer names the agents it deleted.
 - **The finish notice and the creator's name in an agent's own create.** An agent creating another
-  through `create_agent` gets upstream's finish notice by the tool's `notifyOnFinish`, and upstream's
-  reply; the child's first prompt names its creator by title and id, as upstream's envelope does.
-  The create hook neither reads nor settles either.
+  through `create_agent` is subscribed to it by upstream's agent subscriptions
+  (`agent/agent-subscriptions/`, kept in the daemon's database across a restart) unless it passes
+  `detached: true` or `subscribe: false` (`subscribe` defaults to the opposite of `detached`); it
+  hears the child finished, errored, asking a permission, or closed while active, and
+  `subscribe_agent` subscribes it to any agent. The child's first prompt is upstream's message from
+  its creator (`source` in `agent/create-agent/create.ts`). The create hook neither reads nor
+  settles either.
 - **The skill selection.** Nothing in the fork lets a plugin change which of Paseo's orchestration
   skills are installed. The generic config patch (`paseo.config.patch`, `set_daemon_config_request`)
   ignores `skills.selection`: upstream's patch schema passes an unknown key through and the config
@@ -109,7 +114,7 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   from the app's skill settings (`agent.skills.save_selection.request`) or in `config.json`.
   Upstream's own case in `orchestration-skills/internal/selection-store.test.ts` ("does not expose
   selection through the generic config patch path") stands as upstream wrote it.
-- **The agent tools' endpoint.** Upstream serves `/mcp/agents` (`bootstrap.ts`: `createMcpHandler`
+- **The agent tools' endpoint.** Upstream serves `/_internal/mcp/agents` (`bootstrap.ts`: `createMcpHandler`
   of `@modelcontextprotocol/server`, through `toNodeHandler` of `@modelcontextprotocol/node`) to a
   client of protocol `2026-07-28` by that version's per-request envelope, and to a client of a 2025
   version statelessly, the library's `legacy` serving. Each request builds the caller's server afresh
@@ -118,12 +123,15 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   (`Tool <name> not found`). Every request is authenticated first, before any MCP processing
   (#12599, `resolveAgentMcpCaller` in `auth.ts`): the capability token the daemon gives each agent it
   launches with Paseo's tools makes the caller that agent, and a `callerAgentId` naming another agent
-  is refused with 403; the daemon's local credential (`$PASEO_HOME/local-credential`) or its password
-  makes an owner caller, which `callerAgentId` names; any other request is refused with 401, whether
-  or not the daemon has a password.
+  is refused with 403; a request with no authorization header on the daemon's owner socket
+  (`owner-ipc.ts`: a Unix socket under `$XDG_RUNTIME_DIR/paseo` or the temp folder's
+  `paseo-<uid>`, named by a hash of the Paseo home; on Windows a named pipe, new at each start), or
+  one with the daemon's password, makes an owner caller, which `callerAgentId` names; any other
+  request is refused with 401, whether or not the daemon has a password. Upstream (#13415) removed
+  the `$PASEO_HOME/local-credential` file that made an owner caller before.
   Agents reach it at a loopback address the daemon owns (`loopback-agent-endpoint.ts`, #11144): the
   primary listener when it is TCP on a loopback or wildcard address, else a server of its own on
-  `127.0.0.1` that serves only `/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a
+  `127.0.0.1` that serves only `/_internal/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a
   loopback host.
   Which agents reach it is decided at each launch (`resolveSessionToolSupport` in
   `agent/agent-manager.ts`). Paseo's tools go to an agent only where they are wanted: the session
@@ -135,7 +143,8 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   and the ACP agents among them) reaches this endpoint with a token, where the daemon serves it.
   An agent for which they are not wanted gets neither.
   The fork adds nothing; its proofs that a client of either version gets the same, and is refused
-  the same without a credential, are in `plugins/agent-tools.e2e.test.ts`.
+  the same without a credential, are in `plugins/agent-tools.e2e.test.ts`, which calls as the owner
+  over the test daemon's owner endpoint and as an agent with its own launch token.
 - **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
   is upstream's (`reloadPlugin` in `plugins/index.ts`), in this order: the plugin's recorded error is
   cleared; the running instance is stopped (`shutdown`, then SIGTERM after 2 s and SIGKILL 2 s later,
@@ -201,14 +210,18 @@ The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`
   after a crash (`reconcilePendingProviderSwitchUnlocked`) clears any stale `activeTurn` from the
   previous provider's record.
 - A turn's prompts include those recorded under its id before it started: upstream (#12571) records
-  a queued delivery's prompt (an agent's message, a notice) before it publishes `turn_started`, so
-  `turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that turn;
-  a runtime's close drops them, since no turn of that runtime starts after it.
+  a queued delivery's prompt (an agent's message, a notice) before it publishes `turn_started`, and
+  (#13555) every accepted prompt that carries a client message id, a plugin's direct send among
+  them, so `turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that
+  turn; a runtime's close drops them, since no turn of that runtime starts after it.
 - A tool call item in `items` whose command failed carries its exit code in `detail.exitCode`: from
   the provider, else read from Claude's "Exit code N" failure text. App timelines are unchanged.
 - A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
   from a `plugin:<id>` client notes its `messageId` (the latest `PLUGIN_PROMPTS`, `turns.ts`). A text
-  a plugin delivers through S3 is a `plugin` prompt with its delivery `messageId`.
+  a plugin delivers through S3 is a `plugin` prompt with its delivery `messageId`. A prompt Claude
+  Code submits for a Claude Code plugin of its own reaches the timeline as a user row with no client
+  message id (`routeSdkMessageFromPump` in `agent/providers/claude/agent.ts`), so S1 gives it the
+  source `person`.
 - A notice about another agent (its finish, error, permission request or close) that opens a turn
   is an `agent` prompt from that agent, by its id. Upstream projects such a notice as a tool call
   named by its event, labelled with the agent's title or id; the fork keeps the agent's id and the
@@ -253,7 +266,7 @@ only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
 - The prompt is persisted with the agent record and survives a daemon restart.
 - What a reload changes at the model is the provider's: the new prompt reaches the model only where
   the provider sends a system prompt when it opens the session again. Upstream's ACP provider sends
-  none; S9's `systemPromptMeta` makes it send one (see S9).
+  none; S8's `systemPromptMeta` makes it send one (see S8).
 - **On Claude**, upstream (#13170) keeps the system prompt Claude Code recorded for a conversation
   while the composed append (the agent's system prompt with what the daemon and plugins append) is
   the one a receipt in the session's persistence names (`planPromptSnapshot` in
@@ -430,12 +443,12 @@ provider keys: `CodexBackgroundCommandsOptionsShape` in
 `packages/server/src/server/agent/providers/codex/background-commands.ts`, which Codex's strict
 options schema takes, and `ACPRunningToolsOptionsShape` in
 `packages/server/src/server/agent/providers/acp-running-tools.ts`, which the ACP options schema and
-S9's check take.
+S8's check take.
 
 - **The hold.** Where the manager would make an agent idle after a turn, it keeps it `running`
   while `hasPendingBackgroundWork()` is true (`agent/finish-hold.ts`). So everything that means done
-  waits: the creator's finish notice, the `idle` state and `finished` attention, S3 `idle`
-  deliveries, `wait_for_agent`. `agent.turn.after` still comes for every turn. A failed turn, and a
+  waits: a subscriber's `finished` notice, the `idle` state and `finished` attention, S3 `idle`
+  deliveries. `agent.turn.after` still comes for every turn. A failed turn, and a
   turn whose timeline write failed (`historySaveError`), are not held.
 - **The release.** The turn the work wakes ends with nothing pending; or the session sends
   `background_work_settled` and nothing is pending when the manager reads it (the session's events
@@ -484,27 +497,33 @@ S9's check take.
   read by a request the turn's end starts, so it is not current at that end, and nothing in it starts
   a turn to report a terminal's end. S6 on Codex counts from the app-server's own item events
   instead.
-- The finish notice and S3 read the release: an idle state after a held turn end is the finish, and
-  S3 looks again at a turn's end event.
+- S3 reads the release: an idle state after a held turn end is the finish, and S3 looks again at a
+  turn's end event. Subscribers read it as the next bullet says.
 - Upstream's idle runtime release and stale plugin-session reopen (#11938) both skip a held agent
   (`running`) and any idle session where `hasPendingBackgroundWork()` or `canStopRuntime()` reports
   pending background work.
-- **Upstream's following of a creator** (`hasPendingWakeup` on `AgentSession`;
-  `finish-subscriptions/internal/following.ts`): each turn end of a child reports `finished` to its
-  creator at once; when work will start the child's next turn by itself, the notice names it and the
-  subscription follows the child, reporting each later turn end, until the child settles with
-  nothing pending or a follow limit passes, which sends a final `finished`. On Claude the work is a
-  live background task (`liveTasks`), a task notification not yet delivered
-  (`awaitingNotifications`) or delivered with its turn not yet opened (`notificationTurnId`), or a
-  one-shot `ScheduleWakeup`; a recurring cron is left out. It holds nothing: the agent goes idle at
-  its turn's end, and no `agent.finish.after` waits for it. With S6 a held turn end reaches no
-  creator (`internal/observation.ts` keeps it for the release, and clears it on `turn_started` so a
-  later turn's cancel or end never replays it), and a follow limit that passes while
-  the child is held waits for the child's own outcome (`held`), a following kept from before a
-  restart included: the creator hears `finished` at the hold's release. At that release a one-shot
-  `ScheduleWakeup` or a notification whose turn has not opened still makes upstream's notice name
-  pending work and follow on. The counts stay apart in `runtime-safety.ts`: S6's quiet tasks beside
-  upstream's one-shot wakeups. Tested in `agent/mcp-server.test.ts` and
+- **Upstream's agent subscriptions** (`agent/agent-subscriptions/`, #13335). A subscriber hears its
+  target finished once the target is idle with no work of its own (`hasLocalRootWork` in
+  `internal/observation.ts`: a run in flight, counted background work, `hasPendingWakeup`, a pending
+  permission or message) and no target of its own at work, once per settled turn
+  (`lastNotifiedTurnId`). A turn end with the agent still `running` is activity there, not a settle,
+  so a held turn end is told to no subscriber. The release has no turn end of its own, and upstream
+  reads an idle agent's settling from a background work frame, never from its idle state: at a
+  release to idle the manager publishes the agent's background work before its idle state
+  (`releaseHeldAgent`), and upstream's own settlement path tells each subscriber once, under the
+  held turn's id and with the agent's last message, unless the agent reported to that subscriber
+  itself and did no work after (`internal/report-tracker.ts`); the subscriber's own subscribers
+  keep waiting until its notice is handed to it. A held agent a person stops is `stopped` to
+  plugins and finished to its subscribers. Once is once per subscriber in one run of the daemon
+  (read, not run): the hold is not kept across a restart, so a daemon restarted while an agent is
+  held tells each subscriber at start that it finished, under the held turn's id; a crash after a
+  notice's dispatch and before its checkpoint sends it again. The hold is no `hasPendingWakeup`: a
+  held agent counts as work to a subscriber's own subscribers through upstream's hand-off, which a
+  turn end with the agent `running` leaves set until the release. On Claude upstream's
+  `hasPendingWakeup` counts a live background task (`liveTasks`), a task notification not yet
+  delivered (`awaitingNotifications`) or delivered with its turn not yet opened
+  (`notificationTurnId`), or a one-shot `ScheduleWakeup`; a recurring cron is left out. The counts
+  stay apart in `runtime-safety.ts`: S6's quiet tasks beside upstream's one-shot wakeups. Tested in
   `plugins/agent-finished.e2e.test.ts`.
 
 **Why upstream does not give it.** Upstream's Claude provider reports its background tasks as an
@@ -519,8 +538,7 @@ reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 
 **Upstream files**, under `packages/server/src/server` unless named: `agent/agent-manager.ts`,
 `agent/agent-sdk-types.ts`, `agent/provider-registry.ts`, `agent/plugin-delivery/index.ts`,
-`agent/finish-subscriptions/internal/observation.ts`, `agent/finish-subscriptions/internal/following.ts`,
-`agent/finish-subscriptions/index.ts`, `agent/mcp-server.test.ts`, `agent/providers/claude/agent.ts`,
+`agent/mcp-server.test.ts`, `agent/providers/claude/agent.ts`,
 `agent/providers/claude/agent.runtime-exit.test.ts`, `agent/providers/claude/runtime-safety.ts`,
 `plugins/lifecycle/turns.ts`, `plugins/lifecycle/handlers.test.ts` (the legacy name),
 `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
@@ -700,7 +718,7 @@ agents' messages to a held agent included.
 ### S6 on ACP
 
 A custom ACP provider (`extends: "acp"`) may set `holdRunningTools: true` in its `options`, beside
-S9's key. It serves any ACP agent; whether an agent behaves as the rule below expects is that
+S8's key. It serves any ACP agent; whether an agent behaves as the rule below expects is that
 agent's, so an entry turns it on only for a program seen to.
 
 - **The count.** The session keeps its own set of tool calls, from live frames only: a call enters on
@@ -747,7 +765,7 @@ work alive. The settle rule for the agent's tail is upstream's.
 stream. In `acp-agent.ts`: an import, a field built in the constructor, `hasPendingBackgroundWork()`,
 one-line calls where a prompt is sent and its response taken, where a frame and a permission request
 are read, in `interrupt` with no prompt open, in `canStopRuntime`, `close` and the process's exit,
-and the stream passed through the session's tap. In `acp-options.ts`: the schema entry; in S9's
+and the stream passed through the session's tap. In `acp-options.ts`: the schema entry; in S8's
 `acp-session-options.ts`: the key in the check by the provider's id. The logic is in
 `acp-running-tools.ts`.
 
@@ -812,57 +830,7 @@ launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools
 `plugins/codex-offered-tools.e2e.test.ts` (both run a real Codex app-server on a stub Responses
 endpoint and skip without `codex`).
 
-## S8: a Claude turn that failed on an API error carries Claude Code's kind of error
-
-Upstream (#8480) fails a Claude turn that Claude Code ends with an `is_error` result (a plan's limit,
-a rate limit, an overload, a refused sign-in or model): `turn_failed` with Claude Code's result text.
-The assistant frame before that result names the error's kind (`error: "rate_limit"`), and upstream
-uses the frame only to withhold its text. S8 keeps the kind: the failed turn's `code` is that kind,
-as the SDK's `SDKAssistantMessageError` names it, none mapped or judged: `authentication_failed`,
-`oauth_org_not_allowed`, `account_on_hold`, `verification_required`, `billing_error`, `rate_limit`,
-`overloaded`, `invalid_request`, `model_not_found`, `server_error`, `unknown`, `max_output_tokens`,
-`cloud_credential_error` (the SDK the server pins, `@anthropic-ai/claude-agent-sdk` in
-`packages/server/package.json`; 0.3.246 named the same less
-`verification_required` and `cloud_credential_error`). A kind the SDK adds reaches the code with no
-change. The test that lists every kind (`satisfies Record<SDKAssistantMessageError, true>`) is not
-type-checked: the server's typecheck leaves test files out, so its list is read against `sdk.d.ts` at
-each SDK change.
-
-The contract is S1's `PluginTurnOutcome` (`packages/plugin/src/server/lifecycle.ts`): a turn Claude
-Code ended on an API error has `outcome.kind` `failed` and the kind as `outcome.error.code`, else
-upstream's code; for a plugin's author, `public-docs/plugins/hooks.md`, the Seatwork fork's
-paragraph under "Hooks".
-
-- The kind comes from the last main-thread assistant frame before the result, as Claude Code's own
-  result does: Claude Code sets the result's `is_error` and error text from its last main-thread
-  API-error frame, clears them on a user frame, and lets a stream frame change only `stop_reason`.
-  So a later assistant or user frame lets the kind go, a stream frame does not, a sub-agent's frame
-  names nothing, and each result takes it.
-- It wins over upstream's `code` (the digits of a "code N" in the text). Where the error frame names
-  no kind, upstream's code stands, as it does for a result with an error subtype
-  (`error_during_execution`, …) and for a thrown SDK error (the process exited, a transport error).
-- Read from the Claude Code build that SDK 0.3.246 bundles, not run: how the result follows the
-  frames, and which text carries which kind. From records: the error frame's shape (`<synthetic>`
-  model, `stop_sequence`, one text block), for `rate_limit` and `server_error` only, in transcripts
-  of Claude Code 2.1.310 and 2.1.321. No result frame was captured; its shape is the SDK's type.
-- `message`, the agent's `lastError`, `agent.finish.after`'s `{ kind: "error", error: { message } }` and
-  the usage reported before the failure are upstream's. The finish carries no code. The result's
-  `api_error_status` is not read.
-
-**Why upstream does not give it.** A plugin gets only Claude Code's text, and tells a quota from a
-refused account or a passing fault by its words. Texts read differently by words than by kind:
-"You're out of usage credits · resets …" (a quota), "Login expired · Please run /login" (a refusal),
-"API Error: The model has reached its context window limit." (`max_output_tokens`, a passing fault).
-
-**Why a provider file changes.** Only the Claude provider sees the SDK's frames. Its edit is an
-import, a field, one call where each main-thread frame is read, and, where upstream builds the
-failed turn, the kind taken and laid on it; the logic is in `api-error-kind.ts`.
-
-**Upstream files:** `agent/providers/claude/agent.ts`, `plugins/agent-finished.e2e.test.ts` (with S6);
-`public-docs/plugins/hooks.md`. New: `agent/providers/claude/api-error-kind.ts`,
-`agent/providers/claude/agent.api-error-kind.test.ts`.
-
-## S9: a custom ACP provider's system prompt
+## S8: a custom ACP provider's system prompt
 
 An ACP provider may set one more key in its `options` (or the older `params`), beside upstream's
 `auto_accept`, `supportsMcpServers` and `clientCapabilities`: a custom provider that
@@ -900,18 +868,18 @@ into the ACP options schema. It goes under a provider entry's `options`, as upst
 **Why upstream does not give it.** Upstream's ACP provider opens sessions with `cwd` and `mcpServers`
 alone: an agent's system prompt never reaches an ACP agent, so S2's reload changes nothing it reads.
 
-**Why a provider file changes.** What S9 carries lives in the ACP provider alone: it builds the
+**Why a provider file changes.** What S8 carries lives in the ACP provider alone: it builds the
 session requests. In `acp-agent.ts`: an import and `_meta` spread into the agent's own three
 requests that open a session. In `acp-options.ts`: the schema entry. The logic is in
 `acp-session-options.ts`.
 
 **Upstream files:** under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
-`agent/providers/acp-options.ts`, `agent/provider-registry.ts` (S9's option checked by the
+`agent/providers/acp-options.ts`, `agent/provider-registry.ts` (S8's option checked by the
 provider's id). New: `agent/providers/acp-session-options.ts`; tested in
 `agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a stub
 agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
 
-## S10: a custom ACP provider may declare its modes; a plugin may list an ACP program once
+## S9: a custom ACP provider may declare its modes; a plugin may list an ACP program once
 
 A provider that `extends: "acp"` may give its modes in its config, beside `models`. With both given,
 its catalogue is what the config says, and nothing of a lay, a listing, a warm-up or a refresh starts
@@ -950,7 +918,7 @@ The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSc
   list as "none" and an absent one as "unknown". Proven on the same stand-in: 0 starts, where the
   same provider without `modes` is started.
 - **Upstream's background refresh** (every enabled provider's catalogue, at an interval) leaves out
-  every custom ACP provider, declared or not, by `catalogRefresh: "on_demand"`; S10 adds nothing to
+  every custom ACP provider, declared or not, by `catalogRefresh: "on_demand"`; S9 adds nothing to
   it. Proven at the snapshot manager with upstream's injected timers and stand-ins that are the
   providers' commands themselves, so their `--version` counts too: no start of a custom ACP
   provider over several intervals, at construction and after a config change lays one, while a
@@ -971,9 +939,9 @@ The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSc
 - **On any other provider `modes` is ignored**: the key is read only where a custom ACP provider is
   built. A refusal would have to sit in `ProviderOverridesSchema`'s refinement, which the patch does
   not run and which fails the whole config file at load; a built-in's modes are its own.
-- **A daemon without S10** takes a patch with `modes` without a word: the reply and `config.get` show
+- **A daemon without S9** takes a patch with `modes` without a word: the reply and `config.get` show
   the key until the daemon restarts, `config.json` drops it, and the registry ignores it, so the
-  provider is probed as upstream. A plugin checks `S10` before it counts on the key.
+  provider is probed as upstream. A plugin checks `S9` before it counts on the key.
 
 **A plugin's listing of an ACP program.** With its lists declared, a provider is never started to
 list them, so a plugin learns what an agent offers today only by asking for it. One call starts an
@@ -981,8 +949,8 @@ ACP program once and answers what one session of it gives. The contract:
 `PaseoProviderActions.probeAcp` with `PaseoAcpProbeInput` and `PaseoAcpProbeResult` in `packages/client/src/index.ts`, from
 `ProviderAcpProbeRequestMessageSchema` and `ProviderAcpProbeResponseMessageSchema` in
 `packages/protocol/src/messages.ts` (`env` goes over the daemon's environment; `options` are checked as
-an ACP provider's are, S9's key among them, and upstream's own keys shape the probe's `initialize`
-as they do a provider's; S9's `systemPromptMeta` reaches no agent, a probe having no system prompt);
+an ACP provider's are, S8's key among them, and upstream's own keys shape the probe's `initialize`
+as they do a provider's; S8's `systemPromptMeta` reaches no agent, a probe having no system prompt);
 for a plugin's author, `public-docs/sdk/reference.md`, its row.
 
 - **What it does.** The ACP client's own catalogue read, as `fetchCatalog` makes it: the program
@@ -994,7 +962,7 @@ for a plugin's author, `public-docs/sdk/reference.md`, its row.
   answered by `provider.acp_probe.response`.
 - **It takes the program, not a provider id**, so it holds for an agent no provider is laid for. A
   provider laid without its lists, to be read, is started at the lay and at each Refresh, which is
-  what S10 exists to stop. What any provider's config declares does not change the answer.
+  what S9 exists to stop. What any provider's config declares does not change the answer.
 - **It keeps nothing.** No catalogue of the snapshot manager is read, written or dropped, no
   `providers_snapshot_update` is sent, the config is not touched.
 - **Bounds.** The limit is the daemon's catalogue refresh limit (`catalogRefreshTimeoutMs`; its
@@ -1008,8 +976,8 @@ for a plugin's author, `public-docs/sdk/reference.md`, its row.
   `timed_out` (the limit, named in `error`), `failed` (a refused `initialize` or `session/new`, with
   the agent's own message in `error`).
 - **Nothing of Paseo's sends it**: the app, the CLI and the MCP tools never do; it runs only on a
-  client's or plugin's request. A daemon without S10 leaves the request unanswered (the client's
-  call times out), so a plugin checks `S10` first.
+  client's or plugin's request. A daemon without S9 leaves the request unanswered (the client's
+  call times out), so a plugin checks `S9` first.
 
 **Why upstream does not give it.** A custom ACP provider's config can give its models but not its
 modes, and a provider with no modes is probed for them: each lay and each Refresh of such a
