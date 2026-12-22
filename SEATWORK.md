@@ -289,6 +289,72 @@ config it has and cancels a running turn; nothing changes a live agent's system 
 (`refuseInFlightRun`), `session.ts`, `authorization/operation-permissions.ts`. New:
 `agent/agent-reload.ts`; tested in `plugins/plugin-sdk-seams.e2e.test.ts`.
 
+## S3: plugin delivery to an agent, by when it should land
+
+A plugin hands the daemon a text for an agent and says when it lands. The daemon keeps it until
+then, so the plugin neither polls the agent's state nor steers a running turn.
+
+The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDeliveryError` in
+`packages/client/src/index.ts`, `AgentDeliveryOptions` and `AgentDeliveryReceipt` in
+`packages/client/src/daemon-client-core.ts`, and the refusal codes, `AgentDeliveryRefusal`, in
+`packages/protocol/src/agent-delivery.ts`.
+
+- `idle` starts a turn when the agent is at rest; while a turn runs it waits for the turn to end and
+  then starts its own. It never steers. Several waiting `idle` texts of one plugin go in one turn,
+  joined by a blank line, with the first one's `messageId`.
+- `now` interrupts the running turn (a stop order) and starts a turn with the text. It goes around
+  upstream's queue of agent messages (`agent-messages/delivery.ts`): the agent reads the plugin's text
+  alone, never joined with a message waiting there, and the queue delivers those in turns of their
+  own after it, unless a Stop holds them (S6).
+- A text whose own turn is cut before it starts (by a Stop, an archive, a reload, a rewind or a close
+  while the provider starts it, by the provider's own cancel of the start, or by a later prompt once
+  the start outlasts the manager's rescue timeout, `replaceRunWhenAdmitted` in
+  `agent/agent-manager.ts`) is not counted dispatched: a `now` is answered with an error, and its
+  repeat under the same id sends it again (tested); an `idle` batch stays waiting and is tried again
+  (tested across a restart; in a running daemon, after its retry wait, read).
+- The agent reads the text verbatim, as upstream's plugin `send` gives it. A text that itself holds
+  `<paseo-message` or `<paseo-system` is the one exception: it reaches the agent with upstream's
+  trailing marker after it (#11175) and without its leading whitespace. The sender is the
+  plugin: the daemon takes its id from the plugin's session, never from the request.
+- Codex interprets skill mentions in composer input. Plugin deliveries carry their source to the
+  provider so that quoting a slash-prefixed skill name in mail leaves it literal, including when
+  an idle batch is restored from disk.
+- Bounds: waiting texts per agent and characters per text, `PLUGIN_DELIVERY_LIMITS` in
+  `agent/plugin-delivery/index.ts`. A text for an archived or missing agent is refused, and
+  archiving an agent drops its queue and remembered ids (via `setAgentArchivedCallback`, and
+  `flush` waits for any in-flight lifecycle close/archive before checking `archivedAt`, so a cancel
+  inside `archiveAgentForClient` never dispatches onto an archiving agent). A plugin reads a refusal
+  by its `code`.
+  The bound of characters per text also caps the waiting texts one turn joins (`fitted`, not
+  counting the blank lines between them); the text that would pass it waits for the turn after.
+- A repeated `messageId` starts no turn and gets the first delivery's status back; the last
+  dispatched ids per agent (`PLUGIN_DELIVERY_LIMITS.dispatchedPerAgent`) are kept beside the waiting
+  texts.
+- Waiting texts are kept in `$PASEO_HOME/plugin-deliveries.json` and survive a restart; a text
+  leaves the file when a turn carrying it has started. No expiry and no withdrawal.
+
+**Why upstream does not give it.** Upstream's `send` with `activeTurnBehavior: "queue"` (#11169,
+persisted in SQLite by #11424 and left unswept by direct sends in #11915) lets a sender that is no
+agent, a plugin among them, wait behind a running turn instead of steering it, through its queue of
+agent messages. Upstream's queue still does not give S3's contract (`agent.deliver` and typed
+`AgentDeliveryRefusal` codes read by `code`), its per-text and per-turn character cap
+(`PLUGIN_DELIVERY_LIMITS.textChars`) with same-plugin batching on idle, its remembered dispatched
+ids returning the original delivery status across restarts, its refusal without unarchiving an
+archived recipient, its Stop-independent idle flushing (upstream's Stop holds its queue until a
+person sends), or a `now` delivery that goes around upstream's queue and any queued provider
+switches. S3 keeps those guarantees on its own store (`plugin-deliveries.json`).
+
+**Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
+`packages/client/src/index.ts`, and under `packages/server/src/server`: `session.ts`,
+`websocket-server.ts`, `bootstrap.ts`, `authorization/operation-permissions.ts`, and the session
+test stubs (`test-utils/session-stubs.ts`, `session.test.ts`, `session.workspace-git-watch.test.ts`,
+`session.workspace-resolution-invariants.test.ts`, `session.workspaces.test.ts`,
+`snapshot-mutation-ownership.test.ts`, `wire-compat.test.ts`), and the fake provider's
+`beforeStartTurn` (`test-utils/fake-agent-client.ts`), for a turn cut while it starts. New:
+`packages/protocol/src/agent-delivery.ts`, `agent/plugin-delivery/index.ts`,
+`agent/plugin-delivery/store.ts`, `plugins/delivery.e2e.test.ts` and, with S1,
+`plugins/turn-deliveries.e2e.test.ts`.
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,

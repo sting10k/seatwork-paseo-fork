@@ -4,6 +4,10 @@ import pLimit from "p-limit";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { AgentMessageBehavior, AgentMessageDelivery } from "./agent/agent-messages/index.js";
 import {
+  PluginDeliveryRefusedError,
+  type PluginDeliveries,
+} from "./agent/plugin-delivery/index.js";
+import {
   AgentDirectory,
   agentQueryMatchClass,
   createFetchAgentsPager,
@@ -617,6 +621,7 @@ export interface SessionOptions {
   workspaceFileObserver: FileObserver;
   /** The daemon's project config store, owned by bootstrap and shared by every session. */
   projectConfigStore: ProjectConfigStore;
+  pluginDeliveries: PluginDeliveries;
   creationService: Pick<CreationService, "create" | "subscribe">;
   projectRegistry: ProjectRegistry;
   /** Daemon-scoped project icon store shared by every session. */
@@ -1070,6 +1075,7 @@ export class Session {
   private readonly ownsArchiveHeads: boolean;
   private readonly workspaceFileObserver: FileObserver;
   private readonly projectConfigStore: ProjectConfigStore;
+  private readonly pluginDeliveries: PluginDeliveries;
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
   private readonly creationService: Pick<CreationService, "create" | "subscribe">;
 
@@ -1174,6 +1180,7 @@ export class Session {
         onError: (error, resource) =>
           this.sessionLogger.error({ err: error, resource }, "Failed to emit archive head update"),
       });
+    this.pluginDeliveries = options.pluginDeliveries;
     this.creationService = options.creationService;
     this.worktreesRoot = worktreesRoot;
     const canAccessDaemonState = () =>
@@ -3900,6 +3907,8 @@ export class Session {
         return this.handleFetchAgentTimelineRequest(msg, source);
       case "agent.timeline.append.request":
         return this.handleAgentTimelineAppendRequest(msg);
+      case "agent.delivery.enqueue.request":
+        return this.handleAgentDeliveryRequest(msg);
       case "agent.timeline.search.request":
         return this.handleAgentTimelineSearchRequest(msg, source);
       case "agent.timeline.list_prompts.request":
@@ -10599,6 +10608,29 @@ export class Session {
     this.emit({
       type: "agent.timeline.append.response",
       payload: { requestId: msg.requestId, seq, epoch: this.wireEpoch(epoch, retirementCount) },
+    });
+  }
+
+  private async handleAgentDeliveryRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.delivery.enqueue.request" }>,
+  ): Promise<void> {
+    const pluginId = parsePluginClientId(this.clientId);
+    if (!pluginId) throw new Error("Only plugin sessions can deliver plugin messages");
+    const { agentId, text, when, messageId } = msg;
+    const payload = await this.pluginDeliveries
+      .deliver({ agentId, pluginId, text, when, messageId })
+      .then(
+        (receipt) => ({ ...receipt, code: null, error: null }),
+        (error: unknown) => ({
+          messageId: null,
+          status: null,
+          code: error instanceof PluginDeliveryRefusedError ? error.reason : null,
+          error: getErrorMessage(error),
+        }),
+      );
+    this.emit({
+      type: "agent.delivery.enqueue.response",
+      payload: { requestId: msg.requestId, ...payload },
     });
   }
 
