@@ -7,8 +7,9 @@ touches and why upstream alone does not give it.
 This stack is released from branch `seatwork-022`, the fork's branch for upstream's 0.22 releases.
 Git says the rest, in a checkout of the stack:
 `git describe --tags --abbrev=0 --exclude='*-*' HEAD` prints the upstream tag it sits on;
-`git log --oneline --reverse <that tag>..HEAD` lists the stack, a commit or more per seam
-beside the carried fixes and the test and document commits;
+`git log --oneline --reverse <that tag>..HEAD` lists the stack, kept squashed by seam: one commit
+for each seam, one for each carried fix and one for what belongs to no seam, then any commit made
+on top since the last squash;
 `git describe --tags --abbrev=0 HEAD` names the newest tag on it, and
 `git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
 where there is one. Hook names are upstream's
@@ -192,7 +193,7 @@ stopped without closing it.
 
 The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`, `PluginTurn`,
 `PluginTurnOutcome`, `PLUGIN_TURN_CUT_CAUSE`, `PluginTurnResult` and the types it holds, in
-`packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
+`packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/reference/plugins.md`,
 "Turns and finishes on the Seatwork fork". The result's bounds are the constants at the head of
 `packages/server/src/server/plugins/lifecycle/turns.ts` (`RESULT_ITEMS`, `RESULT_CHARS`,
 `TURN_PROMPTS`), which also builds `turn.id` and `finalText`.
@@ -246,7 +247,7 @@ has no end.
 `agent/agent-storage.ts`, `agent/agent-projections.ts`, `bootstrap.ts` (`emitInterruptedTurns`),
 `session.ts` (a plugin session's message id), `agent/agent-manager.test.ts`,
 `agent/agent-messages/envelope.ts` (the notice's source on its item), `agent/agent-messages/envelope.test.ts`;
-`public-docs/plugins/hooks.md`. New: `plugins/lifecycle/turns.ts`, `agent/agent-messages/notice-source.ts`, `plugins/turns.e2e.test.ts`,
+`public-docs/reference/plugins.md`. New: `plugins/lifecycle/turns.ts`, `agent/agent-messages/notice-source.ts`, `plugins/turns.e2e.test.ts`,
 and with S3 `plugins/turn-deliveries.e2e.test.ts`.
 
 ## S2: reload an agent's system prompt
@@ -376,7 +377,7 @@ deleted by upstream's CLI (see "Deleting an agent").
 
 **Upstream files:** `packages/plugin/src/server/contracts.ts`,
 `packages/server/src/server/plugins/plugin-process.ts`, `packages/client/src/index.ts`,
-`public-docs/sdk/reference.md` (a row). New: `plugins/seams.ts`; tested in
+`public-docs/reference/sdk.md` (a row). New: `plugins/seams.ts`; tested in
 `plugins/plugin-sdk-seams.e2e.test.ts`.
 
 ## S5: the create hook knows the new agent; an opening keeps env
@@ -384,7 +385,7 @@ deleted by upstream's CLI (see "Deleting an agent").
 `agent.create.before` sees the new agent's id, its creator (from the `paseo.parent-agent-id` label)
 and its labels; `agent.open.before` may name keys of its env that Paseo keeps. The
 contract: `PluginAgentCreateRequest` and `PluginSessionOpenRequest` (`persistEnv`) in
-`packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
+`packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/reference/plugins.md`,
 the Seatwork fork's paragraph under "Hooks" and the field table of "agent.open.before".
 
 - A hook's result follows upstream's rule for these hooks: a field it leaves out is unchanged. A
@@ -423,7 +424,7 @@ and under `packages/server/src/server`: `plugins/lifecycle/index.ts` (the create
 `validateBeforeResult`), `agent/agent-manager.ts`, `agent/agent-storage.ts`,
 `agent/agent-projections.ts`, `plugins/session-attachments.ts` (the refresh base and `persistEnv` in
 the launch contract), `plugins/agent-tools.ts` and `plugins/index.ts` (`sessionLaunched` hands the
-base on); `public-docs/plugins/hooks.md`. New: `plugins/lifecycle/session-env.ts`,
+base on); `public-docs/reference/plugins.md`. New: `plugins/lifecycle/session-env.ts`,
 `plugins/lifecycle/agent-create-results.test.ts`, `plugins/agent-create-hook.e2e.test.ts`.
 
 ## S6: an agent with background work still running is not finished
@@ -436,7 +437,7 @@ set `holdRunningTools`, a tool call its turn left running.
 
 The contract: `PluginHookEvents["agent.finish.after"]` (legacy name `agent.finished`) and
 `PluginFinishOutcome` in `packages/plugin/src/server/lifecycle.ts`; for a plugin's author,
-`public-docs/plugins/hooks.md`, "agent.finish.after". The daemon's side: `AgentSession`'s optional
+`public-docs/reference/plugins.md`, "agent.finish.after". The daemon's side: `AgentSession`'s optional
 `hasPendingBackgroundWork()` (absent: never pending) and `AgentStreamEvent`'s
 `background_work_settled`, in `packages/server/src/server/agent/agent-sdk-types.ts`. The two
 provider keys: `CodexBackgroundCommandsOptionsShape` in
@@ -542,7 +543,7 @@ reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 `agent/providers/claude/agent.runtime-exit.test.ts`, `agent/providers/claude/runtime-safety.ts`,
 `plugins/lifecycle/turns.ts`, `plugins/lifecycle/handlers.test.ts` (the legacy name),
 `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
-`docs/agent-lifecycle.md`, `public-docs/plugins/hooks.md`. New: `agent/finish-hold.ts`,
+`docs/agent-lifecycle.md`, `public-docs/reference/plugins.md`. New: `agent/finish-hold.ts`,
 `agent/providers/claude/pending-work.ts`, `plugins/agent-finished.e2e.test.ts`,
 `agent/providers/claude/agent.background-work.test.ts`,
 `agent/providers/claude/runtime-safety.pending-work.test.ts`, and the Claude 2.1.283 captures in
@@ -785,7 +786,7 @@ stub agent, with the frame kinds and order an ACP agent was seen to send, and th
 
 A plugin's agent tool may be marked to load up front and, on Codex, to run without asking. The
 contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
-`packages/plugin/src/server/agent-tools.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
+`packages/plugin/src/server/agent-tools.ts`; for a plugin's author, `public-docs/reference/plugins.md`,
 "Attach tools to agents".
 
 - **`alwaysLoad`.** The tool is listed on Paseo's MCP server with `_meta["anthropic/alwaysLoad"]`,
@@ -830,7 +831,7 @@ launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools
 `plugins/session-attachments.ts` (the two marks in the launch contract),
 `agent/tools/types.ts`, `agent/providers/codex-app-server-agent.ts`,
 `agent/providers/codex-app-server-agent.test.ts`, `plugins/agent-tools.e2e.test.ts`;
-`public-docs/plugins/hooks.md`. New: `agent/tools/eager-tool-meta.ts`,
+`public-docs/reference/plugins.md`. New: `agent/tools/eager-tool-meta.ts`,
 `agent/tools/preapproved-tools.ts`, `agent/tools/codex-paseo-server.ts`, `plugins/agent-tool-approval.e2e.test.ts` and
 `plugins/codex-offered-tools.e2e.test.ts` (both run a real Codex app-server on a stub Responses
 endpoint and skip without `codex`).
@@ -891,7 +892,7 @@ its catalogue is what the config says, and nothing of a lay, a listing, a warm-u
 its program, however many folders the daemon knows. Paseo's code names no agent.
 
 The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSchema`, in
-`packages/protocol/src/provider-config.ts`; for a provider's author, `public-docs/custom-providers.md`,
+`packages/protocol/src/provider-config.ts`; for a provider's author, `public-docs/providers/custom.md`,
 "ACP providers".
 
 - **What upstream does.** A provider whose config gives replacement `models` skips model discovery,
@@ -956,7 +957,7 @@ ACP program once and answers what one session of it gives. The contract:
 `packages/protocol/src/messages.ts` (`env` goes over the daemon's environment; `options` are checked as
 an ACP provider's are, S8's key among them, and upstream's own keys shape the probe's `initialize`
 as they do a provider's; S8's `systemPromptMeta` reaches no agent, a probe having no system prompt);
-for a plugin's author, `public-docs/sdk/reference.md`, its row.
+for a plugin's author, `public-docs/reference/sdk.md`, its row.
 
 - **What it does.** The ACP client's own catalogue read, as `fetchCatalog` makes it: the program
   started once, `initialize`, one `session/new` in the folder, the session's models and modes read,
@@ -995,7 +996,7 @@ that catalogue.
 `packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, the
 declared modes and default set where a custom ACP provider is built, and the static-modes path of
 `fetchRawCatalog` and `applyCatalogConfig` reading them); `docs/custom-providers.md` (a row of the field table) and
-`public-docs/custom-providers.md` (a paragraph under "ACP providers");
+`public-docs/providers/custom.md` (a paragraph under "ACP providers");
 `packages/website/public/schemas/paseo.config.v1.json` (the entry in the published config schema).
 For the listing:
 `packages/protocol/src/messages.ts` (the request and response and their types, in the session's
@@ -1006,7 +1007,7 @@ dispatch); `authorization/operation-permissions.ts` (its permission);
 the shutdown it joins);
 `agent/providers/acp-agent.ts`, a provider file, because the catalogue read the probe reuses lives
 in the ACP client alone: `fetchCatalog`'s body moves to `readCatalog`, which also gives the mode the
-session opened in, and `fetchCatalog` calls it; `public-docs/sdk/reference.md` (a row). New:
+session opened in, and `fetchCatalog` calls it; `public-docs/reference/sdk.md` (a row). New:
 `agent/acp-declared-modes.ts` and `agent/acp-probe.ts`; tested in
 `daemon-e2e/acp-declared-modes.e2e.test.ts` on a stand-in program,
 `agent/providers/test-utils/fake-acp-modes-agent.mjs`, and `agent/acp-declared-modes.snapshot.test.ts`
@@ -1031,14 +1032,14 @@ sent upstream. Upstream files: `push/push-service.ts`, `push/push-service.test.t
 `push/connect-retry.ts`, tested in `push/push-service.test.ts`, also through the daemon's own
 `fetch` against loopback servers.
 
-**An ACP agent's `session/set_model` failure is reported, not passed over.** Upstream swallows any
-rejection of `session/set_model` and goes on to the model select in `configOptions`, or to the
-provider's default model with a warning, so a session opens on a model nobody chose. The fork goes
-that way only when the agent answers JSON-RPC `-32601` (`Method not found`); any other failure
-rejects with the agent's message, a session being created or resumed closes its process, and a live
-model switch fails. A resume that only replays an archived session's history releases its process
-before the configured mode, model and options are applied, so it does not fail on them. Upstream
-files: `agent/providers/acp-agent.ts`, `agent/providers/acp-agent.test.ts`.
+**A history-only ACP resume releases its process before the configured overrides.** Upstream
+(#14215) rejects every `session/set_model` failure, and sets a model its agent offers in a model
+select through that select first; it still applies the configured mode, model and options to a
+resume that only replays an archived session's history before it releases that session's process,
+so such a replay fails, and closes, on an override the agent refuses. The fork releases the process
+first and applies nothing to the replay. The fork's earlier fall-through on JSON-RPC `-32601`
+(`Method not found`) is gone: upstream's rejection stands. Upstream files:
+`agent/providers/acp-agent.ts`, `agent/providers/acp-agent.test.ts`.
 
 ## Tests
 
