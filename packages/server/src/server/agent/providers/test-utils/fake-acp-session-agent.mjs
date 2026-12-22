@@ -1,0 +1,111 @@
+//   prompts:     by prompt text, { frames, stopReason, after }: the frames it sends, how the
+//                prompt ends (end_turn when absent), and frames sent in one write with the response
+//   replay:      frames a session/load sends before it answers
+//   control:     a file it reads lines from, each { frames } sent with no prompt open, or { exit }
+//   logCancels:  session/cancel is appended to the log too
+//   ignoreCancels: session/cancel ends no "hold" prompt, as an agent that hangs
+// A frame is "tool:<id>:<status>", "thought", "say:<text>", "plan", "info" (a session title) or
+// "usage"; "perm:<id>" asks permission for tool call <id>, and the frames after it wait for the
+// answer.
+import { appendFileSync, readFileSync } from "node:fs";
+import { Readable } from "node:stream";
+let session = null;
+const openedTools = new Set();
+let pendingWrite = null;
+function frameUpdate(frame) {
+  const [kind, ...rest] = frame.split(":");
+  if (kind === "tool") {
+    const [toolCallId, status] = rest;
+    if (openedTools.has(toolCallId))
+      return { sessionUpdate: "tool_call_update", toolCallId, status };
+    openedTools.add(toolCallId);
+    return {
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "Run a command",
+      kind: "execute",
+      status,
+    };
+  }
+  if (kind === "thought") {
+    return {
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "Thinking." },
+    };
+  }
+  if (kind === "say") {
+    return {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: rest.join(":") },
+    };
+  }
+  if (kind === "plan") {
+    return {
+      sessionUpdate: "plan",
+      entries: [{ content: "Look at the build.", priority: "medium", status: "pending" }],
+    };
+  }
+  if (kind === "info") return { sessionUpdate: "session_info_update", title: "Stub session" };
+  return { sessionUpdate: "usage_update", used: 1000, size: 200000 };
+}
+
+async function send(sessionId, frames = []) {
+  for (const frame of frames) {
+    const [kind, toolCallId] = frame.split(":");
+    if (kind === "perm") {
+      await connection.requestPermission({
+        sessionId,
+        toolCall: { toolCallId, title: "Run a command", kind: "execute" },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      continue;
+    }
+    await connection.sessionUpdate({ sessionId, update: frameUpdate(frame) });
+  }
+}
+
+// Output written while pendingWrite is set goes out in one write when it is flushed.
+const output = new WritableStream({
+  write(chunk) {
+    if (pendingWrite) pendingWrite.push(chunk);
+    else process.stdout.write(chunk);
+  },
+});
+
+function flushPendingWrite() {
+  const chunks = pendingWrite ?? [];
+  pendingWrite = null;
+  process.stdout.write(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))));
+}
+
+let controlRead = 0;
+if (scenario.control) {
+  setInterval(() => {
+    const lines = readFileSync(scenario.control, "utf8").split("\n").filter(Boolean);
+    for (const line of lines.slice(controlRead)) {
+      const command = JSON.parse(line);
+      if (command.exit !== undefined) process.exit(command.exit);
+      void send(session, command.frames);
+    }
+    controlRead = lines.length;
+  }, 20).unref();
+}
+
+const stream = ndJsonStream(output, Readable.toWeb(process.stdin));
+      session = sessionId;
+      session = params.sessionId;
+      await send(params.sessionId, scenario.replay);
+      const script = scenario.prompts?.[text];
+      if (script) {
+        await send(params.sessionId, script.frames);
+        if (script.after) {
+          pendingWrite = [];
+          setTimeout(() => void send(params.sessionId, script.after).then(flushPendingWrite), 0);
+        }
+        return { stopReason: script.stopReason ?? "end_turn" };
+      }
+      if (scenario.logCancels) record("session/cancel", { sessionId });
+      if (scenario.ignoreCancels) return;

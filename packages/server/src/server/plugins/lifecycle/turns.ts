@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PLUGIN_TURN_CUT_CAUSE } from "@getpaseo/plugin/server";
 import type {
+  PluginFinishOutcome,
   PluginHookAgent,
   PluginPromptSource,
   PluginTurn,
@@ -207,6 +208,11 @@ export class PluginTurns {
     this.early.delete(agent.id);
     const turn = this.active.get(agent.id);
     if (turn) this.finish(agent, turn, { kind: "canceled", reason, cause });
+  }
+
+  /** Reports that an agent came to rest. */
+  finished(agent: PluginTurnAgent, outcome: PluginFinishOutcome): void {
+    this.lifecycle.emit("agent.finish.after", { agent: describeTurnAgent(agent), outcome });
   }
 
   private start(agent: PluginTurnAgent, providerTurnId: string | null): void {

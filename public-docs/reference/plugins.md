@@ -1192,11 +1192,14 @@ Paseo only sees the returned promise, so detached work gets no error reporting a
 | `agent.close.after`        | no    | `{ agent }`                                            |                                                                        |
 | `agent.archive.after`      | no    | `{ agent, archivedAt }`                                |                                                                        |
 | `agent.turn.before`        | no    | `{ agent, turnId }`                                    |                                                                        |
-| `agent.turn.after`         | no    | `{ agent, turnId, outcome }`                           |                                                                        |
+| `agent.turn.after`         | no    | `{ agent, turnId, outcome, turn, result }`             |                                                                        |
+| `agent.finish.after`       | no    | `{ agent, outcome }`                                   |                                                                        |
 | `agent.permission.before`  | no    | `{ agent, request }`                                   |                                                                        |
 | `agent.permission.after`   | no    | `{ agent, requestId, resolution }`                     |                                                                        |
 | `terminal.create.before`   | yes   | `{ request }`                                          | `env`, `wrap`; throw to refuse                                         |
 | `command.run.before`       | yes   | `{ request }`                                          | `env`, `wrap`; throw to refuse                                         |
+
+On the Seatwork fork of Paseo, `agent.create.before` also reads `agentId`, `parentAgentId` and `labels`, `agent.open.before` takes `persistEnv`, `agent.turn.before` and `agent.turn.after` carry a `turn` with a stable id and `agent.turn.after` a `result`, and `agent.finish.after` exists only there. See the sections below and the fork's `SEATWORK.md`.
 
 ### Shared payloads
 
@@ -1899,6 +1902,19 @@ has no `cause`.
 `result` is `null` when the daemon no longer holds the turn: a `daemon_restarted` cut, or a turn that
 ended before it started.
 
+#### agent.finish.after
+
+The agent is at rest, once per stretch of work: after the `agent.turn.after` that left it idle or in
+error, never while background work a turn started still runs. A turn that ends with a background
+shell, Monitor or sub-agent still running leaves the agent `running`; so does, on a Codex provider
+whose options set `holdBackgroundCommands: true`, a command that outlived its turn, and on a custom
+ACP provider whose options set `holdRunningTools: true`, a tool call its turn left running. Other
+providers hold nothing. The finish comes after the turn that work wakes, or when the work ends with
+no turn after it. `outcome` is `{ kind: "idle" }`,
+`{ kind: "stopped" }` after a person's Stop, which ends the wait for background work at once, or
+`{ kind: "error", error: { message } }`. Build one report per finish; keep per-turn bookkeeping on
+`agent.turn.after`.
+
 ### agent.permission.before
 
 A permission or question becomes pending. Receives `{ agent, request }`; `request` is an `AgentPermissionRequest`. Send the answer through the SDK.
@@ -2042,6 +2058,7 @@ The old registration methods are deprecated for removal after 2027-04-30. Existi
 | `server.on("agent.archived", handler)`             | `server.addHook("agent.archive.after", asyncHandler)`     |
 | `server.on("agent.turn_started", handler)`         | `server.addHook("agent.turn.before", asyncHandler)`       |
 | `server.on("agent.turn_ended", handler)`           | `server.addHook("agent.turn.after", asyncHandler)`        |
+| `server.on("agent.finished", handler)` (fork)      | `server.addHook("agent.finish.after", asyncHandler)`      |
 | `server.on("agent.permission_requested", handler)` | `server.addHook("agent.permission.before", asyncHandler)` |
 | `server.on("agent.permission_resolved", handler)`  | `server.addHook("agent.permission.after", asyncHandler)`  |
 

@@ -27,6 +27,8 @@ export class ClaudeRuntimeSafety {
   private sessionCronsUnknown = false;
   // One-shot wakeups (ScheduleWakeup) start a turn by themselves; recurring crons never settle.
   private oneShotWakeups = 0;
+  /** Seatwork fork (S6): tasks Claude flags `ambient` (no activity) or `awaited` (no follow-up turn). */
+  private readonly quietTasks = new Set<string>();
 
   reset(): void {
     this.sessionCrons = 0;
@@ -41,6 +43,7 @@ export class ClaudeRuntimeSafety {
     this.monitorTools.clear();
     this.toolInputs.clear();
     this.taskTools.clear();
+    this.quietTasks.clear();
   }
 
   retire(): void {
@@ -85,6 +88,7 @@ export class ClaudeRuntimeSafety {
   /** Returns a full replacement only when the visible inventory changes. */
   observe(message: SDKMessage): AgentBackgroundWorkInput[] | undefined {
     if (this.inventoryState === "retired") return undefined;
+    this.observeQuietTasks(message);
     const changed = this.observeTools(message);
     const systemChanged = message.type === "system" ? this.observeSystem(message) : false;
     if ((!changed && !systemChanged) || this.inventoryState !== "supported") return undefined;
@@ -201,6 +205,38 @@ export class ClaudeRuntimeSafety {
       return item;
     });
   }
+
+  /** Seatwork fork (S6): which roster tasks Claude flags as bringing the agent no follow-up turn. */
+  private observeQuietTasks(message: SDKMessage): void {
+    if (message.type !== "system") return;
+    if (message.subtype === "background_tasks_changed") {
+      for (const task of message.tasks) {
+        if (isQuietTask(task)) this.quietTasks.add(task.task_id);
+        else this.quietTasks.delete(task.task_id);
+      }
+    }
+    if (message.subtype === "task_notification") this.quietTasks.delete(message.task_id);
+  }
+
+  /**
+   * Seatwork fork (S6): a task that is activity still runs or owes its notification. A CLI with no
+   * roster never pends.
+   */
+  hasPendingWork(): boolean {
+    if (this.inventoryState !== "supported") return false;
+    const isActivity = (id: string) => !this.quietTasks.has(id);
+    return (
+      this.liveTasks.some((task) => isActivity(task.task_id)) ||
+      [...this.awaitingNotifications].some(isActivity)
+    );
+  }
+}
+
+/** Seatwork fork (S6): Claude 2.1.300 flags roster entries that bring the agent no follow-up turn. */
+function isQuietTask(task: object): boolean {
+  return (
+    ("ambient" in task && task.ambient === true) || ("awaited" in task && task.awaited === true)
+  );
 }
 
 function sameInventory(

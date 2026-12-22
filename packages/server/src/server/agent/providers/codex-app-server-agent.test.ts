@@ -12125,3 +12125,233 @@ describe("Codex interrupt recovery", () => {
     );
   });
 });
+
+test("rejects startTurn without emitting a stray turn_failed when the app-server exits while waiting on a cut unnamed wake turn alongside another running command", async () => {
+  let turnCount = 0;
+  const appServer = createFakeCodexAppServer({
+    "turn/start": () => {
+      turnCount += 1;
+      if (turnCount === 1) {
+        return { turn: { id: "turn-1" } };
+      }
+      // Leave the wake turn unnamed until disconnect.
+      return {};
+    },
+  });
+  const session = new CodexAppServerAgentSession(
+    createConfig({ providerOptions: { holdBackgroundCommands: true } }),
+    null,
+    createTestLogger(),
+    async () => appServer.child,
+  );
+  const events: AgentStreamEvent[] = [];
+  session.subscribe((event) => events.push(event));
+  try {
+    await session.startTurn("start two commands");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "turn-1" });
+    appServer.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1401",
+      command: "cmd-1",
+    });
+    appServer.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-2",
+      processId: "1402",
+      command: "cmd-2",
+    });
+    appServer.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(true);
+
+    appServer.endsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1401",
+      command: "cmd-1",
+      status: "completed",
+      exitCode: 0,
+      output: "done\n",
+      tail: "done",
+    });
+    await expect
+      .poll(() => appServer.requests().filter((r) => r.method === "turn/start").length)
+      .toBe(2);
+
+    const startError = session.startTurn("follow up").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const eventsBeforeExit = events.length;
+
+    appServer.disconnect();
+    const error = await startError;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/exited/i);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events.slice(eventsBeforeExit).filter((event) => event.type === "turn_failed")).toEqual(
+      [],
+    );
+    expect(appServer.requests().filter((r) => r.method === "turn/start")).toHaveLength(2);
+    expect(session.hasPendingBackgroundWork()).toBe(false);
+    appServer.assertNoErrors();
+  } finally {
+    await session.close();
+  }
+});
+
+test("Seatwork fork (S6): canStopRuntime returns false while holdBackgroundCommands has pending background work even when backgroundTerminals/list is empty", async () => {
+  const appServer = createFakeCodexAppServer({
+    "thread/loaded/list": () => ({ data: ["thread-1"] }),
+    "thread/backgroundTerminals/list": () => ({ data: [], nextCursor: null }),
+  });
+  const session = new CodexAppServerAgentSession(
+    createConfig({ providerOptions: { holdBackgroundCommands: true } }),
+    null,
+    createTestLogger(),
+    async () => appServer.child,
+  );
+  try {
+    await session.startTurn("start background command");
+    appServer.startsTurn({ threadId: "thread-1", turnId: "turn-1" });
+    appServer.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1501",
+      command: "sleep 10",
+    });
+    appServer.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(true);
+    expect(await session.canStopRuntime()).toBe(false);
+
+    // Command ends, wake turn runs and completes: runtime becomes stoppable again.
+    appServer.endsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1501",
+      command: "sleep 10",
+      status: "completed",
+      exitCode: 0,
+      output: "done\n",
+      tail: "done",
+    });
+    await expect
+      .poll(() => appServer.requests().filter((r) => r.method === "turn/start").length)
+      .toBe(2);
+    // Codex announces the wake under the id its answer to the wake's turn/start gave.
+    appServer.startsTurn({ threadId: "thread-1", turnId: "fake-turn-2" });
+    appServer.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(false);
+    expect(await session.canStopRuntime()).toBe(true);
+    appServer.assertNoErrors();
+  } finally {
+    await session.close();
+  }
+});
+
+test("S6 on Codex: an app-server that exits while a Stop settles is retired with nothing it ran still counted, and the next turn's end holds nothing", async () => {
+  const first = createFakeCodexAppServer();
+  const replacement = createFakeCodexAppServer();
+  const servers = [first, replacement];
+  const session = new CodexAppServerAgentSession(
+    createConfig({ providerOptions: { holdBackgroundCommands: true } }),
+    null,
+    createTestLogger(),
+    async () => {
+      const server = servers.shift();
+      if (!server) throw new Error("Unexpected Codex app-server spawn");
+      return server.child;
+    },
+  );
+  try {
+    await session.startTurn("start a command");
+    first.startsTurn({ threadId: "thread-1", turnId: "turn-1" });
+    first.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1501",
+      command: "cmd-1",
+    });
+    first.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(true);
+
+    await session.startTurn("work on");
+    first.startsTurn({ threadId: "thread-1", turnId: "turn-2" });
+    const stopped = session.interrupt();
+    await expect
+      .poll(() => first.requests().filter((request) => request.method === "turn/interrupt").length)
+      .toBe(1);
+    // Recorded: an app-server's exit, by SIGTERM or SIGKILL, ends the commands it ran. Invented: an
+    // exit before Codex answers the interrupt, which it answered within milliseconds in every run.
+    first.disconnect();
+    await stopped;
+    expect(session.hasPendingBackgroundWork()).toBe(false);
+
+    const turnEnded = waitForNextEvent(session, "turn_completed");
+    await session.startTurn("later prompt");
+    replacement.startsTurn({ threadId: "thread-1", turnId: "turn-3" });
+    replacement.completeTurn({ threadId: "thread-1" });
+    await turnEnded;
+    expect(session.hasPendingBackgroundWork()).toBe(false);
+  } finally {
+    await session.close();
+  }
+});
+
+test("S6 on Codex: a forced Stop retires the app-server with nothing it ran still counted, and the next turn's end holds nothing", async () => {
+  const first = createFakeCodexAppServer();
+  const replacement = createFakeCodexAppServer();
+  const servers = [first, replacement];
+  const session = new CodexAppServerAgentSession(
+    createConfig({ providerOptions: { holdBackgroundCommands: true } }),
+    null,
+    createTestLogger(),
+    async () => {
+      const server = servers.shift();
+      if (!server) throw new Error("Unexpected Codex app-server spawn");
+      return server.child;
+    },
+  );
+  try {
+    await session.startTurn("start a command");
+    first.startsTurn({ threadId: "thread-1", turnId: "turn-1" });
+    first.startsTerminalCommand({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "exec-1",
+      processId: "1601",
+      command: "cmd-1",
+    });
+    first.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => session.hasPendingBackgroundWork()).toBe(true);
+
+    await session.startTurn("work on");
+    first.startsTurn({ threadId: "thread-1", turnId: "turn-2" });
+    const stopped = session.interrupt();
+    await expect
+      .poll(() => first.requests().filter((request) => request.method === "turn/interrupt").length)
+      .toBe(1);
+    // Recorded: the app-server's exit by SIGKILL ended the command it ran. Invented: the interrupt
+    // still unanswered when the Stop is forced; Codex answered it and ended the turn within
+    // milliseconds, and the recorded kill only outran the read of that answer.
+    await session.forceInterrupt();
+    await stopped;
+    expect(session.hasPendingBackgroundWork()).toBe(false);
+
+    const turnEnded = waitForNextEvent(session, "turn_completed");
+    await session.startTurn("later prompt");
+    replacement.startsTurn({ threadId: "thread-1", turnId: "turn-3" });
+    replacement.completeTurn({ threadId: "thread-1" });
+    await turnEnded;
+    expect(session.hasPendingBackgroundWork()).toBe(false);
+  } finally {
+    await session.close();
+  }
+});
