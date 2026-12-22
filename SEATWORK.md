@@ -379,6 +379,53 @@ deleted by upstream's CLI (see "Deleting an agent").
 `public-docs/sdk/reference.md` (a row). New: `plugins/seams.ts`; tested in
 `plugins/plugin-sdk-seams.e2e.test.ts`.
 
+## S5: the create hook knows the new agent; an opening keeps env
+
+`agent.create.before` sees the new agent's id, its creator (from the `paseo.parent-agent-id` label)
+and its labels; `agent.open.before` may name keys of its env that Paseo keeps. The
+contract: `PluginAgentCreateRequest` and `PluginSessionOpenRequest` (`persistEnv`) in
+`packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
+the Seatwork fork's paragraph under "Hooks" and the field table of "agent.open.before".
+
+- A hook's result follows upstream's rule for these hooks: a field it leaves out is unchanged. A
+  result may be the whole request with its changes, or only the fields it sets; the next hook and
+  the create read the request with those changes. It may leave out any field. `agentId`,
+  `parentAgentId` and `labels` it may only read: one that changes any of them refuses the create
+  ("agent.create.before hooks cannot change the agent id, parent or labels"). `config`, `env` and
+  `metadata` it leaves out keep what it was handed, an earlier hook's change among them. Throwing
+  refuses the create; an agent creating through `create_agent` gets the error as the tool's error.
+- The finish notice of an agent's own create and how its first prompt names the creator are
+  upstream's (see "The finish notice and the creator's name in an agent's own create").
+- `persistEnv` on `agent.open.before` names keys of the hook's `env`, each of which must be in it;
+  a result that leaves `persistEnv` out keeps the keys the request came with. Paseo stores them as
+  `persistedEnv` in the agent's record and gives them back in `request.env` on resume and refresh. A
+  provider switch opens the target with `reason: "create"` and `source.launchEnv` (never carrying
+  the previous provider's `persistedEnv`), persists whatever `persistEnv` the target's opening
+  names, and crash-reconciling a committed switch clears any stale `persistedEnv`. A hook names no
+  secret in `persistEnv`: the record is a plain JSON file.
+- **A plugin restarted while the agent lives** is handed, in its `reason: "refresh"` open, the env
+  the running launch kept and these keys (`launched` in `plugins/session-attachments.ts`, from the
+  manager's `sessionLaunched`), while the agent is busy and while it is idle. `persistEnv` is part
+  of the launch contract the refresh compares (`chainedFields`): a restarted plugin that keeps one
+  more key reopens the idle session at its next prompt, and the key comes back after a daemon
+  restart.
+
+**Why upstream does not give it.** Upstream's create hook sees `config`, `env` and `metadata`, so it
+cannot tell which agent it makes, who creates it or with which labels; upstream keeps a create's env (`launchEnv`) but
+none of an opening's, and its refresh replays a plugin's open from the request the session was
+opened with, without the env the open kept. Upstream's rule that a result may leave fields out (`PluginHookRequestResults`)
+took the place of S5's own read-only fields: S5 puts its fields under that rule and adds none beside it.
+Upstream strips a create result's unknown keys (#12874, `.strip()`); S5's fields are in that schema,
+so they are kept.
+
+**Upstream files:** `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
+and under `packages/server/src/server`: `plugins/lifecycle/index.ts` (the create and open entries of
+`validateBeforeResult`), `agent/agent-manager.ts`, `agent/agent-storage.ts`,
+`agent/agent-projections.ts`, `plugins/session-attachments.ts` (the refresh base and `persistEnv` in
+the launch contract), `plugins/agent-tools.ts` and `plugins/index.ts` (`sessionLaunched` hands the
+base on); `public-docs/plugins/hooks.md`. New: `plugins/lifecycle/session-env.ts`,
+`plugins/lifecycle/agent-create-results.test.ts`, `plugins/agent-create-hook.e2e.test.ts`.
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
