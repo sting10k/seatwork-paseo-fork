@@ -1,3 +1,4 @@
+import { PLUGIN_TURN_CUT_CAUSE } from "@getpaseo/plugin/server";
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
 import {
@@ -19,6 +20,7 @@ import {
   AgentManagerShuttingDownError,
   commandMayHaveChangedExternalState,
   type AgentManagerEvent,
+  type AgentManagerOptions,
   type ManagedAgent,
 } from "./agent-manager.js";
 import { AgentStorage, parseStoredAgentRecord } from "./agent-storage.js";
@@ -2472,6 +2474,7 @@ async function createControlledInterruptFixture(options: {
   agentId: string;
   turnId: string;
   interrupt: (session: ControlledInterruptSession) => Promise<void>;
+  pluginLifecycle?: AgentManagerOptions["pluginLifecycle"];
 }): Promise<ControlledInterruptFixture> {
   const workdir = mkdtempSync(join(tmpdir(), `agent-manager-${options.name}-`));
   const session = new ControlledInterruptSession(
@@ -2490,6 +2493,7 @@ async function createControlledInterruptFixture(options: {
     logger,
     rescueTimeouts: { interruptSessionMs: 10 },
     idFactory: () => options.agentId,
+    pluginLifecycle: options.pluginLifecycle,
   });
   const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
     workspaceId: undefined,
@@ -4213,6 +4217,47 @@ test("the provider's terminal for a run bound to an already finalized turn settl
     await expect(fixture.manager.cancelAgentRun(fixture.agentId)).resolves.toEqual({
       status: "not_running",
     });
+  } finally {
+    await fixture.cleanup();
+  }
+}, 10_000);
+
+test("plugins get one end for each turn they saw start when a run is bound to an already finalized turn", async () => {
+  const turns: Array<{ name: string; id: string; kind?: string; result?: unknown }> = [];
+  const fixture = await createControlledInterruptFixture({
+    name: "interrupt-finalized-plugin-turns",
+    agentId: "00000000-0000-4000-8000-000000000310",
+    turnId: "finalized-plugin-turn",
+    interrupt: async () => {},
+    pluginLifecycle: {
+      before: async (_name, request) => request,
+      emit: (name, event) => {
+        if (name === "agent.turn.before") turns.push({ name, id: event.turn.id });
+        if (name === "agent.turn.after")
+          turns.push({ name, id: event.turn.id, kind: event.outcome.kind, result: event.result });
+      },
+    },
+  });
+
+  try {
+    await fixture.startForegroundRun();
+    await fixture.manager.cancelAgentRun(fixture.agentId);
+    await fixture.startForegroundRun();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.session.pushEvent({
+      type: "turn_completed",
+      provider: "codex",
+      turnId: "finalized-plugin-turn",
+    });
+
+    const ended = () => turns.filter(({ name }) => name === "agent.turn.after");
+    await expect
+      .poll(() => ended().map(({ kind }) => kind), { timeout: 5_000 })
+      .toEqual(["canceled", "completed"]);
+    const started = turns.filter(({ name }) => name === "agent.turn.before");
+    expect(started).toHaveLength(2);
+    expect(ended().map(({ id }) => id)).toEqual(started.map(({ id }) => id));
+    expect(ended()[1]!.result).toMatchObject({ items: expect.any(Array) });
   } finally {
     await fixture.cleanup();
   }
@@ -16896,7 +16941,7 @@ test.each([
     outcome: { kind: "canceled", reason: "Stopped" },
   },
 ])(
-  "lifecycle hooks receive no conversation for $event.type and stream dispatch never reads timeline items",
+  "lifecycle hooks carry no conversation from before the turn for $event.type and stream dispatch never reads timeline items",
   async ({ event: terminalEvent, outcome }) => {
     const workdir = mkdtempSync(join(tmpdir(), "agent-hook-payload-"));
     const client = new SessionRecordingAgentClient();
@@ -16953,6 +16998,18 @@ test.each([
             },
             turnId: "hook-turn",
             outcome,
+            turn: {
+              id: expect.any(String),
+              startedAt: expect.any(String),
+              endedAt: expect.any(String),
+            },
+            result: {
+              finalText: null,
+              prompts: [],
+              items: [],
+              omittedItems: 0,
+              rows: null,
+            },
           },
         },
       ]);
