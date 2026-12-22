@@ -1007,6 +1007,25 @@ session opened in, and `fetchCatalog` calls it; `public-docs/sdk/reference.md` (
 `agent/providers/test-utils/fake-acp-modes-agent.mjs`, and `agent/acp-declared-modes.snapshot.test.ts`
 (upstream's background refresh leaving custom ACP providers out, and the shutdown).
 
+## Carried fixes
+
+Not seams: no id in `server.seams`, and a plugin checks nothing for them.
+
+**A push that could not connect is sent again.** Upstream posts a batch of pushes once and logs a
+failure, so a push lost to a connection that timed out never reaches the person. The fork sends it
+again after 5 s and then 15 s, three tries at most, only when `fetch` threw because its connection
+failed: a connect timeout, a refused connect, a failed name lookup, or Node's error for a connect
+whose every address attempt failed (whatever code that copies from its first attempt). Nothing else
+is sent again: not `ENETUNREACH`, `EHOSTUNREACH` or a bare `ETIMEDOUT`, which the dispatcher hands
+with the same codes to a request already written, nor another throw, an HTTP status or a ticket
+error, after which the service may hold the push already. What it does not bound: each batch is
+tried by itself, so a batch already sent is not sent again; two pushes can arrive out of order;
+nothing bounds how many sends wait at once but their callers' own rate; a waiting try is lost when
+the worker exits; and the waits come on top of each try's own time. Fork only: nothing of it is
+sent upstream. Upstream files: `push/push-service.ts`, `push/push-service.test.ts`. New:
+`push/connect-retry.ts`, tested in `push/push-service.test.ts`, also through the daemon's own
+`fetch` against loopback servers.
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
