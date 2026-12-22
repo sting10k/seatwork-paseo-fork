@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import type { AgentDeliveryRefusal } from "@getpaseo/protocol/agent-delivery";
 import { prepareAgentMessage } from "../agent-messages/index.js";
 import { ensureAgentLoaded } from "../agent-loading.js";
+import type { AgentManager, AgentManagerEvent, ManagedAgent } from "../agent-manager.js";
 import {
   sendPreparedPromptToAgent,
   startAgentRun,
@@ -75,6 +76,7 @@ interface Dependencies {
 
 /** Wait after a failed dispatch before the agent's queue is tried again. */
 const RETRY_DELAY_MS = 30_000;
+const TURN_ENDS: ReadonlySet<string> = new Set(["turn_completed", "turn_failed", "turn_canceled"]);
 
 /** Plugin messages held by the daemon until their agent's turn allows them. */
 export function createPluginDeliveries(dependencies: Dependencies): PluginDeliveries {
@@ -106,6 +108,18 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
       agent.lifecycle === "initializing" ||
       agentManager.hasInFlightRun(agent.id)
     );
+  }
+
+  /**
+   * The agent an event may leave at rest: its new state, or the end of a turn. A turn the provider
+   * started ends idle before its run settles, so only its end event finds it at rest.
+   */
+  function restingCandidate(event: AgentManagerEvent): ManagedAgent | null {
+    if (event.type === "agent_state") return event.agent;
+    if (event.type === "agent_stream" && TURN_ENDS.has(event.event.type)) {
+      return agentManager.getAgent(event.agentId);
+    }
+    return null;
   }
 
   /** Tells S1's turn results that the prompt with this id is the plugin's. */
@@ -328,6 +342,9 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
       }
       unsubscribe = agentManager.subscribe(
         (event) => {
+          const agent = restingCandidate(event);
+          if (!agent || isBusy(agent)) return;
+          const { id, lifecycle } = agent;
           // An agent known only by dispatched ids is looked at once it closes, as an archive does.
           if (queues.has(id) || (dispatched.has(id) && lifecycle === "closed")) void flush(id);
         },

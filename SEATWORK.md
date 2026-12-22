@@ -426,6 +426,356 @@ the launch contract), `plugins/agent-tools.ts` and `plugins/index.ts` (`sessionL
 base on); `public-docs/plugins/hooks.md`. New: `plugins/lifecycle/session-env.ts`,
 `plugins/lifecycle/agent-create-results.test.ts`, `plugins/agent-create-hook.e2e.test.ts`.
 
+## S6: an agent with background work still running is not finished
+
+A turn that ends with work it started still running leaves the agent `running`, and plugins get one
+`agent.finish.after` when it is at rest. The work is Claude's background shells, Monitors,
+sub-agents or workflows; on a Codex provider whose options set `holdBackgroundCommands`, a command
+that outlived its turn, or ended in it unread by its model; on a custom ACP provider whose options
+set `holdRunningTools`, a tool call its turn left running.
+
+The contract: `PluginHookEvents["agent.finish.after"]` (legacy name `agent.finished`) and
+`PluginFinishOutcome` in `packages/plugin/src/server/lifecycle.ts`; for a plugin's author,
+`public-docs/plugins/hooks.md`, "agent.finish.after". The daemon's side: `AgentSession`'s optional
+`hasPendingBackgroundWork()` (absent: never pending) and `AgentStreamEvent`'s
+`background_work_settled`, in `packages/server/src/server/agent/agent-sdk-types.ts`. The two
+provider keys: `CodexBackgroundCommandsOptionsShape` in
+`packages/server/src/server/agent/providers/codex/background-commands.ts`, which Codex's strict
+options schema takes, and `ACPRunningToolsOptionsShape` in
+`packages/server/src/server/agent/providers/acp-running-tools.ts`, which the ACP options schema and
+S8's check take.
+
+- **The hold.** Where the manager would make an agent idle after a turn, it keeps it `running`
+  while `hasPendingBackgroundWork()` is true (`agent/finish-hold.ts`). So everything that means done
+  waits: a subscriber's `finished` notice, the `idle` state and `finished` attention, S3 `idle`
+  deliveries. `agent.turn.after` still comes for every turn. A failed turn, and a
+  turn whose timeline write failed (`historySaveError`), are not held.
+- **The release.** The turn the work wakes ends with nothing pending; or the session sends
+  `background_work_settled` and nothing is pending when the manager reads it (the session's events
+  wait their turn, and new work may have started since); or the runtime exits (outcome `error`; on
+  Claude a clean exit at rest that comes after the last notification and before Claude's `idle`
+  report releases it as that report would, through upstream's early return in `handleRuntimeExit`); or
+  a person stops the agent, which releases it at once (outcome `stopped`). That Stop reaches the
+  manager's stop listeners as a Stop of a running turn does, so upstream's queue of agent messages
+  holds what waits for the agent; what opens it again is upstream's (`hold`, `admit`, `sendDirect`
+  and `close` in `agent/agent-messages/delivery.ts`). An agent's message
+  that interrupts (or steers on a provider that supports steering, such as Claude or Codex; on a
+  non-steering provider such as ACP, upstream #11915 downgrades `steer` to `queue`) is no Stop: a
+  held agent has no turn to join or cut, so its turn
+  starts at once and the hold carries on past it; one sent to `queue` waits for the whole hold.
+  Upstream (#12571) has a turn's end claim a queued message that is ready (`pendingTurnClaim`); a
+  turn end S6 holds claims nothing, and the release claims it as a turn's end would
+  (`releaseHeldAgent`), so it starts with no finish between; a Stop holds the queue first and leaves
+  no claim behind.
+  The receipt upstream gives the sender (`describeAgentMessage`) reads a held agent as in a running
+  turn: a steer's says it steers the running turn, and a queued message's offers a steer that
+  "joins the running turn"; neither is so. Known, and left: making it true needs a third fact in
+  upstream's admission and a branch in its text. A rewind or a forced provider switch
+  (`interruptRunning`) stops a held agent first, as it stops a running turn, so the agent
+  comes to rest `stopped` before the provider retires the process that ran the work.
+- **A Stop**, and a reload, a rewind or a forced provider switch, which cancel first, mark the
+  agent's next finish `stopped`
+  and hold nothing past its turn; a turn sent now in its place does not. A Stop that a
+  close cuts short (`kill_agent`, a delete) ends with the session: a reopened agent's work holds
+  it again.
+- **`agent.finish.after`** fires on each running→idle and running→error edge, never for internal
+  agents, after the `agent.turn.after` of the turn that made the edge.
+- **Claude.** The session counts a task from the `background_tasks_changed` roster until its
+  `task_notification`, with its own instance of upstream's reader (`runtime-safety.ts`), leaving out
+  tasks Claude flags `ambient` or `awaited`. Shells, Monitors, sub-agents and workflows all count; a
+  cron or a `ScheduleWakeup` is not in the roster and holds nothing. A CLI that sends no roster never
+  holds. The hold ends only on facts, never on silence: a background shell that never ends (a dev
+  server) holds the agent until a person's Stop, an archive, the runtime's exit or a daemon restart.
+  The count resets at each query start, on runtime exit and on close; a settlement the count owed
+  when the runtime exits is still announced (`exited()` in `pending-work.ts`).
+- **Codex and a custom ACP provider** hold when their provider entry's options ask: "S6 on Codex"
+  and "S6 on ACP" below. Without the key, each holds nothing, as upstream has it.
+- **Other providers hold nothing.** A session without `hasPendingBackgroundWork` is never pending.
+  Upstream from 0.16.0 keeps a background-work inventory for every provider (`agent/background-work/`,
+  the `background_work` stream event) and holds nothing with it. Codex's lists one kind, a shell
+  process that outlived its turn (`thread/backgroundTerminals/list`, polled while not empty); it is
+  read by a request the turn's end starts, so it is not current at that end, and nothing in it starts
+  a turn to report a terminal's end. S6 on Codex counts from the app-server's own item events
+  instead.
+- S3 reads the release: an idle state after a held turn end is the finish, and S3 looks again at a
+  turn's end event. Subscribers read it as the next bullet says.
+- Upstream's idle runtime release and stale plugin-session reopen (#11938) both skip a held agent
+  (`running`) and any idle session where `hasPendingBackgroundWork()` or `canStopRuntime()` reports
+  pending background work.
+- **Upstream's agent subscriptions** (`agent/agent-subscriptions/`, #13335). A subscriber hears its
+  target finished once the target is idle with no work of its own (`hasLocalRootWork` in
+  `internal/observation.ts`: a run in flight, counted background work, `hasPendingWakeup`, a pending
+  permission or message) and no target of its own at work, once per settled turn
+  (`lastNotifiedTurnId`). A turn end with the agent still `running` is activity there, not a settle,
+  so a held turn end is told to no subscriber. The release has no turn end of its own, and upstream
+  reads an idle agent's settling from a background work frame, never from its idle state: at a
+  release to idle the manager publishes the agent's background work before its idle state
+  (`releaseHeldAgent`), and upstream's own settlement path tells each subscriber once, under the
+  held turn's id and with the agent's last message, unless the agent reported to that subscriber
+  itself and did no work after (`internal/report-tracker.ts`); the subscriber's own subscribers
+  keep waiting until its notice is handed to it. A held agent a person stops is `stopped` to
+  plugins and finished to its subscribers. Once is once per subscriber in one run of the daemon
+  (read, not run): the hold is not kept across a restart, so a daemon restarted while an agent is
+  held tells each subscriber at start that it finished, under the held turn's id; a crash after a
+  notice's dispatch and before its checkpoint sends it again. The hold is no `hasPendingWakeup`: a
+  held agent counts as work to a subscriber's own subscribers through upstream's hand-off, which a
+  turn end with the agent `running` leaves set until the release. On Claude upstream's
+  `hasPendingWakeup` counts a live background task (`liveTasks`), a task notification not yet
+  delivered (`awaitingNotifications`) or delivered with its turn not yet opened
+  (`notificationTurnId`), or a one-shot `ScheduleWakeup`; a recurring cron is left out. The counts
+  stay apart in `runtime-safety.ts`: S6's quiet tasks beside upstream's one-shot wakeups. Tested in
+  `plugins/agent-finished.e2e.test.ts`.
+
+**Why upstream does not give it.** Upstream's Claude provider reports its background tasks as an
+inventory, and the agent still goes idle, and its creator hears it finished, while work it started
+still runs. Upstream's Claude inventory also differs from what holds: it leaves out sub-agent and
+workflow tasks (they are its sub-agent track), keeps `ambient` and `awaited` ones, and drops a task
+once it leaves the roster, before its notification arrives.
+
+**Why a provider file changes.** Only the Claude provider sees the SDK's messages. Its edit is a
+field, one method, five one-line calls, and in `runtime-safety.ts` a set of quiet tasks with its
+reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
+
+**Upstream files**, under `packages/server/src/server` unless named: `agent/agent-manager.ts`,
+`agent/agent-sdk-types.ts`, `agent/provider-registry.ts`, `agent/plugin-delivery/index.ts`,
+`agent/providers/claude/agent.ts`,
+`agent/providers/claude/agent.runtime-exit.test.ts`, `agent/providers/claude/runtime-safety.ts`,
+`plugins/lifecycle/turns.ts`, `plugins/lifecycle/handlers.test.ts` (the legacy name),
+`packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
+`docs/agent-lifecycle.md`, `public-docs/plugins/hooks.md`. New: `agent/finish-hold.ts`,
+`agent/providers/claude/pending-work.ts`, `plugins/agent-finished.e2e.test.ts`,
+`agent/providers/claude/agent.background-work.test.ts`,
+`agent/providers/claude/runtime-safety.pending-work.test.ts`, and the Claude 2.1.283 captures in
+`agent/providers/claude/test-fixtures/claude-2.1.283/` (from a project by sting8k, MIT, `NOTICE` beside them).
+
+### S6 on Codex
+
+A Codex provider's options may set `holdBackgroundCommands: true`.
+
+- **The count.** The session keeps its own map of the root thread's `commandExecution` items, by
+  item id, from `item/started` to any `item/completed`, whatever its status. One still open when its
+  turn ends outlived it and holds the agent. Codex's interrupt does not end a turn's commands: the
+  recorded Codex ran them on, one whose tool call was running and one that had outlived its call,
+  and sent their end later under the interrupted turn's id. The session ends them as upstream ends
+  the commands of any turn it interrupts: once Codex accepts the interrupt, it sends
+  `thread/backgroundTerminals/terminate` for each process the turn started, by the process id Codex
+  gave in the command's item, and for one that starts after as soon as it is seen; their end is
+  then owed to no one. A command Codex gave no process id cannot be ended so: it stays counted, and
+  its end is told. A person's Stop of a running turn is such an interrupt. On the recorded Codex
+  the terminate ended the process, which Codex then reported failed. Sub-agent threads are not
+  counted (Claude's count takes sub-agents in).
+- **An end its model did not read.** A command whose tool call yielded while it ran (a model step
+  of its turn ended, `thread/tokenUsage/updated`, or the model wrote: a message or reasoning, or a
+  terminal interaction naming it) and that ends before its turn's end is owed at that end as one
+  still open then, unless a later step read it: two steps of the turn ended after it, or a terminal
+  interaction named it after, by its item id or process id. The step that ends the turn counts once,
+  so an end that came during the last step is owed. On an interrupted turn, such an end with a
+  process id is owed to no one, as above. Each is the turn's own: what Codex sends under another
+  turn's id, a given-up wake's late steps included, marks none of the session's turn's commands,
+  and a command an earlier turn left running is owed whatever steps follow its end. The wire does
+  not tell a call that waited on its command from one that yielded, but by when a step ended: a
+  quick command a step's end outran, as the last call of its turn, is owed and wakes one turn more.
+- **The wake.** Each time counted commands have ended and no turn is open, the session starts one
+  turn of its own, whatever else still runs, with the session's own model, mode and instructions,
+  whose input is a notice of facts: each command that ended since the last notice, its exit code
+  and the tail of its output (how much: `BACKGROUND_COMMANDS_NOTICE_LIMITS`). It shows on the
+  timeline as a task notice, a tool item; the notice Codex echoes back as the turn's user message is
+  kept off it, so no person's message appears. Ends that come while a turn is open, a wake turn
+  included, wait for that turn's end and go in one notice. While other commands still run, the
+  agent stays held after the wake turn, and the next end wakes it again, as a Claude seat is woken
+  at each task's end. The wake does not read the hold: after a Stop released the agent, a command's
+  end still wakes one turn, which is a finish of its own; an end owed when the Stop came wakes it
+  once the Stop's interrupt has had its bound (see "The slot").
+- **A prompt that races the wake.** The session marks the wake as a running turn before it sends
+  `turn/start`, so a prompt takes the manager's replace path. Whenever the prompt's own start comes,
+  it cuts the wake, and starts once the wake has left the slot, so one turn is open at a time on
+  the wire. A Stop of a wake Codex has not started cuts it too, and its run ends at once. A cut wake
+  holds nothing; Codex's turn of it is interrupted once Codex has announced it, and what it sends,
+  a refusal of its start included, reaches no run: the run it was announced as is over. Its end
+  is known as the cut wake's before the session clears the turn it was, as upstream (#12505)
+  clears a turn's fields before it tells an interrupted end. An agent's
+  message sent to interrupt as the wake is announced is such a prompt (upstream #11915 keeps an
+  agent's steer queued when the active turn cannot be steered).
+- **A wake's ends, told once.** Codex records a turn's input as a user message item under the
+  turn's id, just after it announces the turn. The recorded Codex, interrupted within about two
+  milliseconds of announcing a wake, sometimes ended that turn interrupted with no such item, and
+  no later model request held the notice. So the ends a wake carries are told once Codex has
+  recorded its notice: a user message item under the wake's turn id, seen before that turn's end,
+  whether the session reads it as its own turn's or drops it as a cut wake's. A wake whose turn
+  Codex ends interrupted with no such item gives its ends back: they are owed again, ahead of any
+  that came since, go in the next notice with them, and hold the agent as any owed end does. A
+  wake whose turn ends otherwise was answered by its model, or failed, and its ends are not told
+  again: only a cut, by a prompt's start or a Stop, leads to a second telling, so a Codex that
+  records no item never wakes the agent twice for one end. After a Stop, ends given back are told
+  in a wake of their own once the Stop's interrupt has had its bound, a finish of its own, as any
+  end owed at a Stop is. By the way the wake
+  leaves the slot:
+  - its turn's end, as the session's turn or by its id while it is not: told, or given back as
+    above;
+  - given up at the bound, named: kept by its id, and its late end settles its ends as above; if
+    that end never comes, nothing is given back, since nothing is inferred from silence;
+  - given up unnamed: a late name, its answer's or its announcement's, makes it known by that id
+    as above; once a later wake starts, it is no longer known, and its ends are gone;
+  - its start refused: the run's failure is told and its ends are gone;
+  - the app-server's exit, its retire after an interrupt (#12505), or close: everything counted is
+    cleared, at an exit and a retire by one function (`clearBackgroundCommands`). The recorded
+    Codex ends the commands an app-server ran when it exits, by SIGTERM or SIGKILL alike; it
+    answered every interrupt within milliseconds, so an exit before that answer was not seen.
+
+  Where the answer carries no id, the wake is named at its announcement and the item is read by its
+  turn id; an item that carries none is read as the wake's while the wake is the session's turn.
+  That shape cannot tell a given-up wake's late end from a later turn's.
+
+- **The bound.** Every cut starts one bound, an interrupt's time (`WAKE_INTERRUPT_BOUND_MS`, in
+  `codex/background-commands.ts`: upstream's interrupt has no bound of its own, and the manager gives
+  an acknowledged interrupt the same time to settle, `INTERRUPT_SETTLEMENT_TIMEOUT_MS`), whether
+  or not a start waits on it; a later cut of the same wake starts none. When the bound passes with
+  the wake still in the slot, or a person's Stop ends a start's wait, the wake is given up: it
+  leaves the slot and holds nothing, and a start inside the bound waits only for its rest. A start
+  past the bound may go over a wake turn Codex still has open. The recorded Codex answers a start
+  over an open turn with that turn's own id, announces no turn for it, and adds its text to that
+  turn, which one end then closes: the prompt would wait for a turn of its own that does not come.
+  Known and left: in the recorded run every interrupt Codex accepted ended its turn well inside the
+  bound, and every start with no turn open was announced.
+- **The slot.** One wake at a time. Whenever a wake leaves it (it ends, as the session's turn or
+  by its id while it is not; it is given up; its start is refused; a cut wake's end is dropped),
+  and after every notification, the session looks for the next notice owed, so an end that waited
+  behind the wake wakes the agent; but not while an interrupt waits for its start.
+- **After an interrupt.** Once the session is asked to interrupt (by any of the manager's paths,
+  whatever turn is open), it takes no wake until a start comes, or until the interrupt's bound
+  (counted from that call; a later interrupt counts it again) has passed
+  with none, and then looks for the notice owed. The manager follows an interrupt that replaces a
+  turn with the prompt's start, and refuses a start that finds a run: a wake taken in between, for
+  an end owed when the interrupted turn ended, a wake's given-back ends or a command's end that came
+  during a prompt's turn, would have the prompt refused. A start that comes is pending, and the wake
+  waits for that prompt's turn's end. With no start (a person's Stop; a prompt's start that waited
+  on the wake and was stopped), the owed ends are told when the bound passes, in a wake after the
+  Stop's finish. While the wake waits, the owed ends hold the agent as any owed end does, so a
+  prompt's turn that ends in the wait is not a finish. The session's close, the app-server's exit
+  and its retire after an interrupt end the wait. Known and left: a start that comes later than
+  the bound after its interrupt can still find a wake's run; the manager then refuses it with
+  `Agent <id> already has an active run`, the sender's call fails, and the wake tells the ends. Where a prompt's start that waited on the
+  wake is refused by Codex, opening no turn, a notice that waited behind the wake is told at Codex's
+  next notification or at the agent's next turn's end, since the session cannot tell when the
+  manager has settled a start that opened no turn. And where the terminates sent for an interrupted
+  turn's commands are still unanswered when the interrupt's bound passes, the wake then taken waits
+  on them before its start; a prompt that cuts it in that wait, once the cut's bound has given the
+  wake up, waits on the same terminates with its start already built and writes it first, so the
+  wake's start goes over the prompt's open turn and joins it: the notice reaches the model inside
+  the prompt's turn, once.
+- **How Codex names the wake.** The recorded Codex is the real program, run against a stand-in
+  model on 2026-11-24 (the Maintainer's proof `codex-wake-1`); its version is the one its own
+  `initialize` answer gives there. By the answer to the wake's own `turn/start`, the only answer
+  read beyond what upstream reads of a prompt's, in two cases:
+  - The answer carries the turn's id, as the recorded Codex's does, and Codex announces the turn
+    (`turn/started`, the same id) after it, most often in the same read; once, under load, the
+    announcement came first, in the same millisecond, and either then names the wake. Codex refuses
+    an interrupt that reaches it before that announcement ("no active turn to interrupt"), and the
+    turn then runs on until its model ends it; an interrupt after it ends the turn, interrupted. So
+    a cut wake is interrupted only once Codex has announced it: a cut before the announcement,
+    before the answer or after it, sends nothing then, and the interrupt goes when the announcement
+    is read; a cut after it, at once. A refused interrupt ends nothing and is not taken as sent. The
+    answer's id tells the wake's notifications from a later prompt's: whatever Codex sends under the
+    id of a cut or given-up wake while it is not the session's turn (its announcement, which sends
+    the interrupt, its items, its deltas, its end) reaches no run and is not read as the session's
+    turn, so a given-up wake announced while a later prompt's turn is starting or open is not read
+    as that turn. The count and the record of the turn's processes still read its commands, and its
+    end by that id settles that turn's commands only: if it was interrupted they are ended as "The
+    count" says, and otherwise they outlive it.
+  - The answer carries no id, as upstream's fake app-server's does, or as a Codex may that answers
+    otherwise. The wake is named by its announcement alone, and a cut wake is interrupted then; a
+    given-up wake that Codex announces while a later prompt's turn is starting or open cannot be
+    told from that turn, and is read as it; one announced after a later wake was taken is read as
+    that wake.
+- **A cut wake's id** is forgotten when its turn's end is seen, as the session's turn or by its
+  id, and at close and the app-server's exit: Codex sends an outlived command's end under its ended
+  turn's id, which then reaches the session as any such end does.
+- **The release.** A wake turn's end with nothing counted; a person's Stop; the app-server's exit
+  while held, which emits a turn failure with no turn open and clears the count. While commands or
+  an owed end are pending, `canStopRuntime` answers no, so upstream's idle runtime release and
+  stale plugin-session reopen (#11938) leave the app-server alive until they settle. Close clears it.
+- The key never reaches Codex's thread config.
+
+**Why upstream does not give it.** Upstream finishes a Codex agent at its turn's end while a
+command it left running still runs, and nothing starts a turn when that command ends: the agent
+hears of it only if a person writes to it.
+
+**Why a provider file changes.** Only the Codex provider reads the app-server's notifications and
+can start a turn. In `codex-app-server-agent.ts`: an import, a field, `hasPendingBackgroundWork()`,
+one-line calls where a notification is read, where a turn starts, where an event is emitted, where
+a user message item is read, in `interrupt`, `close`, the app-server's exit and the thread config,
+and the methods that start and cut the wake turn, because they use the session's own turn-start
+and interrupt paths. In `codex/options.ts`: the
+schema entry. The logic is in `codex/background-commands.ts`.
+
+**Upstream files**, under `packages/server/src/server`: `agent/providers/codex-app-server-agent.ts`,
+`agent/providers/codex/options.ts`, `agent/providers/codex/test-utils/fake-app-server.ts`,
+`agent/providers/codex-app-server-agent.test.ts`. New:
+`agent/providers/codex/background-commands.ts`; tested in
+`plugins/codex-background-commands.e2e.test.ts`, on a real Codex session over the fake app-server,
+agents' messages to a held agent included.
+
+### S6 on ACP
+
+A custom ACP provider (`extends: "acp"`) may set `holdRunningTools: true` in its `options`, beside
+S8's key. It serves any ACP agent; whether an agent behaves as the rule below expects is that
+agent's, so an entry turns it on only for a program seen to.
+
+- **The count.** The session keeps its own set of tool calls, from live frames only: a call enters on
+  `pending` or `in_progress` after the session's first prompt, and leaves on `completed` or
+  `failed`. A history replayed at a load comes before any prompt and never counts.
+- **The hold.** A turn whose response is `end_turn` while a call is counted leaves the agent held. A
+  turn that ends any other way drops the calls it opened, which hold nothing, and keeps the calls of
+  earlier turns: a turn cut by a new prompt does not end the hold on an earlier build.
+- **Wire order.** The SDK hands the session a prompt's response and the frames after it without
+  waiting between them, so a frame sent just after the response could be read inside the turn it
+  ended. Frames that follow a prompt's response reach the session only once it has taken that
+  response.
+- **The agent's own turn.** After the session's first prompt, with no prompt open, a frame of the
+  agent's work (a reply or a thought, a plan, a tool call opened or still open, and while the agent
+  is held any tool call) or a permission request opens a turn of the session's own (`turn_started`
+  with no foreground turn, which the manager takes as it takes Claude's), held or not, so an agent
+  that wakes itself (a timer, a sub-agent) after its turn ended is in a turn again; its frames, and
+  a permission request in it, belong to it. A frame of session state (a usage update, the session's
+  title, its commands, options or mode) opens none. It ends by upstream's settle rule for a
+  deferred ACP turn, with upstream's own times (`RUNNING_TOOLS_TURN_TIMES` names them): the settle
+  delay after a usage update that follows a reply, else the quiet time after the last frame, so the
+  finish of an agent that says nothing after its work ends is that late. A usage update settles a
+  reply even while calls it opened run, and a call that ends after it takes the turn back to the
+  quiet time, as upstream's own rule does. At its end the agent is
+  held while a counted call is open, a call that turn opened included, and released otherwise.
+- **A prompt or a cancel** during that turn ends it in the session and sends the agent nothing
+  (`session/cancel` is sent only with a prompt open), so the prompt goes at once.
+- **The release.** That turn's end with nothing counted; a person's Stop; the agent's exit while
+  held, which emits a turn failure with no turn open and clears the count; upstream's retirement of a
+  hung turn after its cancel, which kills the process, clears it too, before the retirement's end is
+  handled. While a counted call is
+  open, `canStopRuntime` answers no, so upstream's idle runtime release does not stop a process
+  whose work still runs after a Stop. Close clears everything.
+
+**Why upstream does not give it.** Upstream's ACP provider finishes the agent at the prompt's
+response, and what the agent sends with no prompt open reaches the timeline in no turn. Upstream's
+plugin-package ACP connection can keep a turn open past `end_turn` instead
+(`deferTurnOnRunningTools`); this shape differs on purpose: there, an interrupt of the kept turn
+retires the session, and an agent that ends its task when its session closes loses its work to a
+word meant to steer it; a held agent here is in no turn, so a word, a Stop or a prompt leaves the
+work alive. The settle rule for the agent's tail is upstream's.
+
+**Why a provider file changes.** Only the ACP provider reads the agent's frames and owns its
+stream. In `acp-agent.ts`: an import, a field built in the constructor, `hasPendingBackgroundWork()`,
+one-line calls where a prompt is sent and its response taken, where a frame and a permission request
+are read, in `interrupt` with no prompt open, in `canStopRuntime`, `close` and the process's exit,
+and the stream passed through the session's tap. In `acp-options.ts`: the schema entry; in S8's
+`acp-session-options.ts`: the key in the check by the provider's id. The logic is in
+`acp-running-tools.ts`.
+
+**Upstream files**, under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
+`agent/providers/acp-options.ts`. The fork's own: `agent/providers/acp-session-options.ts`,
+`agent/providers/test-utils/fake-acp-session-agent.mjs`. New:
+`agent/providers/acp-running-tools.ts`; tested in `plugins/acp-running-tools.e2e.test.ts`, on the
+stub agent, with the frame kinds and order an ACP agent was seen to send, and the retirement in
+`agent/providers/acp-agent.running-tools.test.ts`.
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
