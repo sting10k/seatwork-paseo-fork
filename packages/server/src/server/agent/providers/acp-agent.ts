@@ -6,6 +6,7 @@ import {
   type ProviderStreamLimitError,
 } from "@getpaseo/protocol/provider-line-reader";
 import { ACPProviderOptionsSchema } from "./acp-options.js";
+import { acpSessionMeta } from "./acp-session-options.js";
 import { ACPRunningTools } from "./acp-running-tools.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive } from "../provider-options.js";
@@ -2281,6 +2282,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         this.connection!.newSession({
           cwd: this.config.cwd,
           mcpServers: this.acpMcpServers(),
+          ...acpSessionMeta(this.config),
         }),
       );
       this.sessionId = response.sessionId;
@@ -2324,6 +2326,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
             sessionId: handle.sessionId,
             cwd: this.config.cwd,
             mcpServers: this.acpMcpServers(),
+            ...acpSessionMeta(this.config),
           }),
         );
         this.deliverTranslatedEvents(this.flushPendingUserMessage());
@@ -2336,6 +2339,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
             sessionId: handle.sessionId,
             cwd: this.config.cwd,
             mcpServers: this.acpMcpServers(),
+            ...acpSessionMeta(this.config),
           }),
         );
         this.applySessionState(response);
