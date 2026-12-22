@@ -3414,6 +3414,100 @@ describe("Codex app-server provider", () => {
     ).not.toHaveProperty("reply");
   });
 
+  test("approves and lists up front the launch's marked plugin tools on the paseo server's own key, and hides none", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = await createProviderWithFakeAppServer(appServer).createSession(
+      createConfig({
+        providerOptions: { sandbox_mode: "read-only" },
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/_internal/mcp/agents" } },
+      }),
+      { agentId: "agent-1", preapprovedPaseoTools: ["plugin_note"], eagerPaseoTools: true },
+    );
+    try {
+      await session.startTurn("note");
+      const threadStart = (await appServer.waitForRequest("thread/start")) as {
+        config: Record<string, unknown>;
+      };
+      const paseo = threadStart.config["mcp_servers.paseo"];
+      expect(paseo).toMatchObject({
+        url: "http://127.0.0.1/_internal/mcp/agents",
+        tools: { plugin_note: { approval_mode: "approve" } },
+        omit_tools_from: ["code_mode"],
+      });
+      expect(paseo).not.toHaveProperty("enabled_tools");
+      expect(paseo).not.toHaveProperty("default_tools_approval_mode");
+      expect(threadStart.config).not.toHaveProperty("mcp_servers");
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("approves and lists up front the marked plugin tools on the paseo server of a whole mcp_servers table", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = await createProviderWithFakeAppServer(appServer).createSession(
+      createConfig({
+        providerOptions: { sandbox_mode: "read-only" },
+        mcpServers: {
+          paseo: { type: "http", url: "http://127.0.0.1/_internal/mcp/agents" },
+          "team.docs": { type: "http", url: "http://127.0.0.1/mcp/docs" },
+        },
+      }),
+      { agentId: "agent-1", preapprovedPaseoTools: ["plugin_note"], eagerPaseoTools: true },
+    );
+    try {
+      await session.startTurn("note");
+      const threadStart = (await appServer.waitForRequest("thread/start")) as {
+        config: { mcp_servers?: Record<string, Record<string, unknown>> };
+      };
+      const servers = threadStart.config.mcp_servers;
+      expect(servers?.paseo).toMatchObject({
+        url: "http://127.0.0.1/_internal/mcp/agents",
+        tools: { plugin_note: { approval_mode: "approve" } },
+        omit_tools_from: ["code_mode"],
+      });
+      expect(servers?.paseo).not.toHaveProperty("enabled_tools");
+      expect(servers?.["team.docs"]).not.toHaveProperty("omit_tools_from");
+      expect(threadStart.config).not.toHaveProperty(["mcp_servers.paseo"]);
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("preserves upstream's tool policy approval (voice speak) alongside preapproved plugin tools on the paseo server", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = await createProviderWithFakeAppServer(appServer).createSession(
+      createConfig({
+        providerOptions: { sandbox_mode: "read-only" },
+        mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/_internal/mcp/agents" } },
+        toolPolicy: buildVoiceModeToolPolicy(undefined),
+      }),
+      {
+        agentId: "agent-1",
+        preapprovedPaseoTools: ["plugin_note"],
+        eagerPaseoTools: true,
+      },
+    );
+    try {
+      await session.startTurn("note");
+      const threadStart = (await appServer.waitForRequest("thread/start")) as {
+        config: Record<string, unknown>;
+      };
+      expect(threadStart.config["mcp_servers.paseo"]).toMatchObject({
+        url: "http://127.0.0.1/_internal/mcp/agents",
+        tools: {
+          speak: { approval_mode: "approve" },
+          plugin_note: { approval_mode: "approve" },
+        },
+        omit_tools_from: ["code_mode"],
+      });
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
   test("passes ephemeral: true to thread/start when constructed as ephemeral", async () => {
     const requests: Array<{ method: string; params: unknown }> = [];
     const fakeClient: CodexClientLike = {

@@ -776,6 +776,60 @@ and the stream passed through the session's tap. In `acp-options.ts`: the schema
 stub agent, with the frame kinds and order an ACP agent was seen to send, and the retirement in
 `agent/providers/acp-agent.running-tools.test.ts`.
 
+## S7: an agent tool may load up front, and on Codex run without approval
+
+A plugin's agent tool may be marked to load up front and, on Codex, to run without asking. The
+contract: `alwaysLoad` and `preapproved` on `AgentToolDefinition` in
+`packages/plugin/src/server/agent-tools.ts`; for a plugin's author, `public-docs/plugins/hooks.md`,
+"Attach tools to agents".
+
+- **`alwaysLoad`.** The tool is listed on Paseo's MCP server with `_meta["anthropic/alwaysLoad"]`,
+  by either delivery (see "The agent tools' endpoint"): the server a Claude agent runs in its own
+  process is built from the catalog its launch was handed by the same function
+  (`createPaseoMcpServer` in `agent/mcp-server.ts`) as the endpoint's, which lists it so to a client
+  of either protocol version. So Claude Code loads it up front instead of deferring it behind its tool search, while Paseo's
+  other tools stay deferred. Codex chooses exposure per MCP server only: when a session opens with a
+  marked tool, Paseo hands the provider `eagerPaseoTools` in the launch context and Codex gets
+  `omit_tools_from = ["code_mode"]` on the injected `paseo` server, so every tool of that server,
+  Paseo's own included, is listed directly instead of in code mode's deferred tools.
+- **`preapproved`, Codex only.** Paseo collects the marked tools' names when a session opens
+  (`preapprovedPaseoTools` in the launch context) and Codex gets
+  `mcp_servers.paseo.tools.<name>.approval_mode = "approve"`, one entry per marked tool, merged with
+  any existing entries on `mcp_servers.paseo.tools` (such as upstream #11161's `speak` approval for
+  voice mode), so the tool
+  runs without Codex's approval prompt, and under approval policy `never` runs at all. Paseo's own
+  unmarked tools and unmarked plugin tools keep Codex's rules. Other providers ignore it.
+- Both are taken when a session opens, and both are part of the launch contract upstream's refresh
+  compares (`launchContract` in `plugins/session-attachments.ts`; see "After ready"): a plugin
+  restarted to mark a tool reopens the idle session at its next prompt with the new grants. A busy
+  or held agent at the endpoint lists the new mark at its next listing without reopening; one
+  served in its own process (Claude) lists its launch's marks until it reopens.
+
+**Why upstream does not give it.** Claude Code defers every tool of the injected `paseo` server,
+and Codex in code mode lists them only inside `exec`; Codex asks before every call to that server's
+tools, and `toolPolicy.preapproved` cannot name it.
+
+**Why a provider file changes.** What S7 carries on Codex lives in the Codex provider alone: it
+turns the injected `paseo` server into a Codex `mcp_servers` entry of the thread's config, and only
+it receives the launch context when it makes a session. In `codex-app-server-agent.ts`: two imports,
+two fields of the session's deps, two calls around the config where the session builds it
+(`buildCodexInnerConfig`), and the launch context's two fields handed on where the client makes a
+session, at both places. The logic is in `preapproved-tools.ts` and `eager-tool-meta.ts`. Upstream
+gives Codex each server under a dotted key, `mcp_servers.<name>`, and a whole `mcp_servers` table
+only where a server's name holds a dot or the config already carries one; both edit the `paseo`
+entry where it is (`codex-paseo-server.ts`).
+
+**Upstream files:** `packages/plugin/src/server/agent-tools.ts`, and under
+`packages/server/src/server`: `plugins/agent-tools.ts`, `agent/agent-manager.ts` (marked tools to the
+launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools/plugin-tools.ts`,
+`plugins/session-attachments.ts` (the two marks in the launch contract),
+`agent/tools/types.ts`, `agent/providers/codex-app-server-agent.ts`,
+`agent/providers/codex-app-server-agent.test.ts`, `plugins/agent-tools.e2e.test.ts`;
+`public-docs/plugins/hooks.md`. New: `agent/tools/eager-tool-meta.ts`,
+`agent/tools/preapproved-tools.ts`, `agent/tools/codex-paseo-server.ts`, `plugins/agent-tool-approval.e2e.test.ts` and
+`plugins/codex-offered-tools.e2e.test.ts` (both run a real Codex app-server on a stub Responses
+endpoint and skip without `codex`).
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
