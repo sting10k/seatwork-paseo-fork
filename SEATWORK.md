@@ -830,6 +830,55 @@ launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools
 `plugins/codex-offered-tools.e2e.test.ts` (both run a real Codex app-server on a stub Responses
 endpoint and skip without `codex`).
 
+## S8: a custom ACP provider's system prompt
+
+An ACP provider may set one more key in its `options` (or the older `params`), beside upstream's
+`auto_accept`, `supportsMcpServers` and `clientCapabilities`: a custom provider that
+`extends: "acp"` (tested), and, read and not run, the built-in `copilot` and `cursor` providers and a
+provider that extends one of them, because the registry hands every provider's configured options to
+its sessions. It serves any ACP agent; Paseo's code names none.
+
+The key and what it accepts: `ACPSessionOptionsShape` in
+`packages/server/src/server/agent/providers/acp-session-options.ts`, which `acp-options.ts` takes
+into the ACP options schema. It goes under a provider entry's `options`, as upstream's keys do.
+
+- `systemPromptMeta`: the agent's system prompt goes at that path in the `_meta` of the agent's
+  `session/new`, `session/load` and `session/resume`: the agent's `systemPrompt`, then the daemon's
+  appended prompt, a blank line between (tested on all three at the provider; that the daemon puts
+  its appended prompt in a reopened session's config is read, `prepareSessionConfig` in
+  `agent-manager.ts`). A plugin's `appendSystemPrompt` from `agent.open.before`, which upstream's
+  `composeAgentSystemPrompt` adds for the providers that take a system prompt, is left out. An agent
+  with no system prompt gets nothing at the path. No probe (the catalog's, the draft controls', the
+  import list's, the diagnostic's) carries it, nor does any other request. Whether the agent reads it
+  there is the agent's: ACP names no field for a system prompt.
+- S2 then works for such an agent as for any: an open, idle agent's session is closed and loaded (or
+  resumed) with the new prompt at the path; one that is not open takes it at its next open; a running
+  one is refused with `agent_running`. Without `systemPromptMeta` a reload still answers as S2 says,
+  but nothing the ACP agent reads changes.
+- Without `systemPromptMeta`, every request is upstream's to the byte (no `_meta`), before and after
+  a reload (tested). Upstream's ACP tests stand untouched.
+- A plugin lays such a provider through the config patch: `ProviderOverrideSchema` takes `options`
+  as a record of unknown values, so no protocol change. The key is checked where it is used, in the
+  registry, which knows the provider's id: a bad value is accepted by the patch and refused with
+  `ACP provider "<id>": option "<key>" is not valid: <the validator's message>`. The provider's
+  configured value is checked wherever it is read, so the providers snapshot shows that error and a
+  create is refused with it before any session opens; an agent's own value is checked at its create.
+  Upstream's own keys keep upstream's error.
+
+**Why upstream does not give it.** Upstream's ACP provider opens sessions with `cwd` and `mcpServers`
+alone: an agent's system prompt never reaches an ACP agent, so S2's reload changes nothing it reads.
+
+**Why a provider file changes.** What S8 carries lives in the ACP provider alone: it builds the
+session requests. In `acp-agent.ts`: an import and `_meta` spread into the agent's own three
+requests that open a session. In `acp-options.ts`: the schema entry. The logic is in
+`acp-session-options.ts`.
+
+**Upstream files:** under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
+`agent/providers/acp-options.ts`, `agent/provider-registry.ts` (S8's option checked by the
+provider's id). New: `agent/providers/acp-session-options.ts`; tested in
+`agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a stub
+agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
