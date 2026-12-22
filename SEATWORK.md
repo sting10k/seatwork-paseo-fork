@@ -355,6 +355,30 @@ test stubs (`test-utils/session-stubs.ts`, `session.test.ts`, `session.workspace
 `agent/plugin-delivery/store.ts`, `plugins/delivery.e2e.test.ts` and, with S1,
 `plugins/turn-deliveries.e2e.test.ts`.
 
+## S4: a plugin acts outside hooks
+
+A plugin gets its client and the seam list from its start, and the agent, project and usage calls
+it needs there. The contract: `PluginServerContext` (`paseo`, the plugin's own client, the one
+hooks and handlers get; `seams`) in `packages/plugin/src/server/contracts.ts`;
+`PaseoAgentHandle.update` (`PaseoAgentUpdateOptions`), `PaseoProjectActions.remove`,
+and `PaseoProviderActions.listUsageReports` (`PaseoUsageReportsOptions`, `PaseoUsageReportsResult`)
+in `packages/client/src/index.ts`.
+
+- `update` sets the name and adds labels as given.
+- `listUsageReports` sends upstream's `usage.list_reports.request` and answers its reports: one
+  agent's session (`agentId`; an agent the daemon does not know is refused) or the reports named by
+  `reportIds`, not both; `forceRefresh` fetches again inside the cache time; `onReport` gets each
+  report as it comes.
+
+**Why upstream does not give it.** Upstream gives a plugin its client only inside hooks and
+handlers, and its SDK has no agent update, project removal or the newer usage listing. An agent is
+deleted by upstream's CLI (see "Deleting an agent").
+
+**Upstream files:** `packages/plugin/src/server/contracts.ts`,
+`packages/server/src/server/plugins/plugin-process.ts`, `packages/client/src/index.ts`,
+`public-docs/sdk/reference.md` (a row). New: `plugins/seams.ts`; tested in
+`plugins/plugin-sdk-seams.e2e.test.ts`.
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,

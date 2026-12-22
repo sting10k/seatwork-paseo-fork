@@ -43,6 +43,10 @@ export interface PluginSettings<Schema extends ZodType> {
 }
 
 export interface PluginServerContext extends PluginLifecycleRegistration {
+  /** The plugin's own connected client, the same one hooks and handlers receive. */
+  paseo: PaseoApi;
+  /** Ids of the fork seams this daemon build carries; absent on upstream Paseo. */
+  seams: readonly string[];
   registerSettings<Schema extends ZodType>(
     definition: import("../settings.js").SettingsDefinition<Schema>,
   ): PluginSettings<Schema>;
