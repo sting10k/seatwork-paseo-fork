@@ -41,6 +41,7 @@ env:
     src/server/daemon-e2e/creation-status.e2e.test.ts
     src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts
     src/server/daemon-e2e/terminal-workspace-sdk.e2e.test.ts
+    src/server/schedule-run-lifecycle.e2e.test.ts
     src/server/daemon-e2e/terminal-worker-lifecycle.e2e.test.ts
     src/server/workspace-create-worktree-source.e2e.test.ts
     src/server/daemon-e2e/models.e2e.test.ts
