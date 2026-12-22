@@ -56,6 +56,7 @@ import {
 } from "./provider-registry.js";
 import { BUILTIN_PROVIDER_IDS } from "@getpaseo/protocol/provider-manifest";
 import { applyMutableProviderConfigToOverrides } from "../daemon-config-store.js";
+import { ACPProgramProbe } from "./acp-probe.js";
 import {
   formatProviderDiagnostic,
   formatProviderDiagnosticError,
@@ -342,6 +343,7 @@ export class ProviderSnapshotManager {
   private pluginProvidersSettled = false;
   private readonly catalogCache: ProviderCatalogCache | null;
   private readonly refreshSchedule: ProviderRefreshSchedule | null;
+  private readonly acpProbe: ACPProgramProbe;
 
   constructor(options: ProviderSnapshotManagerOptions) {
     this.logger = options.logger;
@@ -365,6 +367,11 @@ export class ProviderSnapshotManager {
       options.diagnosticTimeoutMs,
       this.refreshTimeoutMs,
     );
+    this.acpProbe = new ACPProgramProbe({
+      logger: options.logger,
+      timeoutMs: () => this.refreshTimeoutMs,
+      stopped: this.stopped.signal,
+    });
     this.generation = this.createGeneration(
       this.buildRegistry(this.runtimeSettings, this.providerOverrides),
       this.providerOverrides,
@@ -1077,6 +1084,23 @@ export class ProviderSnapshotManager {
         providers,
       );
     }
+  }
+
+  /**
+   * S9: one listing of an ACP program on a plugin's request; no catalogue is read or written. A
+   * shutdown ends it and waits for it as it does the catalogue's own probes.
+   */
+  probeACPProgram(
+    input: Parameters<ACPProgramProbe["probe"]>[0],
+  ): ReturnType<ACPProgramProbe["probe"]> {
+    const answer = this.acpProbe.probe(input);
+    void this.trackProbe(
+      answer.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return answer;
   }
 
   setRefreshTimeoutMs(refreshTimeoutMs: number | undefined): void {
