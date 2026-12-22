@@ -2357,11 +2357,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         throw new Error(`${this.provider} does not support ACP session resume`);
       }
 
-      await this.applyConfiguredOverrides();
-
       if (this.resumePurpose === "history") {
         await this.releaseHistoryRuntime();
+        return;
       }
+
+      await this.applyConfiguredOverrides();
     } catch (error) {
       await this.closeAfterInitializationFailure(error);
     }

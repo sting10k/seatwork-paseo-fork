@@ -6492,6 +6492,139 @@ describe("custom ACP provider with configured models", () => {
   });
 });
 
+// An ACP agent that loads sessions with two replayed messages and answers session/set_model with
+// the JSON-RPC error in ACP_SET_MODEL_ERROR.
+const MODEL_SWITCH_ACP_AGENT = `
+import { writeFileSync } from "node:fs";
+import { Readable, Writable } from "node:stream";
+const { AgentSideConnection, PROTOCOL_VERSION, RequestError, ndJsonStream } = await import(
+  process.env.ACP_SDK_URL
+);
+writeFileSync(process.env.ACP_PID_FILE, String(process.pid));
+const sessionState = () => ({
+  models: {
+    currentModelId: "startup-model",
+    availableModels: [{ modelId: "startup-model", name: "Startup model" }],
+  },
+});
+new AgentSideConnection(
+  (connection) => ({
+    async initialize() {
+      return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: { loadSession: true } };
+    },
+    async newSession() {
+      return { sessionId: "model-switch-session", ...sessionState() };
+    },
+    async loadSession({ sessionId }) {
+      for (const [sessionUpdate, text] of [
+        ["user_message_chunk", "Which model are you on?"],
+        ["agent_message_chunk", "The one I was given."],
+      ]) {
+        await connection.sessionUpdate({
+          sessionId,
+          update: { sessionUpdate, content: { type: "text", text } },
+        });
+      }
+      return sessionState();
+    },
+    async unstable_setSessionModel() {
+      const { code, message, data } = JSON.parse(process.env.ACP_SET_MODEL_ERROR);
+      throw new RequestError(code, message, data);
+    },
+    async authenticate() {},
+    async cancel() {},
+    async prompt() {
+      return { stopReason: "end_turn" };
+    },
+  }),
+  ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)),
+);
+`;
+
+describe("custom ACP provider whose session/set_model fails", () => {
+  let dir: string;
+  let agentScript: string;
+  let pidFile: string;
+  let session: AgentSession | null = null;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "paseo-acp-set-model-"));
+    agentScript = path.join(dir, "agent.mjs");
+    pidFile = path.join(dir, "agent.pid");
+    await writeFile(agentScript, MODEL_SWITCH_ACP_AGENT);
+  });
+
+  afterEach(async () => {
+    await session?.close();
+    session = null;
+    const pid = await readPid().catch(() => null);
+    if (pid !== null && isProcessAlive(pid)) {
+      process.kill(pid, "SIGKILL");
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function readPid(): Promise<number> {
+    return Number(await readFile(pidFile, "utf8"));
+  }
+
+  function buildClient(agentEnv: Record<string, string>) {
+    const registry = buildProviderRegistry(createTestLogger(), {
+      providerOverrides: {
+        permissive: {
+          extends: "acp",
+          label: "Permissive",
+          command: [process.execPath, agentScript],
+          env: {
+            ACP_SDK_URL: pathToFileURL(
+              createRequire(import.meta.url).resolve("@agentclientprotocol/sdk"),
+            ).href,
+            ACP_PID_FILE: pidFile,
+            ...agentEnv,
+          },
+          additionalModels: [{ id: "family-other-high", label: "Family other, high" }],
+        },
+      },
+    });
+    return registry.permissive.createClient(createTestLogger());
+  }
+
+  test("replays an archived session and releases its process though session/set_model fails", async () => {
+    const client = buildClient({
+      ACP_SET_MODEL_ERROR: JSON.stringify({
+        code: -32602,
+        message: "Unknown model ID: family-other-high",
+      }),
+    });
+
+    session = await client.resumeSession(
+      {
+        provider: "permissive",
+        sessionId: "model-switch-session",
+        metadata: { cwd: dir, model: "family-other-high" },
+      },
+      undefined,
+      undefined,
+      { purpose: "history" },
+    );
+
+    expect(isProcessAlive(await readPid())).toBe(false);
+    const replayed: string[] = [];
+    for await (const event of session.streamHistory()) {
+      if (
+        event.type === "timeline" &&
+        (event.item.type === "user_message" || event.item.type === "assistant_message")
+      ) {
+        replayed.push(`${event.item.type}:${event.item.text}`);
+      }
+    }
+    expect(replayed).toEqual([
+      "user_message:Which model are you on?",
+      "assistant_message:The one I was given.",
+    ]);
+  });
+});
+
 describe("ACPAgentSession launch wrap against an ACP agent", () => {
   const fakeAgentPath = fileURLToPath(new URL("./test-utils/fake-acp-agent.mjs", import.meta.url));
 
