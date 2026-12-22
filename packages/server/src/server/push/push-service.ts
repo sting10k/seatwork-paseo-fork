@@ -1,5 +1,7 @@
 import type pino from "pino";
 
+import { sendUntilConnected } from "./connect-retry.js";
+
 export interface PushPayload {
   title: string;
   body: string;
@@ -72,14 +74,17 @@ export class PushService {
 
   private async sendBatch(messages: ExpoPushMessage[]): Promise<void> {
     try {
-      const response = await this.sendRequest(EXPO_PUSH_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(messages),
-      });
+      // Seatwork fork: a request that could not connect is sent again (connect-retry.ts).
+      const response = await sendUntilConnected(() =>
+        this.sendRequest(EXPO_PUSH_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(messages),
+        }),
+      );
 
       if (!response.ok) {
         this.logger.error(
