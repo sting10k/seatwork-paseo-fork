@@ -90,6 +90,15 @@ export function toStoredAgentRecord(
   const config = buildSerializableConfig(agent.config);
   const persistence = sanitizePersistenceHandle(agent.persistence);
   const runtimeInfo = sanitizeRuntimeInfo(agent.runtimeInfo);
+  const activeTurn =
+    agent.activeTurnId && agent.activeTurnStartedAt
+      ? {
+          activeTurn: {
+            turnId: agent.activeTurnId,
+            startedAt: agent.activeTurnStartedAt.toISOString(),
+          },
+        }
+      : {};
 
   return {
     id: agent.id,
@@ -104,6 +113,7 @@ export function toStoredAgentRecord(
     labels: agent.labels,
     metadata: agent.metadata,
     lastStatus: agent.lifecycle,
+    ...activeTurn,
     lastModeId: agent.currentModeId ?? config?.modeId ?? null,
     config: config ?? null,
     launchEnv: agent.launchEnv ? { ...agent.launchEnv } : undefined,
