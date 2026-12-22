@@ -635,6 +635,11 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   past the bound may go over a wake turn Codex still has open. The recorded Codex answers a start
   over an open turn with that turn's own id, announces no turn for it, and adds its text to that
   turn, which one end then closes: the prompt would wait for a turn of its own that does not come.
+  Where Codex had announced the wake, upstream (#14124, `recordAcceptedTurnResponse` in
+  `codex-app-server-agent.ts`) takes that answer as the prompt's turn, the wake's turn having been
+  the session's own: the prompt's run then bears the cut wake's id, under which S6 drops every
+  event until that turn's end is seen (`emitEvent`; `finishInterruptedTurn` tells an interrupted
+  one's end to no one), so the run sees no item and no end and waits as before, by another way.
   Known and left: in the recorded run every interrupt Codex accepted ended its turn well inside the
   bound, and every start with no turn open was announced.
 - **The slot.** One wake at a time. Whenever a wake leaves it (it ends, as the session's turn or
