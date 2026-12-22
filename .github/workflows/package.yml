@@ -12,7 +12,7 @@ on:
       version:
         description: "Version of the seven packages, <upstream>-sw.<n>"
         required: true
-        default: 0.22.1-sw.1
+        default: 0.22.2-sw.1
         type: string
 
 permissions:
@@ -27,7 +27,7 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
-  # The seam ids of the stack on 0.22.1 (its seams.ts), exactly: one missing or one more fails the step, since the stack on 0.21.6 gave S8 and S9 to other seams.
+  # The seam ids of the stack on 0.22.2 (its seams.ts), exactly: one missing or one more fails the step, since the stack on 0.21.6 gave S8 and S9 to other seams.
   SEAMS: S1 S2 S3 S4 S5 S6 S7 S8 S9
   # Upstream's publish list (scripts/publish-release-packages.mjs, PUBLISH_WORKSPACES).
   PACKAGES: "@getpaseo/highlight @getpaseo/relay @getpaseo/protocol @getpaseo/client @getpaseo/plugin @getpaseo/server @getpaseo/cli"
