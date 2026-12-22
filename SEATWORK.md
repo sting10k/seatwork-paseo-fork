@@ -879,6 +879,134 @@ provider's id). New: `agent/providers/acp-session-options.ts`; tested in
 `agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a stub
 agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
 
+## S9: a custom ACP provider may declare its modes; a plugin may list an ACP program once
+
+A provider that `extends: "acp"` may give its modes in its config, beside `models`. With both given,
+its catalogue is what the config says, and nothing of a lay, a listing, a warm-up or a refresh starts
+its program, however many folders the daemon knows. Paseo's code names no agent.
+
+The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSchema`, in
+`packages/protocol/src/provider-config.ts`; for a provider's author, `public-docs/custom-providers.md`,
+"ACP providers".
+
+- **What upstream does.** A provider whose config gives replacement `models` skips model discovery,
+  but a provider with no static modes still has its catalogue made by the client's `fetchCatalog`
+  ("if modes are dynamic, probe for modes"), which for an ACP client starts the program, sends
+  `initialize` and `session/new`, and closes it. A custom ACP provider is built with `modes: []`
+  and its config had no way to give any, so it was always probed. Upstream's ACP client is
+  `catalogRefresh: "on_demand"` (#10992): its catalogue is kept under one key for every folder (the
+  command, its arguments and env: `getCatalogCacheKey` in `providers/acp-agent.ts`) and left out of
+  the background refresh, and it is read again when a config change lays the provider and at each
+  Refresh.
+- **With `modes` and `models`:** the provider's modes are the declared ones, `{ id, label }` plus
+  `description` when given; its default mode is the first marked `isDefault`, else none. The
+  registry takes the static-modes path it already has for providers with static modes: the
+  catalogue is the config's models (with `additionalModels` merged, as upstream) and these modes,
+  and the default mode is asked of the client's `resolveDefaultModeId`, which an ACP client does not
+  have. Nothing else on the way starts the program as an agent: the availability check runs the
+  command with `--version` (upstream's `findExecutable` probes each candidate on the PATH so) and
+  nothing more, and the ACP client gives no catalogue key. Proven by a stand-in
+  program that counts its starts as an agent, through a test daemon and the config patch a plugin sends: 0 starts
+  at the lay, the listings and models and modes of six folders, a refresh of one folder and one of
+  the settings; the same provider without `modes` is started at the lay and again at each refresh.
+- **With `modes` and no `models`:** the program is still probed, for its models, as upstream; the
+  catalogue's modes are then the probe's, as for any provider with static modes and no replacement
+  models, and the default mode shown is the declared one.
+- **With `modes: []`:** the config declares that the agent has none. With `models` too, nothing
+  starts the program, as above; the catalogue's modes are empty, and a create that names a mode is
+  refused (`Invalid mode`), as for any mode not declared. Upstream's create already reads an empty
+  list as "none" and an absent one as "unknown". Proven on the same stand-in: 0 starts, where the
+  same provider without `modes` is started.
+- **Upstream's background refresh** (every enabled provider's catalogue, at an interval) leaves out
+  every custom ACP provider, declared or not, by `catalogRefresh: "on_demand"`; S9 adds nothing to
+  it. Proven at the snapshot manager with upstream's injected timers and stand-ins that are the
+  providers' commands themselves, so their `--version` counts too: no start of a custom ACP
+  provider over several intervals, at construction and after a config change lays one, while a
+  provider derived from a built-in beside them is read at each.
+- **Without `modes`:** upstream's behaviour; upstream's registry, snapshot and ACP tests stand
+  untouched.
+- **A live agent is not changed.** An agent created on such a provider starts its program once, opens
+  its own session, and takes its modes and models from that session, as upstream. A create's
+  `modeId` is checked against the catalogue, here the declared modes: a mode the agent has but the
+  config does not declare is refused (`Invalid mode`), a declared one passes and is set on the
+  session. A create's model is not checked against the catalogue (only a hub's validation does);
+  the session applies it if the agent reports it or the config lists it.
+- **What still starts the program, on a person's act alone:** the provider's diagnostic (its
+  `--version` and an ACP probe, from the app's provider settings) and the import list and the
+  onboarding's project suggestions (a probe that lists sessions). The draft controls (the app's new
+  agent form, or an agent's `inspect_provider`) start it only for a provider whose id is `cursor`,
+  whose upstream class has a config feature; the generic client answers them from data.
+- **On any other provider `modes` is ignored**: the key is read only where a custom ACP provider is
+  built. A refusal would have to sit in `ProviderOverridesSchema`'s refinement, which the patch does
+  not run and which fails the whole config file at load; a built-in's modes are its own.
+- **A daemon without S9** takes a patch with `modes` without a word: the reply and `config.get` show
+  the key until the daemon restarts, `config.json` drops it, and the registry ignores it, so the
+  provider is probed as upstream. A plugin checks `S9` before it counts on the key.
+
+**A plugin's listing of an ACP program.** With its lists declared, a provider is never started to
+list them, so a plugin learns what an agent offers today only by asking for it. One call starts an
+ACP program once and answers what one session of it gives. The contract:
+`PaseoProviderActions.probeAcp` with `PaseoAcpProbeInput` and `PaseoAcpProbeResult` in `packages/client/src/index.ts`, from
+`ProviderAcpProbeRequestMessageSchema` and `ProviderAcpProbeResponseMessageSchema` in
+`packages/protocol/src/messages.ts` (`env` goes over the daemon's environment; `options` are checked as
+an ACP provider's are, S8's key among them, and upstream's own keys shape the probe's `initialize`
+as they do a provider's; S8's `systemPromptMeta` reaches no agent, a probe having no system prompt);
+for a plugin's author, `public-docs/sdk/reference.md`, its row.
+
+- **What it does.** The ACP client's own catalogue read, as `fetchCatalog` makes it: the program
+  started once, `initialize`, one `session/new` in the folder, the session's models and modes read,
+  the session and program closed; no prompt. The program is looked up as its spawn finds it, not
+  by the client's availability check, which runs it with `--version`: a probe runs the program
+  exactly once. `defaultModeId` is the mode the agent opened the session in; a model's default is
+  its `isDefault`. The request is `provider.acp_probe.request` (permission `daemon.manage`),
+  answered by `provider.acp_probe.response`.
+- **It takes the program, not a provider id**, so it holds for an agent no provider is laid for. A
+  provider laid without its lists, to be read, is started at the lay and at each Refresh, which is
+  what S9 exists to stop. What any provider's config declares does not change the answer.
+- **It keeps nothing.** No catalogue of the snapshot manager is read, written or dropped, no
+  `providers_snapshot_update` is sent, the config is not touched.
+- **Bounds.** The limit is the daemon's catalogue refresh limit (`catalogRefreshTimeoutMs`; its
+  default and its environment variable are `DEFAULT_REFRESH_TIMEOUT_MS` and
+  `PROVIDER_REFRESH_DEADLINE_ENV` in `agent/provider-snapshot-manager.ts`). The program is ended on
+  every path: the answer, a refusal, the limit, the daemon's shutdown, which waits for a running
+  probe as for the catalogue's own; a probe asked after the shutdown starts nothing. One probe runs at a time in a daemon; a second call waits for the first to
+  end, then has its own limit.
+- **Failures come back in the answer**, with empty lists: `invalid_input` (no program, a folder not
+  absolute, options a create would refuse), `program_not_found` (the command not found; nothing started),
+  `timed_out` (the limit, named in `error`), `failed` (a refused `initialize` or `session/new`, with
+  the agent's own message in `error`).
+- **Nothing of Paseo's sends it**: the app, the CLI and the MCP tools never do; it runs only on a
+  client's or plugin's request. A daemon without S9 leaves the request unanswered (the client's
+  call times out), so a plugin checks `S9` first.
+
+**Why upstream does not give it.** A custom ACP provider's config can give its models but not its
+modes, and a provider with no modes is probed for them: each lay and each Refresh of such a
+provider starts the agent's program, and an agent that signs in to a service does so at every
+start. Upstream lists an agent only through a provider's catalogue, kept by the snapshot manager and
+sent to the app; no call reads a program once on request without laying a provider and touching
+that catalogue.
+
+**Upstream files:** `packages/protocol/src/provider-config.ts` (the schema entry and its type);
+`packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, the
+declared modes and default set where a custom ACP provider is built, and the static-modes path of
+`fetchRawCatalog` and `applyCatalogConfig` reading them); `docs/custom-providers.md` (a row of the field table) and
+`public-docs/custom-providers.md` (a paragraph under "ACP providers");
+`packages/website/public/schemas/paseo.config.v1.json` (the entry in the published config schema).
+For the listing:
+`packages/protocol/src/messages.ts` (the request and response and their types, in the session's
+unions); `packages/client/src/daemon-client-core.ts` and `packages/client/src/index.ts` (the call and
+`paseo.providers.probeAcp`); `packages/server/src/server/session.ts` (one case of the provider
+dispatch); `authorization/operation-permissions.ts` (its permission);
+`agent/provider-snapshot-manager.ts` (the probe it owns, beside the catalogue limit it shares and
+the shutdown it joins);
+`agent/providers/acp-agent.ts`, a provider file, because the catalogue read the probe reuses lives
+in the ACP client alone: `fetchCatalog`'s body moves to `readCatalog`, which also gives the mode the
+session opened in, and `fetchCatalog` calls it; `public-docs/sdk/reference.md` (a row). New:
+`agent/acp-declared-modes.ts` and `agent/acp-probe.ts`; tested in
+`daemon-e2e/acp-declared-modes.e2e.test.ts` on a stand-in program,
+`agent/providers/test-utils/fake-acp-modes-agent.mjs`, and `agent/acp-declared-modes.snapshot.test.ts`
+(upstream's background refresh leaving custom ACP providers out, and the shutdown).
+
 ## Tests
 
 Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
