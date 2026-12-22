@@ -1,0 +1,205 @@
+# Seatwork seams
+
+This fork is upstream Paseo plus additive plugin-API changes. A plugin checks a seam by its id in
+`server.seams`, never by version. Each section says what the seam is, the upstream files it
+touches and why upstream alone does not give it.
+
+This stack is released from branch `seatwork-022`, the fork's branch for upstream's 0.22 releases.
+Git says the rest, in a checkout of the stack:
+`git describe --tags --abbrev=0 --exclude='*-*' HEAD` prints the upstream tag it sits on;
+`git log --oneline --reverse <that tag>..HEAD` lists the stack, a commit or more per seam
+beside the carried fixes and the test and document commits;
+`git describe --tags --abbrev=0 HEAD` names the newest tag on it, and
+`git tag --contains <a seam's commit>` every release that carries that seam. Each section's contract is its type file, named under it, and the `public-docs/` page
+where there is one. Hook names are upstream's
+(`agent.turn.after`, `agent.open.before`, …); the names a plugin registers through the deprecated
+`server.on`/`server.before` still reach the same hooks, the fork's `agent.finished` included.
+
+## Ids
+
+This stack carries nine seams, `S1` to `S9`. `S1` to `S7` have the ids they have on `v0.21.6-sw.1`
+and on `v0.21.1-sw.2`. `S8` of `v0.21.6-sw.1` (Claude Code's kind of an API error) is gone on the
+owner's word: upstream (#13216) sets a failed Claude turn's `code` itself. The seams after it each
+took the id before theirs: `S8` is a custom ACP provider's `systemPromptMeta` (`S9` of
+`v0.21.6-sw.1`), `S9` declared modes and `probeAcp` (`S10`). So `S8` and `S9` name another seam on a
+daemon of `v0.21.6-sw.1`, and on one of `v0.21.1-sw.2`, whose ids the first column gives. `S8` of
+`v0.21.1-sw.2` (Codex provider options taking `features.goals`) is gone on the owner's word (see
+"Codex goals"), and so is its `S12` (a provider's `allowProviderSwitch: false`, and a plugin's
+`server.beforeReady`, the barrier its start held): an in-chat switch of a seat's provider is
+upstream's to carry out again (see "In-chat provider switching"). The subjects of this stack's
+commits made before a renumbering carry the earlier ids; this table maps them.
+
+| v0.21.1-sw.2                                               | v0.21.6-sw.1                                                                 | This stack                                                        |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| S1                                                         | S1                                                                           | S1                                                                |
+| S2                                                         | S2                                                                           | S2                                                                |
+| S3                                                         | S3                                                                           | S3                                                                |
+| S4                                                         | S4, without `delete` (see S4)                                                | S4                                                                |
+| S5                                                         | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) | S5                                                                |
+| S6                                                         | S6                                                                           | S6, on upstream's agent subscriptions (see S6)                    |
+| S7                                                         | S7                                                                           | S7                                                                |
+| S8, Codex provider options taking `features.goals`         | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       | gone                                                              |
+| S9, Claude Code's kind of an API error                     | S8                                                                           | gone: the owner's word; upstream sets a failed Claude turn's code |
+| S10, a custom ACP provider's `systemPromptMeta`            | S9                                                                           | S8                                                                |
+| S11, declared modes and `probeAcp`                         | S10                                                                          | S9                                                                |
+| S12, `allowProviderSwitch: false` and `server.beforeReady` | gone: the owner's word; in-chat provider switching is upstream's again       | gone                                                              |
+
+## The seam list
+
+`server.seams: readonly string[]` on `PluginServerContext` lists the ids this build carries:
+`S1` to `S9`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
+Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
+
+## What the fork leaves to upstream
+
+- **Agent messages the fork wrote raw.** While the fork carried upstream's PR #7523, it wrote an
+  agent's message into the leading envelope marked `body="raw"`. Upstream's own form of that fix
+  (#11175, a trailing marker) does not read that mark: where a timeline is rebuilt from a provider's
+  history, such a message holding `<`, `>` or a bare `&` shows as a person's message holding the
+  envelope. No reader is carried for it; the owner chose no compatibility code.
+- **Self-update.** A daemon run from a git worktree never installs the official CLI over itself:
+  upstream's install-origin check (`session/daemon/install-origin.ts`) refuses the update when no
+  global npm install of `@getpaseo/cli` exists ("is not installed with npm -g on this host") and when
+  one of the same version does, because the running server is not inside it ("This daemon is not
+  running from the npm global @getpaseo/cli install."). npm install never runs. The app still shows
+  an Update button for the host; pressing it gets that refusal.
+- **Claude Code settings.** A Claude provider passes Claude Code settings (`attribution`,
+  `enabledPlugins`, any key) as inline JSON in `extraArgs.settings`. They reach the CLI as
+  `--settings`, merged with what Paseo adds (`fastMode`, which Paseo takes from `providerOptions.fast_mode`,
+  `ultracode`, `disableAllHooks`), on a new and a resumed session alike. `providerOptions.settings` still takes only `permissions` and
+  `sandbox`. Tested at the CLI's arguments in `claude/agent.settings-route.test.ts`.
+- **Asks under Bypass.** Upstream 0.16.1 (#9927, `claude/bypass-approval.ts`) approves unasked, in
+  Bypass, only the asks Claude Code names as its own checks. An ask from a `permissions.ask` rule
+  (managed policy and `providerOptions.settings` included), a hook that asks, a read block, an
+  organization's limit, a question or a plan, and an ask whose reason is missing or unknown, becomes a
+  pending permission: `agent.permission.before` reaches plugins for it. The fork adds nothing.
+- **Codex project trust.** Nothing in the fork marks a Codex agent's folder trusted or untrusted;
+  Codex's own trust rules apply.
+- **In-chat provider switching.** Upstream (#11410, `switchAgentProvider` in `agent/agent-manager.ts`)
+  switches an existing agent to another provider under the same id, copying its `systemPrompt` and
+  opening the target with `reason: "create"`: the target's `agent.open.before` runs, and
+  `agent.create.before` and `agent.create.after` do not. The fork has no guard of its own against
+  it, on the owner's word: a switch the app or a client asks for is carried out for any provider, and
+  a plugin that gives a seat its provider learns of the switch only from the agent's new provider and
+  that opening. The fork keeps S1/S5/S6 invariants across the switch and its crash recovery
+  (`closeLiveSessionForSwitch`, `reconcilePendingProviderSwitchUnlocked`, and
+  `interruptRunForSwitch`).
+- **ACP MCP capability filtering.** Upstream (`acpMcpServers` in `agent/providers/acp-agent.ts`)
+  withholds HTTP MCP servers from `session/new` / `session/load` / `session/resume` when the ACP
+  agent reports `mcpCapabilities.http === false`. The fork adds nothing.
+- **Codex goals.** Paseo starts every Codex app server with `--enable goals` when the Codex
+  version takes it (`codex-app-server-agent.ts`), which outranks the Codex home's own
+  configuration, so every Codex agent runs with goals on. A provider whose options hold a
+  `features.goals` key is laid and loaded unchecked, but every create and every resume of an agent
+  on it is refused when the Codex session is built (`validateProviderOptions` against upstream's
+  strict schema, `agent/providers/codex/options.ts`, in `codex-app-server-agent.ts`), and an agent
+  whose own stored options hold the key is refused at every resume, whatever its provider holds.
+- **Deleting an agent.** A plugin's client deletes no agent: an agent is deleted by upstream's
+  `paseo delete` (`delete_agent_request`), which closes it, removes its record and drops its
+  timeline, archived or not, or from the app. The CLI's `--json` answer names the agents it deleted.
+- **The finish notice and the creator's name in an agent's own create.** An agent creating another
+  through `create_agent` is subscribed to it by upstream's agent subscriptions
+  (`agent/agent-subscriptions/`, kept in the daemon's database across a restart) unless it passes
+  `detached: true` or `subscribe: false` (`subscribe` defaults to the opposite of `detached`); it
+  hears the child finished, errored, asking a permission, or closed while active, and
+  `subscribe_agent` subscribes it to any agent. The child's first prompt is upstream's message from
+  its creator (`source` in `agent/create-agent/create.ts`). The create hook neither reads nor
+  settles either.
+- **The skill selection.** Nothing in the fork lets a plugin change which of Paseo's orchestration
+  skills are installed. The generic config patch (`paseo.config.patch`, `set_daemon_config_request`)
+  ignores `skills.selection`: upstream's patch schema passes an unknown key through and the config
+  store keeps only the fields it supports (`pickSupportedPatchFields` in `daemon-config-store.ts`),
+  so the request succeeds, answers with the selection as it was and changes nothing on disk.
+  `config.get` (`get_daemon_config_request`) still reports `skills.selection`. The selection is set
+  from the app's skill settings (`agent.skills.save_selection.request`) or in `config.json`.
+  Upstream's own case in `orchestration-skills/internal/selection-store.test.ts` ("does not expose
+  selection through the generic config patch path") stands as upstream wrote it.
+- **The agent tools' endpoint.** Upstream serves `/_internal/mcp/agents` (`bootstrap.ts`: `createMcpHandler`
+  of `@modelcontextprotocol/server`, through `toNodeHandler` of `@modelcontextprotocol/node`) to a
+  client of protocol `2026-07-28` by that version's per-request envelope, and to a client of a 2025
+  version statelessly, the library's `legacy` serving. Each request builds the caller's server afresh
+  from its `callerAgentId`, so the tools it is offered, S7's `_meta` and its provider's tool policy are
+  the same in both. A call of a tool the caller is not offered is an error of the MCP call
+  (`Tool <name> not found`). Every request is authenticated first, before any MCP processing
+  (#12599, `resolveAgentMcpCaller` in `auth.ts`): the capability token the daemon gives each agent it
+  launches with Paseo's tools makes the caller that agent, and a `callerAgentId` naming another agent
+  is refused with 403; a request with no authorization header on the daemon's owner socket
+  (`owner-ipc.ts`: a Unix socket under `$XDG_RUNTIME_DIR/paseo` or the temp folder's
+  `paseo-<uid>`, named by a hash of the Paseo home; on Windows a named pipe, new at each start), or
+  one with the daemon's password, makes an owner caller, which `callerAgentId` names; any other
+  request is refused with 401, whether or not the daemon has a password. Upstream (#13415) removed
+  the `$PASEO_HOME/local-credential` file that made an owner caller before.
+  Agents reach it at a loopback address the daemon owns (`loopback-agent-endpoint.ts`, #11144): the
+  primary listener when it is TCP on a loopback or wildcard address, else a server of its own on
+  `127.0.0.1` that serves only `/_internal/mcp/agents` and `/api/terminal-activity` to a loopback peer naming a
+  loopback host.
+  Which agents reach it is decided at each launch (`resolveSessionToolSupport` in
+  `agent/agent-manager.ts`). Paseo's tools go to an agent only where they are wanted: the session
+  is not internal, its config names no `paseo` MCP server of its own, and Paseo's tools are on for
+  the daemon and the provider's tool policy, or voice is on. Then a provider whose client declares
+  `supportsNativePaseoTools` (Claude; OMP; OpenCode with its bridge) is handed the caller's tool
+  catalog in the launch context, by the daemon's catalog factory (`bootstrap.ts` sets it), and
+  serves Paseo's tools from a server in its own process, with no token; any other provider (Codex
+  and the ACP agents among them) reaches this endpoint with a token, where the daemon serves it.
+  An agent for which they are not wanted gets neither.
+  The fork adds nothing; its proofs that a client of either version gets the same, and is refused
+  the same without a credential, are in `plugins/agent-tools.e2e.test.ts`, which calls as the owner
+  over the test daemon's owner endpoint and as an agent with its own launch token.
+- **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
+  is upstream's (`reloadPlugin` in `plugins/index.ts`), in this order: the plugin's recorded error is
+  cleared; the running instance is stopped (`shutdown`, then SIGTERM after 2 s and SIGKILL 2 s later,
+  `plugins/runtime.ts`); then the source is read, checked and compiled (in a node process of its
+  own, `plugins/compiler.ts`, which changes nothing of this order) and the new instance is
+  launched and its `contribute` run (`startPlugin`, `loadDirectoryPlugin`); then the plugin is ready.
+  - **A source that does not build.** The reload fails with the build's error, and the old instance
+    is already gone: the plugin stays down, `paseo plugin ls` shows it `failed` with that error, its
+    RPCs answer `Plugin is not available: <id>`, and no hook, event or agent tool of it runs. Its owner
+    recovers by putting a source that builds in place (the fix, or the last good checkout) and
+    reloading again; the plugin is then `running` with the new instance.
+  - **How long no instance runs.** From "Stopping plugin" to "Plugin ready" in the daemon's own log,
+    measured on `v0.15.4-sw.3` and not again since: on the Linux box, that stack's built daemon reloading Seatwork 2.4.0 in a fresh home (its setup
+    screen only, no room) took 2.64 to 4.35 s over five reloads, of which the stop took 0.08 to 0.10 s
+    and the build and start the rest. The build is inside the gap. Not measured on Windows.
+  - **What a reload does in the gap.** From the old instance's stop until the new one is ready, the
+    plugin is absent: lifecycle events are not delivered (a turn that ends in the gap reaches no
+    instance, and the new one never hears of it); `before` hooks do not run (an agent created in the
+    gap is created as if the plugin were not installed, and a session opened in the gap gets none of
+    the plugin's env or tools); a plugin RPC fails with `Plugin is not available: <id>`, and
+    `paseo plugin ls` shows the plugin `failed` until the new instance is ready; an agent tool call
+    fails with `Tool <name> not found`, an error of the MCP call and not a tool's result, as the
+    tools are bound to the old instance.
+  - **After ready.** Upstream's session attachments (#10106, `plugins/session-attachments.ts`)
+    rerun the new instance's `agent.open.before`, with `reason: "refresh"`, for each live session
+    at its next tool listing, plugin tool call or prompt, and swap in that instance's tools at once.
+    An agent that reaches Paseo's tools at the endpoint (see "The agent tools' endpoint") lists them
+    at its next listing, busy or held by S6, without reopening. An agent served in its own process
+    lists the tools and schemas its launch was handed until its session reopens; a call it makes
+    runs the restarted plugin's tool of that name, and one the new instance no longer has answers a
+    tool result with an error ("Plugin tool is not available: <name>"). An agent's
+    session reopens before its next prompt while it is at rest, and only when the provider launch
+    the rerun gives differs from the running one (`launchesMatch`, which compares
+    `launchContract`); upstream (#11938) also defers the reopen while provider subagents,
+    background work, or `canStopRuntime()` say the runtime is not safe to stop, and S6's
+    `hasPendingBackgroundWork()` joins that guard so a held agent or work that outlived a Stop
+    reopens only once clear. The gap above stays, so reload a plugin only while the room it serves
+    is quiet, with a source that builds.
+
+## Tests
+
+Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
+and `test-proof-debt-audit.md` with its catalog. A test proves an outcome at the boundary that owns
+it, as a plugin sees it, and is seen red before its seam; no production API, option or state has a
+test as its only consumer; no test locks private call order, labels or prose, or names a removed
+contract.
+
+`*.real.e2e.test.ts` and `*.local.e2e.test.ts` start real agents and write to the user's homes, so
+both Vitest configs skip them unless `PASEO_REAL_E2E=1` / `PASEO_LOCAL_E2E=1`, which the
+`test:integration:real` / `:local` and `test:e2e:all` scripts set through `cross-env`. Every test file
+runs in a throwaway home: `scripts/vitest-isolated-home.mjs`, the first setup file of the root and
+server Vitest configs, points HOME and USERPROFILE at a fresh temp folder before the file's modules
+load and clears each variable of its list, so that each home falls back to a folder under it (on
+Windows it sets `APPDATA` and `LOCALAPPDATA` under that folder).
+`test-utils/isolated-home.ts` gives a test that folder, failing if it is the account's own. Upstream
+files: `vitest.config.ts`, `packages/server/vitest.config.ts`, `packages/server/package.json`,
+`docs/testing.md`, `daemon-e2e/models.e2e.test.ts` (the real agy test runs only with
+`PASEO_REAL_E2E=1`), `test-utils/paseo-daemon.test.ts`.

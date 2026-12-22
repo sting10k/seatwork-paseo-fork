@@ -4498,6 +4498,82 @@ describe("ACPAgentSession", () => {
     ]);
   });
 
+  test("a user message chunk the agent adds inside the submitted turn becomes no user message and no turn", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    let resolvePrompt!: (value: PromptResponse) => void;
+    const prompt = vi.fn(
+      () =>
+        new Promise<PromptResponse>((resolve) => {
+          resolvePrompt = resolve;
+        }),
+    );
+
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    asInternals<ACPSessionInternals>(session).connection = openPromptConnection(prompt);
+
+    session.subscribe((event) => {
+      events.push(event);
+    });
+
+    const { turnId } = await session.startTurn("run the two commands", {
+      clientMessageId: "msg-client-1",
+    });
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "Also show the last two lines." },
+      } as SessionUpdate,
+    });
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Done." },
+      } as SessionUpdate,
+    });
+
+    expect(
+      events.filter((event) =>
+        ["turn_completed", "turn_failed", "turn_canceled"].includes(event.type),
+      ),
+    ).toEqual([]);
+
+    resolvePrompt({ stopReason: "end_turn" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(
+      events.filter((event) => event.type === "timeline" && event.item.type === "user_message"),
+    ).toEqual([
+      {
+        type: "timeline",
+        provider: "claude-acp",
+        turnId,
+        item: {
+          type: "user_message",
+          text: "run the two commands",
+          messageId: "msg-client-1",
+          clientMessageId: "msg-client-1",
+        },
+      },
+    ]);
+    expect(
+      events.flatMap((event) =>
+        event.type === "turn_started" ||
+        event.type === "turn_completed" ||
+        event.type === "turn_failed" ||
+        event.type === "turn_canceled"
+          ? [[event.type, event.turnId]]
+          : [],
+      ),
+    ).toEqual([
+      ["turn_started", turnId],
+      ["turn_completed", turnId],
+    ]);
+  });
+
   test("startTurn dedupes ACP user echo chunks without message ids across turns", async () => {
     const session = createSession();
     const events: AgentStreamEvent[] = [];
