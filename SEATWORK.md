@@ -18,32 +18,12 @@ where there is one. Hook names are upstream's
 
 ## Ids
 
-This stack carries nine seams, `S1` to `S9`. `S1` to `S7` have the ids they have on `v0.21.6-sw.1`
-and on `v0.21.1-sw.2`. `S8` of `v0.21.6-sw.1` (Claude Code's kind of an API error) is gone on the
-owner's word: upstream (#13216) sets a failed Claude turn's `code` itself. The seams after it each
-took the id before theirs: `S8` is a custom ACP provider's `systemPromptMeta` (`S9` of
-`v0.21.6-sw.1`), `S9` declared modes and `probeAcp` (`S10`). So `S8` and `S9` name another seam on a
-daemon of `v0.21.6-sw.1`, and on one of `v0.21.1-sw.2`, whose ids the first column gives. `S8` of
-`v0.21.1-sw.2` (Codex provider options taking `features.goals`) is gone on the owner's word (see
-"Codex goals"), and so is its `S12` (a provider's `allowProviderSwitch: false`, and a plugin's
-`server.beforeReady`, the barrier its start held): an in-chat switch of a seat's provider is
-upstream's to carry out again (see "In-chat provider switching"). The subjects of this stack's
-commits made before a renumbering carry the earlier ids; this table maps them.
-
-| v0.21.1-sw.2                                               | v0.21.6-sw.1                                                                 | This stack                                                        |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| S1                                                         | S1                                                                           | S1                                                                |
-| S2                                                         | S2                                                                           | S2                                                                |
-| S3                                                         | S3                                                                           | S3                                                                |
-| S4                                                         | S4, without `delete` (see S4)                                                | S4                                                                |
-| S5                                                         | S5, without `notifyOnFinish`, `finishReportedBy` and `promptSource` (see S5) | S5                                                                |
-| S6                                                         | S6                                                                           | S6, on upstream's agent subscriptions (see S6)                    |
-| S7                                                         | S7                                                                           | S7                                                                |
-| S8, Codex provider options taking `features.goals`         | gone: the owner's word; Codex goals are upstream's (see "Codex goals")       | gone                                                              |
-| S9, Claude Code's kind of an API error                     | S8                                                                           | gone: the owner's word; upstream sets a failed Claude turn's code |
-| S10, a custom ACP provider's `systemPromptMeta`            | S9                                                                           | S8                                                                |
-| S11, declared modes and `probeAcp`                         | S10                                                                          | S9                                                                |
-| S12, `allowProviderSwitch: false` and `server.beforeReady` | gone: the owner's word; in-chat provider switching is upstream's again       | gone                                                              |
+This stack carries nine seams, `S1` to `S9`, listed one per line in
+`packages/server/src/server/plugins/seams.ts`. Earlier fork stacks carried additional seams that
+have since been dropped because upstream Paseo now handles them directly (Claude API error codes
+under upstream #13216, Codex `features.goals`, and in-chat provider switching). The remaining seams
+are numbered sequentially `S1` through `S9`, and plugins check each seam by id rather than by
+daemon version.
 
 ## The seam list
 
@@ -57,7 +37,7 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   agent's message into the leading envelope marked `body="raw"`. Upstream's own form of that fix
   (#11175, a trailing marker) does not read that mark: where a timeline is rebuilt from a provider's
   history, such a message holding `<`, `>` or a bare `&` shows as a person's message holding the
-  envelope. No reader is carried for it; the owner chose no compatibility code.
+  envelope. No compatibility reader is carried for it.
 - **Self-update.** A daemon run from a git worktree never installs the official CLI over itself:
   upstream's install-origin check (`session/daemon/install-origin.ts`) refuses the update when no
   global npm install of `@getpaseo/cli` exists ("is not installed with npm -g on this host") and when
@@ -68,7 +48,7 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   `enabledPlugins`, any key) as inline JSON in `extraArgs.settings`. They reach the CLI as
   `--settings`, merged with what Paseo adds (`fastMode`, which Paseo takes from `providerOptions.fast_mode`,
   `ultracode`, `disableAllHooks`), on a new and a resumed session alike. `providerOptions.settings` still takes only `permissions` and
-  `sandbox`. Tested at the CLI's arguments in `claude/agent.settings-route.test.ts`.
+  `sandbox`. Tested at the CLI's arguments in `agent/providers/claude/agent.settings-route.test.ts`.
 - **Asks under Bypass.** Upstream 0.16.1 (#9927, `claude/bypass-approval.ts`) approves unasked, in
   Bypass, only the asks Claude Code names as its own checks. An ask from a `permissions.ask` rule
   (managed policy and `providerOptions.settings` included), a hook that asks, a read block, an
@@ -79,8 +59,8 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 - **In-chat provider switching.** Upstream (#11410, `switchAgentProvider` in `agent/agent-manager.ts`)
   switches an existing agent to another provider under the same id, copying its `systemPrompt` and
   opening the target with `reason: "create"`: the target's `agent.open.before` runs, and
-  `agent.create.before` and `agent.create.after` do not. The fork has no guard of its own against
-  it, on the owner's word: a switch the app or a client asks for is carried out for any provider, and
+  `agent.create.before` and `agent.create.after` do not. The fork adds no guard against
+  it: a switch the app or a client asks for is carried out for any provider, and
   a plugin that gives a seat its provider learns of the switch only from the agent's new provider and
   that opening. The fork keeps S1/S5/S6 invariants across the switch and its crash recovery
   (`closeLiveSessionForSwitch`, `reconcilePendingProviderSwitchUnlocked`, and
@@ -148,8 +128,8 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
   over the test daemon's owner endpoint and as an agent with its own launch token.
 - **A plugin reload.** A reload (`paseo plugin reload`, the app's Reload, `plugin.reload.request`)
   is upstream's (`reloadPlugin` in `plugins/index.ts`), in this order: the plugin's recorded error is
-  cleared; the running instance is stopped (`shutdown`, then SIGTERM after 2 s and SIGKILL 2 s later,
-  `plugins/runtime.ts`); then the source is read, checked and compiled (in a node process of its
+  cleared; the running instance is stopped (`shutdown`, then SIGTERM and SIGKILL per the shutdown
+  timeouts in `plugins/runtime.ts`); then the source is read, checked and compiled (in a node process of its
   own, `plugins/compiler.ts`, which changes nothing of this order) and the new instance is
   launched and its `contribute` run (`startPlugin`, `loadDirectoryPlugin`); then the plugin is ready.
   - **A source that does not build.** The reload fails with the build's error, and the old instance
@@ -157,12 +137,8 @@ Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
     RPCs answer `Plugin is not available: <id>`, and no hook, event or agent tool of it runs. Its owner
     recovers by putting a source that builds in place (the fix, or the last good checkout) and
     reloading again; the plugin is then `running` with the new instance.
-  - **How long no instance runs.** From "Stopping plugin" to "Plugin ready" in the daemon's own log,
-    measured on `v0.15.4-sw.3` and not again since: on the Linux box, that stack's built daemon reloading Seatwork 2.4.0 in a fresh home (its setup
-    screen only, no room) took 2.64 to 4.35 s over five reloads, of which the stop took 0.08 to 0.10 s
-    and the build and start the rest. The build is inside the gap. Not measured on Windows.
-  - **What a reload does in the gap.** From the old instance's stop until the new one is ready, the
-    plugin is absent: lifecycle events are not delivered (a turn that ends in the gap reaches no
+  - **What a reload does in the gap.** Because the build and start happen after the old instance
+    stops, the plugin is absent until the new instance is ready: lifecycle events are not delivered (a turn that ends in the gap reaches no
     instance, and the new one never hears of it); `before` hooks do not run (an agent created in the
     gap is created as if the plugin were not installed, and a session opened in the gap gets none of
     the plugin's env or tools); a plugin RPC fails with `Plugin is not available: <id>`, and
@@ -213,12 +189,12 @@ The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`
 - A turn's prompts include those recorded under its id before it started: upstream (#12571) records
   a queued delivery's prompt (an agent's message, a notice) before it publishes `turn_started`, and
   (#13555) every accepted prompt that carries a client message id, a plugin's direct send among
-  them, so `turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that
+  them, so `plugins/lifecycle/turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that
   turn; a runtime's close drops them, since no turn of that runtime starts after it.
 - A tool call item in `items` whose command failed carries its exit code in `detail.exitCode`: from
   the provider, else read from Claude's "Exit code N" failure text. App timelines are unchanged.
 - A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
-  from a `plugin:<id>` client notes its `messageId` (the latest `PLUGIN_PROMPTS`, `turns.ts`). A text
+  from a `plugin:<id>` client notes its `messageId` (the latest `PLUGIN_PROMPTS`, `plugins/lifecycle/turns.ts`). A text
   a plugin delivers through S3 is a `plugin` prompt with its delivery `messageId`. A prompt Claude
   Code submits for a Claude Code plugin of its own reaches the timeline as a user row with no client
   message id (`routeSdkMessageFromPump` in `agent/providers/claude/agent.ts`), so S1 gives it the
@@ -243,8 +219,8 @@ has no end.
 
 **Upstream files:** `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
 `packages/plugin/src/boundaries.test.ts`, and under `packages/server/src/server`:
-`plugins/lifecycle/index.ts` (`publishAgentStream` moved to `turns.ts`), `agent/agent-manager.ts`,
-`agent/agent-storage.ts`, `agent/agent-projections.ts`, `bootstrap.ts` (`emitInterruptedTurns`),
+`plugins/lifecycle/index.ts` (`publishAgentStream` moved to `plugins/lifecycle/turns.ts`), `agent/agent-manager.ts`,
+`agent/agent-storage.ts`, `agent/agent-storage.test.ts`, `agent/agent-projections.ts`, `bootstrap.ts` (`emitInterruptedTurns`),
 `session.ts` (a plugin session's message id), `agent/agent-manager.test.ts`,
 `agent/agent-messages/envelope.ts` (the notice's source on its item), `agent/agent-messages/envelope.test.ts`;
 `public-docs/reference/plugins.md`. New: `plugins/lifecycle/turns.ts`, `agent/agent-messages/notice-source.ts`, `plugins/turns.e2e.test.ts`,
@@ -288,7 +264,7 @@ config it has and cancels a running turn; nothing changes a live agent's system 
 **Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
 `packages/client/src/index.ts`, and under `packages/server/src/server`: `agent/agent-manager.ts`
 (`refuseInFlightRun`), `session.ts`, `authorization/operation-permissions.ts`. New:
-`agent/agent-reload.ts`; tested in `plugins/plugin-sdk-seams.e2e.test.ts`.
+`agent/agent-reload.ts`, `agent/agent-reload.test.ts`; tested in `plugins/plugin-sdk-seams.e2e.test.ts`.
 
 ## S3: plugin delivery to an agent, by when it should land
 
@@ -546,8 +522,8 @@ reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 `docs/agent-lifecycle.md`, `public-docs/reference/plugins.md`. New: `agent/finish-hold.ts`,
 `agent/providers/claude/pending-work.ts`, `plugins/agent-finished.e2e.test.ts`,
 `agent/providers/claude/agent.background-work.test.ts`,
-`agent/providers/claude/runtime-safety.pending-work.test.ts`, and the Claude 2.1.283 captures in
-`agent/providers/claude/test-fixtures/claude-2.1.283/` (from a project by sting8k, MIT, `NOTICE` beside them).
+`agent/providers/claude/runtime-safety.pending-work.test.ts`, and the Claude stream-json fixtures in
+`agent/providers/claude/test-fixtures/background-shell/`.
 
 ### S6 on Codex
 
@@ -669,9 +645,7 @@ A Codex provider's options may set `holdBackgroundCommands: true`.
   wake up, waits on the same terminates with its start already built and writes it first, so the
   wake's start goes over the prompt's open turn and joins it: the notice reaches the model inside
   the prompt's turn, once.
-- **How Codex names the wake.** The recorded Codex is the real program, run against a stand-in
-  model on 2026-11-24 (the Maintainer's proof `codex-wake-1`); its version is the one its own
-  `initialize` answer gives there. By the answer to the wake's own `turn/start`, the only answer
+- **How Codex names the wake.** Recorded against a real Codex app-server over a stand-in model. By the answer to the wake's own `turn/start`, the only answer
   read beyond what upstream reads of a prompt's, in two cases:
   - The answer carries the turn's id, as the recorded Codex's does, and Codex announces the turn
     (`turn/started`, the same id) after it, most often in the same read; once, under load, the
@@ -751,7 +725,11 @@ agent's, so an entry turns it on only for a program seen to.
   quiet time, as upstream's own rule does. At its end the agent is
   held while a counted call is open, a call that turn opened included, and released otherwise.
 - **A prompt or a cancel** during that turn ends it in the session and sends the agent nothing
-  (`session/cancel` is sent only with a prompt open), so the prompt goes at once.
+  (`session/cancel` is sent only with a prompt open), so the prompt goes at once. Note that because
+  ACP does not support active-turn steering (`canSteer === false`), upstream's delivery path
+  (`agent/agent-messages/delivery.ts`) downgrades `activeTurnBehavior: "steer"` messages — including
+  agent-subscription notifications — to `queue` whenever `hasInFlightRun` is true, including while
+  an ACP agent is held by S6 with no foreground turn running.
 - **The release.** That turn's end with nothing counted; a person's Stop; the agent's exit while
   held, which emits a turn failure with no turn open and clears the count; upstream's retirement of a
   hung turn after its cancel, which kills the process, clears it too, before the retirement's end is
@@ -1018,8 +996,8 @@ session opened in, and `fetchCatalog` calls it; `public-docs/reference/sdk.md` (
 Not seams: no id in `server.seams`, and a plugin checks nothing for them.
 
 **A push that could not connect is sent again.** Upstream posts a batch of pushes once and logs a
-failure, so a push lost to a connection that timed out never reaches the person. The fork sends it
-again after 5 s and then 15 s, three tries at most, only when `fetch` threw because its connection
+failure, so a push lost to a connection that timed out never reaches the person. The fork retries
+on the schedule in `RETRY_DELAYS_MS` (`push/connect-retry.ts`), only when `fetch` threw because its connection
 failed: a connect timeout, a refused connect, a failed name lookup, or Node's error for a connect
 whose every address attempt failed (whatever code that copies from its first attempt). Nothing else
 is sent again: not `ENETUNREACH`, `EHOSTUNREACH` or a bare `ETIMEDOUT`, which the dispatcher hands
@@ -1043,10 +1021,9 @@ first and applies nothing to the replay. The fork's earlier fall-through on JSON
 
 ## Tests
 
-Every seam's tests follow the owner's rules in `docs/seatwork/test-rules/`: `test-discipline.md`,
-and `test-proof-debt-audit.md` with its catalog. A test proves an outcome at the boundary that owns
-it, as a plugin sees it, and is seen red before its seam; no production API, option or state has a
-test as its only consumer; no test locks private call order, labels or prose, or names a removed
+Every seam's tests prove an outcome at the boundary that owns it, as a plugin sees it, and are
+verified red before the seam or with its guard broken: no production API, option or state exists
+only for tests; no test locks private call order, labels or diagnostic prose, or tests a removed
 contract.
 
 `*.real.e2e.test.ts` and `*.local.e2e.test.ts` start real agents and write to the user's homes, so

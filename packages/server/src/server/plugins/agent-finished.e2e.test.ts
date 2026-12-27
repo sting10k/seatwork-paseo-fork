@@ -328,7 +328,7 @@ class BackgroundClient implements AgentClient {
 
 const CLAUDE_CAPTURES = path.join(
   import.meta.dirname,
-  "../agent/providers/claude/test-fixtures/claude-2.1.283",
+  "../agent/providers/claude/test-fixtures/background-shell",
 );
 
 type CaptureLine = Record<string, unknown>;
@@ -1109,8 +1109,8 @@ test("a runtime that dies while its agent is held releases the hold and the agen
   });
 }, 60_000);
 
-test("a background shell holds its agent until the turn its end wakes, which one finish reports after both (Claude 2.1.283 capture)", async () => {
-  const claude = await CaptureClaudeClient.of("sj-bgdone.jsonl");
+test("a background shell holds its agent until the turn its end wakes, which one finish reports after both (Claude stream-json fixture)", async () => {
+  const claude = await CaptureClaudeClient.of("background-shell-done.jsonl");
   const room = await startRoom("finish-seam-shell-", claude);
   const agentId = await createHeldAgent(room);
   expect(lifecycleOf(room.daemon, agentId)).toBe("running");
@@ -1132,8 +1132,8 @@ test("a background shell holds its agent until the turn its end wakes, which one
   ]);
 }, 60_000);
 
-test("a person's Stop releases an agent held by a background shell at once, and it is reported stopped once (Claude 2.1.283 capture)", async () => {
-  const claude = await CaptureClaudeClient.of("sj-bgstop-idle.jsonl");
+test("a person's Stop releases an agent held by a background shell at once, and it is reported stopped once (Claude stream-json fixture)", async () => {
+  const claude = await CaptureClaudeClient.of("background-shell-stop.jsonl");
   const room = await startRoom("finish-seam-stop-", claude);
   const agentId = await createHeldAgent(room);
   expect(lifecycleOf(room.daemon, agentId)).toBe("running");
