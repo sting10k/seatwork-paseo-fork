@@ -21350,7 +21350,7 @@ test("activity reads drop a closed parent while a later batch is pending", async
   }
 });
 
-test("Seatwork fork (S1): reconcilePendingProviderSwitch clears a stale activeTurn left by the previous provider", async () => {
+test("Seatwork fork (turn.result): reconcilePendingProviderSwitch clears a stale activeTurn left by the previous provider", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-switch-reconcile-s1-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
@@ -21407,7 +21407,7 @@ test("Seatwork fork (S1): reconcilePendingProviderSwitch clears a stale activeTu
   expect(repaired?.activeTurn).toBeUndefined();
 });
 
-test("Seatwork fork (S1): closeLiveSessionForSwitch cuts an in-flight turn with an existing PluginTurnCutCause", async () => {
+test("Seatwork fork (turn.result): closeLiveSessionForSwitch cuts an in-flight turn with an existing PluginTurnCutCause", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-switch-cut-s1-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   let emitStream!: (event: AgentStreamEvent) => void;
@@ -21463,7 +21463,7 @@ test("Seatwork fork (S1): closeLiveSessionForSwitch cuts an in-flight turn with 
   }
 });
 
-test("Seatwork fork (S5): switchAgentProvider replaces or clears persistedEnv across switch, preserves it on failed switch, and clears it on crash reconcile", async () => {
+test("Seatwork fork (agent.hooks): switchAgentProvider replaces or clears persistedEnv across switch, preserves it on failed switch, and clears it on crash reconcile", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-switch-s5-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   const agentsDir = join(workdir, "agents");
@@ -21640,7 +21640,7 @@ test("Seatwork fork (S5): switchAgentProvider replaces or clears persistedEnv ac
   expect(repairedDisk?.persistedEnv).toBeUndefined();
 });
 
-test("Seatwork fork (S6): an autonomous turn whose timeline write fails transitions to error even while background work is pending", async () => {
+test("Seatwork fork (agent.backgroundHold): an autonomous turn whose timeline write fails transitions to error even while background work is pending", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-history-save-error-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   const backend = new DeferredTimelineBackend();
@@ -21686,7 +21686,7 @@ test("Seatwork fork (S6): an autonomous turn whose timeline write fails transiti
   }
 });
 
-test("Seatwork fork (S6): only background work holds an agent between its turns: not while a turn of its own or a prompt's runs, nor while a prompt replaces one", async () => {
+test("Seatwork fork (agent.backgroundHold): only background work holds an agent between its turns: not while a turn of its own or a prompt's runs, nor while a prompt replaces one", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-between-turns-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   const interruptEntered = deferred<void>();
@@ -21768,7 +21768,7 @@ test("Seatwork fork (S6): only background work holds an agent between its turns:
   }
 });
 
-test("Seatwork fork (S6): an agent its provider switch still reserves for the switch's first turn is not between turns, though work of its own holds it", async () => {
+test("Seatwork fork (agent.backgroundHold): an agent its provider switch still reserves for the switch's first turn is not between turns, though work of its own holds it", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-between-turns-switch-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   let session!: HeldSession;
@@ -21816,7 +21816,7 @@ test("Seatwork fork (S6): an agent its provider switch still reserves for the sw
   }
 });
 
-test("Seatwork fork (S6): switchAgentProvider with interruptRunning releases a held agent so the switch proceeds", async () => {
+test("Seatwork fork (agent.backgroundHold): switchAgentProvider with interruptRunning releases a held agent so the switch proceeds", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-switch-held-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   let emitStream!: (event: AgentStreamEvent) => void;
@@ -21874,7 +21874,7 @@ test("Seatwork fork (S6): switchAgentProvider with interruptRunning releases a h
   }
 });
 
-test("Seatwork fork (S6): an autonomous turn_failed while replaceAgentRun cancels it keeps the handoff running, settles permissions, records the error, and emits one finish when the replacement completes", async () => {
+test("Seatwork fork (agent.backgroundHold): an autonomous turn_failed while replaceAgentRun cancels it keeps the handoff running, settles permissions, records the error, and emits one finish when the replacement completes", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-replace-auto-fail-ok-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   const interruptEntered = deferred<void>();
@@ -21980,7 +21980,7 @@ test("Seatwork fork (S6): an autonomous turn_failed while replaceAgentRun cancel
   }
 });
 
-test("Seatwork fork (S6): an autonomous turn_failed while replaceAgentRun cancels it does not double-finish or preempt the failed replacement start's rejection", async () => {
+test("Seatwork fork (agent.backgroundHold): an autonomous turn_failed while replaceAgentRun cancels it does not double-finish or preempt the failed replacement start's rejection", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-replace-auto-fail-start-fail-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   const interruptEntered = deferred<void>();
@@ -22104,7 +22104,7 @@ test("Seatwork fork (S6): an autonomous turn_failed while replaceAgentRun cancel
   }
 });
 
-test("Seatwork fork (S6): an independent autonomous turn_failed without replacement transitions to error, settles permissions, records the error, and emits one error finish", async () => {
+test("Seatwork fork (agent.backgroundHold): an independent autonomous turn_failed without replacement transitions to error, settles permissions, records the error, and emits one error finish", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-independent-auto-fail-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   let session!: TestAgentSession;
@@ -22175,7 +22175,7 @@ test("Seatwork fork (S6): an independent autonomous turn_failed without replacem
   }
 });
 
-test("Seatwork fork (S6): stale plugin reopen waits while hasPendingBackgroundWork is true even after Stop, then reopens once cleared", async () => {
+test("Seatwork fork (agent.backgroundHold): stale plugin reopen waits while hasPendingBackgroundWork is true even after Stop, then reopens once cleared", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-safe-reload-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   let pending = true;
@@ -22215,7 +22215,7 @@ test("Seatwork fork (S6): stale plugin reopen waits while hasPendingBackgroundWo
     rmSync(workdir, { recursive: true, force: true });
   });
 
-  // Turn completes while S6 background work is pending: agent stays held (running).
+  // Turn completes while background work is pending: agent stays held (running).
   await startAgentRun(manager, agent.id, "start background task", logger);
   await expect.poll(() => manager.getAgent(agent.id)?.lifecycle).toBe("running");
   await expect.poll(() => manager.hasInFlightRun(agent.id)).toBe(true);
@@ -22239,7 +22239,7 @@ test("Seatwork fork (S6): stale plugin reopen waits while hasPendingBackgroundWo
   expect(sessions.map((s) => s.closed)).toEqual([true, false]);
 });
 
-test("Seatwork fork (S6): autonomous turn held by S6 withholds finish attention until wake turn completes with its finishedTurnId", async () => {
+test("Seatwork fork (agent.backgroundHold): autonomous turn held by agent.backgroundHold withholds finish attention until wake turn completes with its finishedTurnId", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-auto-finish-turnid-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
   let pending = true;

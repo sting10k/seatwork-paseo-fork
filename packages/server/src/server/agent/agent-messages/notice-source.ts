@@ -1,8 +1,8 @@
 import type { AgentTimelineItem } from "../agent-sdk-types.js";
 
 /**
- * Seatwork fork (S1): the agent a notice is about, kept on the tool call the notice is projected
- * as, where upstream keeps only a label (a title or an id).
+ * Seatwork fork (turn.result): the agent a notice is about, kept on the tool call the notice is
+ * projected as, where upstream keeps only a label (a title or an id).
  */
 export interface AgentNoticeSource {
   event: (typeof NOTICE_EVENTS)[number];

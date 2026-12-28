@@ -1087,8 +1087,8 @@ export class ProviderSnapshotManager {
   }
 
   /**
-   * S9: one listing of an ACP program on a plugin's request; no catalogue is read or written. A
-   * shutdown ends it and waits for it as it does the catalogue's own probes.
+   * acp.declaredModes: one listing of an ACP program on a plugin's request; no catalogue is read or
+   * written. A shutdown ends it and waits for it as it does the catalogue's own probes.
    */
   probeACPProgram(
     input: Parameters<ACPProgramProbe["probe"]>[0],

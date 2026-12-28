@@ -525,7 +525,7 @@ test("reloading a plugin retires its old attachments, and both the agent MCP and
   }
 }, 60_000);
 
-test("S7: a tool marked alwaysLoad is listed for eager loading, the others are not", async () => {
+test("tools.eager: a tool marked alwaysLoad is listed for eager loading, the others are not", async () => {
   const source = pluginSource
     .replace(
       "export default function contribute",
@@ -549,7 +549,7 @@ export default function contribute`,
   }
 }, 60_000);
 
-test("S7: a Claude agent's in-process Paseo server, launched with a plugin's tools, lists the one marked alwaysLoad for eager loading and not the other", async () => {
+test("tools.eager: a Claude agent's in-process Paseo server, launched with a plugin's tools, lists the one marked alwaysLoad for eager loading and not the other", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "paseo-agent-tools-claude-"));
   const launches: ClaudeQueryInput[] = [];
   let endQuery!: () => void;
@@ -664,7 +664,7 @@ export default function contribute(server) {
   }
 }, 60_000);
 
-/** A plugin attaching one tool to every agent, with the S7 marks given. */
+/** A plugin attaching one tool to every agent, with the tools.eager marks given. */
 function markedToolSource(marks: { alwaysLoad?: boolean; preapproved?: boolean }): string {
   return `
 import { z } from "zod";
@@ -684,7 +684,7 @@ async function writeToolsTestPlugin(h: { directory: string }, source: string): P
   await writeFile(path.join(h.directory, "tools-test", "index.server.ts"), source);
 }
 
-test("S7: a busy agent's MCP lists a restarted plugin's new alwaysLoad without reopening, and its next idle prompt reopens with the eager grant", async () => {
+test("tools.eager: a busy agent's MCP lists a restarted plugin's new alwaysLoad without reopening, and its next idle prompt reopens with the eager grant", async () => {
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => {
     release = resolve;
@@ -720,7 +720,7 @@ test("S7: a busy agent's MCP lists a restarted plugin's new alwaysLoad without r
   }
 }, 60_000);
 
-test("S7: a plugin restarted to mark a tool preapproved, then alwaysLoad, reopens the idle session each time with the new launch grants", async () => {
+test("tools.eager: a plugin restarted to mark a tool preapproved, then alwaysLoad, reopens the idle session each time with the new launch grants", async () => {
   const h = await setup(false, markedToolSource({}));
   const grants = () => {
     const context = h.launches.at(-1)!.context!;
@@ -751,7 +751,7 @@ test("S7: a plugin restarted to mark a tool preapproved, then alwaysLoad, reopen
   }
 }, 60_000);
 
-test("S7: a plugin restarted to give its tool's marks as false launches the session as it runs: no mark is no reopen", async () => {
+test("tools.eager: a plugin restarted to give its tool's marks as false launches the session as it runs: no mark is no reopen", async () => {
   const h = await setup(false, markedToolSource({}));
   try {
     const a = await h.create();
@@ -2579,7 +2579,7 @@ function credentialOf(
   return { bearer: null, ownerEndpoint: daemon.ownerEndpoint!, callerAgentId: caller };
 }
 
-test("S7: a 2026-07-28 client and a 2025 client of the agent endpoint both get alwaysLoad's meta", async () => {
+test("tools.eager: a 2026-07-28 client and a 2025 client of the agent endpoint both get alwaysLoad's meta", async () => {
   const source = pluginSource
     .replace(
       "export default function contribute",

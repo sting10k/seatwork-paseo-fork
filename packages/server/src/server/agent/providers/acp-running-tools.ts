@@ -1,11 +1,14 @@
-// S6 on ACP: tool calls a turn left running hold the agent, and what the agent sends of its own
-// accord after its first prompt is a turn of its own. See SEATWORK.md.
+// agent.backgroundHold on ACP: tool calls a turn left running hold the agent, and what the agent
+// sends of its own accord after its first prompt is a turn of its own. See SEATWORK.md.
 import { randomUUID } from "node:crypto";
 import type { AnyMessage, SessionUpdate, Stream } from "@agentclientprotocol/sdk";
 import { z } from "zod";
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
 
-/** S6's key of a custom ACP provider's options; a provider that leaves it out holds nothing. */
+/**
+ * agent.backgroundHold's key of a custom ACP provider's options; a provider that leaves it out
+ * holds nothing.
+ */
 export const ACPRunningToolsOptionsShape = {
   holdRunningTools: z.boolean().optional(),
 };

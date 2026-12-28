@@ -1,12 +1,16 @@
-// S8 and S20: a custom ACP provider's session options. They put the agent's system prompt in the
-// `_meta` of its own session requests, S20's by session/load alone. See SEATWORK.md.
+// acp.systemPromptMeta and acp.systemPromptOnLoad: a custom ACP provider's session options. They
+// put the agent's system prompt in the `_meta` of its own session requests,
+// acp.systemPromptOnLoad's by session/load alone. See SEATWORK.md.
 import { z } from "zod";
 import type { AgentSessionConfig } from "../agent-sdk-types.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { composeSystemPromptParts } from "../system-prompt.js";
 import { ACPRunningToolsOptionsShape } from "./acp-running-tools.js";
 
-/** The S8 and S20 keys of `ACPProviderOptionsSchema`; a provider that sets none sends what upstream sends. */
+/**
+ * The acp.systemPromptMeta and acp.systemPromptOnLoad keys of `ACPProviderOptionsSchema`; a
+ * provider that sets none sends what upstream sends.
+ */
 export const ACPSessionOptionsShape = {
   systemPromptMeta: z
     .string()
@@ -26,7 +30,8 @@ type ACPSessionMetaSource = Pick<
 
 /**
  * Returns an ACP client's session options unchanged, or throws an error that names the provider and
- * each of S8's, S20's and S6's options that is not valid, before the validator's own words.
+ * each of acp.systemPromptMeta's, acp.systemPromptOnLoad's and agent.backgroundHold's options that
+ * is not valid, before the validator's own words.
  */
 export function checkACPSessionOptions(
   providerId: string,
@@ -51,12 +56,18 @@ export function acpSessionMeta(config: ACPSessionMetaSource): { _meta?: Record<s
     : {};
 }
 
-/** The `_meta` to spread into the agent's session/new request: S20 leaves it to the load that follows. */
+/**
+ * The `_meta` to spread into the agent's session/new request: acp.systemPromptOnLoad leaves it to
+ * the load that follows.
+ */
 export function acpNewSessionMeta(config: ACPSessionMetaSource): ReturnType<typeof acpSessionMeta> {
   return loadsNewSessions(config) ? {} : acpSessionMeta(config);
 }
 
-/** The `_meta` a new session is loaded with before its first turn (S20): null when it needs no load. */
+/**
+ * The `_meta` a new session is loaded with before its first turn (acp.systemPromptOnLoad): null
+ * when it needs no load.
+ */
 export function acpFirstLoadMeta(
   config: ACPSessionMetaSource,
 ): { _meta: Record<string, unknown> } | null {

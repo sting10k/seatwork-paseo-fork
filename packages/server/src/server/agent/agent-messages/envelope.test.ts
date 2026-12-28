@@ -201,7 +201,7 @@ describe("projection", () => {
       type: "tool_call",
       callId: "paseo-agent-message:notice",
       name,
-      // Seatwork fork (S1): the agent the notice is about, by its id.
+      // Seatwork fork (turn.result): the agent the notice is about, by its id.
       agentNotice: { event, agentId: "child" },
       status: "completed",
       error: null,

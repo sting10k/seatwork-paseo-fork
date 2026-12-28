@@ -405,7 +405,7 @@ test("a turn's end carries a stable id and what the turn did, each prompt with i
   ]);
 }, 60_000);
 
-test("Seatwork fork (S1): a named child's finish notice opens its creator's turn, as a prompt from the child by its id", async () => {
+test("Seatwork fork (turn.result): a named child's finish notice opens its creator's turn, as a prompt from the child by its id", async () => {
   const root = await createTempDir("turn-seam-notice-");
   const log = path.join(root, "hooks.jsonl");
   const { options, workspace } = await startRoom(root, log);
@@ -551,7 +551,7 @@ test("after a daemon stops without closing a running turn, its next start ends t
   ]);
 }, 90_000);
 
-test("Seatwork fork (S1): rows kept under the id of a turn not started are not given to another turn that starts next", async () => {
+test("Seatwork fork (turn.result): rows kept under the id of a turn not started are not given to another turn that starts next", async () => {
   const root = await createTempDir("turn-seam-stray-");
   const log = path.join(root, "hooks.jsonl");
   const { options, workspace } = await startRoom(root, log);
@@ -574,7 +574,7 @@ test("Seatwork fork (S1): rows kept under the id of a turn not started are not g
   expect(woke!.result!.prompts).toEqual([]);
 }, 60_000);
 
-test("Seatwork fork (S1): rows kept for a turn a closed runtime never started are not given to a turn of its next session under the same id", async () => {
+test("Seatwork fork (turn.result): rows kept for a turn a closed runtime never started are not given to a turn of its next session under the same id", async () => {
   const root = await createTempDir("turn-seam-stray-close-");
   const log = path.join(root, "hooks.jsonl");
   const { options, workspace } = await startRoom(root, log);

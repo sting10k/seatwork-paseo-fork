@@ -169,7 +169,7 @@ test("a plugin reads the daemon's seams and a connected Paseo client at contribu
   expect(facts.early).toEqual({ listed: expect.any(Number) });
 }, 60_000);
 
-test("S4: a plugin updates agents and removes projects", async () => {
+test("plugin.paseo: a plugin updates agents and removes projects", async () => {
   const fixture = await createFixture();
   const { daemon, client } = await startDaemon(fixture, { cleanup: true });
   onTestFinished(async () => {
@@ -200,7 +200,7 @@ test("S4: a plugin updates agents and removes projects", async () => {
   expect(projects.projects.map((project) => project.projectId)).not.toContain(projectId);
 }, 60_000);
 
-test("S4: a plugin lists usage reports by report id, fetched again only when forced, and is refused for an unknown agent", async () => {
+test("plugin.paseo: a plugin lists usage reports by report id, fetched again only when forced, and is refused for an unknown agent", async () => {
   const fixture = await createFixture();
   const { daemon, client } = await startDaemon(fixture, { cleanup: true });
   onTestFinished(async () => {
@@ -244,7 +244,7 @@ test("S4: a plugin lists usage reports by report id, fetched again only when for
   });
 }, 60_000);
 
-test("S2: a plugin reloads an idle agent's system prompt, is refused mid-turn, and the prompt outlives a restart", async () => {
+test("agent.reload: a plugin reloads an idle agent's system prompt, is refused mid-turn, and the prompt outlives a restart", async () => {
   const fixture = await createFixture();
   const prompts: Array<{ text: string; systemPrompt: string | undefined }> = [];
   let releaseHeld: () => void = () => undefined;

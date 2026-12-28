@@ -422,7 +422,8 @@ const legacyEvents = {
   "agent.archived": "agent.archive.after",
   "agent.turn_started": "agent.turn.before",
   "agent.turn_ended": "agent.turn.after",
-  // The fork's own event keeps the name plugins written for v0.13.0-sw used (SEATWORK.md S6).
+  // The fork's own event keeps the name plugins written for v0.13.0-sw used (SEATWORK.md
+  // agent.backgroundHold).
   "agent.finished": "agent.finish.after",
   "agent.permission_requested": "agent.permission.before",
   "agent.permission_resolved": "agent.permission.after",

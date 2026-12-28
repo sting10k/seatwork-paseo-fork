@@ -122,7 +122,7 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
     return null;
   }
 
-  /** Tells S1's turn results that the prompt with this id is the plugin's. */
+  /** Tells the results of turn.result that the prompt with this id is the plugin's. */
   function attribute(agentId: string, messageId: string, pluginId: string): void {
     agentManager.pluginTurns?.notePluginPrompt(agentId, messageId, pluginId);
   }

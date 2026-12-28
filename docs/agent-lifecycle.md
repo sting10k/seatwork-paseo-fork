@@ -19,7 +19,7 @@ until each one's task notification arrives, leaving out tasks Claude flags `ambi
 which bring no follow-up turn. With an option of their provider entry, Codex's counts root-thread
 commands that outlived their turn and wakes the agent with a notice at each end, and a
 custom ACP provider's counts tool calls a turn left running and makes what the agent sends after
-one ends a turn of its own; see the fork's `SEATWORK.md`, S6. Everything that means "done" waits with it: a
+one ends a turn of its own; see the fork's `SEATWORK.md`, `agent.backgroundHold`. Everything that means "done" waits with it: a
 subscriber's finish notice, `finished` attention and idle plugin deliveries. The hold
 ends when the turn that work wakes ends with nothing pending, when the session reports the work
 settled with no turn after it (Claude's `idle` report after the last notification), when the runtime exits, or at a person's Stop, which makes the agent

@@ -378,7 +378,7 @@ describe("Claude runtime exit", () => {
     }
   });
 
-  test("Seatwork fork (S6): a held agent whose runtime exits cleanly while its settlement is owed is released, at rest and not in error", async () => {
+  test("Seatwork fork (agent.backgroundHold): a held agent whose runtime exits cleanly while its settlement is owed is released, at rest and not in error", async () => {
     let capturedOptions: Options | undefined;
     let fed: ReturnType<typeof createFedQuery> | undefined;
     const queryFactory = vi.fn(({ options, prompt }: ClaudeQueryInput) => {

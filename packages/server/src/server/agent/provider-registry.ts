@@ -154,7 +154,10 @@ interface ResolvedProvider {
   enabled: boolean;
   derivedFromProviderId: string | null;
   providerOptions?: ProviderOptions;
-  /** S9: the modes a custom ACP provider declares, `[]` for none; unset when none are declared. */
+  /**
+   * acp.declaredModes: the modes a custom ACP provider declares, `[]` for none; unset when none are
+   * declared.
+   */
   declaredModes?: AgentMode[];
   createBaseClient: (logger: Logger) => AgentClient;
   contract: ProviderContract;
@@ -528,7 +531,7 @@ function wrapClientProvider(
   const archiveNativeSession = inner.archiveNativeSession?.bind(inner);
   const unarchiveNativeSession = inner.unarchiveNativeSession?.bind(inner);
   const configuredModelIds = [...profileModels, ...additionalModels].map((model) => model.id);
-  // S8: an ACP agent's options are checked where the provider's own id is known.
+  // acp.systemPromptMeta: an ACP agent's options are checked where the provider's own id is known.
   const checkedACPOptions = (options: ProviderOptions | undefined) =>
     inner instanceof ACPAgentClient ? checkACPSessionOptions(provider, options) : options;
   // Converted where it is used, so a malformed configured default fails the call that reads it

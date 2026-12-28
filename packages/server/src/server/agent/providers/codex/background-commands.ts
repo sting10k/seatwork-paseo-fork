@@ -1,10 +1,13 @@
-// S6 on Codex: commands that outlive their turn hold the agent, and their end wakes it with a
-// notice of what ended. See SEATWORK.md.
+// agent.backgroundHold on Codex: commands that outlive their turn hold the agent, and their end
+// wakes it with a notice of what ended. See SEATWORK.md.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AgentTimelineItem } from "../../agent-sdk-types.js";
 
-/** S6's key of `CodexProviderOptionsSchema`; a provider that leaves it out holds nothing. */
+/**
+ * agent.backgroundHold's key of `CodexProviderOptionsSchema`; a provider that leaves it out holds
+ * nothing.
+ */
 export const CodexBackgroundCommandsOptionsShape = {
   holdBackgroundCommands: z.boolean().optional(),
 };

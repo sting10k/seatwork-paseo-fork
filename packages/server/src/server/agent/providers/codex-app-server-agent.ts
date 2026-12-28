@@ -6987,8 +6987,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     this.wakeForEndedCommands();
   }
 
-  // S6: commands a turn left running have ended and no turn is open; a turn of the provider's
-  // own tells the agent, shown as a notice, as Claude's own wake-up turn is.
+  // agent.backgroundHold: commands a turn left running have ended and no turn is open; a turn of
+  // the provider's own tells the agent, shown as a notice, as Claude's own wake-up turn is.
   private wakeForEndedCommands(): void {
     const client = this.client;
     if (!client || this.closed || this.activeForegroundTurnId || this.currentTurnId) return;
@@ -7011,18 +7011,19 @@ export class CodexAppServerAgentSession implements AgentSession {
       });
   }
 
-  // S6: the answer to the wake's own turn/start names its turn where it carries the turn's id; a
-  // wake already cut is interrupted when Codex announces it, as Codex refuses an interrupt before.
+  // agent.backgroundHold: the answer to the wake's own turn/start names its turn where it carries
+  // the turn's id; a wake already cut is interrupted when Codex announces it, as Codex refuses an
+  // interrupt before.
   private nameWakeByAnswer(notice: BackgroundCommandsNotice, answer: unknown): void {
     const turnId = codexNotificationTurnId(answer);
     if (this.closed || !turnId) return;
     this.backgroundCommands.wakeAnswered(notice, turnId);
   }
 
-  // S6: a prompt that comes while the session's own wake turn starts or runs cuts that turn, as a
-  // prompt cuts any open turn, and starts once the wake has left the slot: it ended, or the cut's
-  // bound passed, or a Stop came and gave it up. An unexpected app-server exit during the wait
-  // fails this start rather than reconnecting over a stale wake-exit failure.
+  // agent.backgroundHold: a prompt that comes while the session's own wake turn starts or runs cuts
+  // that turn, as a prompt cuts any open turn, and starts once the wake has left the slot: it
+  // ended, or the cut's bound passed, or a Stop came and gave it up. An unexpected app-server exit
+  // during the wait fails this start rather than reconnecting over a stale wake-exit failure.
   private async cutWakeTurn(pendingStart: { cancelRequested: boolean }): Promise<void> {
     const ended = this.backgroundCommands.wakeEnded();
     if (!ended) return;
@@ -7044,7 +7045,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (exitError) throw exitError;
   }
 
-  // S6: releases a prompt waiting for the cut wake turn to leave the slot, returning whether one waited.
+  // agent.backgroundHold: releases a prompt waiting for the cut wake turn to leave the slot,
+  // returning whether one waited.
   private releaseWakeWait(error?: Error): boolean {
     const waiter = this.wakeWaiter;
     if (!waiter) return false;
@@ -7053,10 +7055,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     return true;
   }
 
-  // S6: every cut of the wake, by a prompt's start or a Stop, interrupts it once Codex has announced
-  // it and starts the one bound, an interrupt's time; when it passes with the wake still in the
-  // slot, the wake is given up. A later cut starts no new bound. The timer ends when the wake
-  // leaves the slot.
+  // agent.backgroundHold: every cut of the wake, by a prompt's start or a Stop, interrupts it once
+  // Codex has announced it and starts the one bound, an interrupt's time; when it passes with the
+  // wake still in the slot, the wake is given up. A later cut starts no new bound. The timer ends
+  // when the wake leaves the slot.
   private cutWake(): void {
     const ended = this.backgroundCommands.wakeEnded();
     const cut = this.backgroundCommands.cutWake();
@@ -7066,9 +7068,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     void ended.then(() => clearTimeout(bound));
   }
 
-  // S6: an interrupt may be followed by the start that replaces its turn, and the manager refuses a
-  // start that finds a run: no wake is taken until that start comes, or until the interrupt's bound
-  // passes with none and the owed notice is looked for. A later interrupt counts the bound again.
+  // agent.backgroundHold: an interrupt may be followed by the start that replaces its turn, and the
+  // manager refuses a start that finds a run: no wake is taken until that start comes, or until the
+  // interrupt's bound passes with none and the owed notice is looked for. A later interrupt counts
+  // the bound again.
   private holdWakesForStart(): void {
     if (this.providerOptions.holdBackgroundCommands !== true) return;
     this.releaseWakeHold();
@@ -7078,8 +7081,9 @@ export class CodexAppServerAgentSession implements AgentSession {
     }, WAKE_INTERRUPT_BOUND_MS);
   }
 
-  // S6: the app-server is gone, and the processes it ran with it: nothing it counted is owed, no
-  // wake is held, and a prompt waiting on a cut wake goes on (failed with `exit` when it exited).
+  // agent.backgroundHold: the app-server is gone, and the processes it ran with it: nothing it
+  // counted is owed, no wake is held, and a prompt waiting on a cut wake goes on (failed with
+  // `exit` when it exited).
   private clearBackgroundCommands(exit?: Error): {
     hadWakeWaiter: boolean;
     heldByCommands: boolean;
@@ -7089,23 +7093,26 @@ export class CodexAppServerAgentSession implements AgentSession {
     return { hadWakeWaiter, heldByCommands: this.backgroundCommands.clear() };
   }
 
-  // S6: a start came, or the session closed or lost its app-server: the hold on wakes ends.
+  // agent.backgroundHold: a start came, or the session closed or lost its app-server: the hold on
+  // wakes ends.
   private releaseWakeHold(): void {
     if (this.wakeHold === null) return;
     clearTimeout(this.wakeHold);
     this.wakeHold = null;
   }
 
-  // S6: a wake given up holds the slot no more, and the next owed notice is looked for.
+  // agent.backgroundHold: a wake given up holds the slot no more, and the next owed notice is
+  // looked for.
   private giveUpWake(): void {
     this.backgroundCommands.giveUpWake();
     this.wakeForEndedCommands();
   }
 
-  // S6: what Codex sends under a cut wake turn's id while it is not the session's turn reaches no
-  // run and is never taken as the session's turn; its announcement sends the interrupt, and the
-  // commands' count and the record of the turn's processes still read it. A turn's end by an id
-  // that is not the session's turn ends the wake it was and settles its commands.
+  // agent.backgroundHold: what Codex sends under a cut wake turn's id while it is not the session's
+  // turn reaches no run and is never taken as the session's turn; its announcement sends the
+  // interrupt, and the commands' count and the record of the turn's processes still read it. A
+  // turn's end by an id that is not the session's turn ends the wake it was and settles its
+  // commands.
   private dropsCutWakeNotification(method: string, params: unknown): boolean {
     if (!this.backgroundCommands.knowsWakeTurns()) return false;
     const turnId = codexNotificationTurnId(params);
@@ -7125,15 +7132,17 @@ export class CodexAppServerAgentSession implements AgentSession {
     return cut;
   }
 
-  // S6: a Stop of a wake turn Codex has not started cuts it: its run ends now, the turn once announced.
+  // agent.backgroundHold: a Stop of a wake turn Codex has not started cuts it: its run ends now,
+  // the turn once announced.
   private cutUnstartedWake(): void {
     if (!this.backgroundCommands.isWakeUnstarted(this.currentTurnId)) return;
     this.cutWake();
     this.emitEvent({ type: "turn_canceled", provider: CODEX_PROVIDER, reason: "interrupted" });
   }
 
-  // S6: a cut wake turn is interrupted as a prompt interrupts any turn, and once Codex accepts, the
-  // commands it started are ended as any interrupted turn's; a refused interrupt ends nothing.
+  // agent.backgroundHold: a cut wake turn is interrupted as a prompt interrupts any turn, and once
+  // Codex accepts, the commands it started are ended as any interrupted turn's; a refused interrupt
+  // ends nothing.
   private interruptWake(turnId: string): void {
     const client = this.client;
     const threadId = this.currentThreadId;
@@ -7982,7 +7991,8 @@ export class CodexAppServerAgentSession implements AgentSession {
   private finishInterruptedTurn(): void {
     const turnId = this.activeForegroundTurnId ?? undefined;
     const resolveSettlement = this.resolveForegroundSettlement;
-    // S6: a cut wake's run ended at its cut; its end, read before the turn is cleared, reaches none.
+    // agent.backgroundHold: a cut wake's run ended at its cut; its end, read before the turn is
+    // cleared, reaches none.
     const cutWake = this.backgroundCommands.isCutWakeTurn(this.currentTurnId);
     this.settleStreamRetry({ status: "canceled" });
     this.dismissInterruptedAsyncQuestions();

@@ -9,7 +9,7 @@ import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 
 const STUB = fileURLToPath(new URL("./test-utils/fake-acp-session-agent.mjs", import.meta.url));
 
-test("S6 on ACP: a hung turn retired after its cancel leaves no earlier turn's call counted against the dead process", async () => {
+test("agent.backgroundHold on ACP: a hung turn retired after its cancel leaves no earlier turn's call counted against the dead process", async () => {
   const dir = await createTempDir("paseo-acp-held-retire-", { cleanup: "manual" });
   const log = path.join(dir, "requests.jsonl");
   const scenario = {

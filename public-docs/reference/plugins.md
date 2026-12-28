@@ -1572,7 +1572,7 @@ server.addHook("agent.open.before", async ({ request }, { paseo }) => {
 | `purpose`      | `interactive`, `history`                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `env`          | Launch override map; excludes the daemon's inherited environment. Replace the map to add, replace, or remove overrides.                                                                                                                                                                                                                                                                                                                               |
 | `wrap`         | Optional [launch wrap](#launch-wraps) to start the harness behind. See [Run the harness behind a launch wrap](#run-the-harness-behind-a-launch-wrap).                                                                                                                                                                                                                                                                                                 |
-| `persistEnv`   | Fork only (SEATWORK.md S5). Keys of `env` Paseo keeps with the agent and gives back to every later opening. List no secret; add secrets on each opening instead.                                                                                                                                                                                                                                                                                      |
+| `persistEnv`   | Fork only (SEATWORK.md `agent.hooks`). Keys of `env` Paseo keeps with the agent and gives back to every later opening. List no secret; add secrets on each opening instead.                                                                                                                                                                                                                                                                           |
 
 #### Run the harness behind a launch wrap
 
@@ -1720,8 +1720,8 @@ declare function defineAgentTool<Input extends z.ZodType>(tool: {
   name: string;
   title?: string;
   description: string;
-  alwaysLoad?: boolean; // fork only (SEATWORK.md S7)
-  preapproved?: boolean; // fork only (SEATWORK.md S7)
+  alwaysLoad?: boolean; // fork only (SEATWORK.md tools.eager)
+  preapproved?: boolean; // fork only (SEATWORK.md tools.eager)
   input: Input;
   execute(
     input: z.output<Input>,
@@ -1753,7 +1753,7 @@ from the 30 second hook timeout. Closing or reopening an agent session drops its
 Return model-visible text in `text`. `structuredContent` must be JSON-serializable; when `text` is
 omitted, Paseo formats that value as text for the model. Set `isError: true` to report a tool error.
 
-Fork only (SEATWORK.md S7): `alwaysLoad: true` lists the tool on Paseo's MCP server with
+Fork only (SEATWORK.md `tools.eager`): `alwaysLoad: true` lists the tool on Paseo's MCP server with
 `_meta["anthropic/alwaysLoad"]`, so Claude Code loads it up front instead of deferring it behind its
 tool search. Codex chooses this per server only: when a session opens with a marked tool, Paseo has
 Codex list every tool of its MCP server directly instead of in code mode's deferred tools, Paseo's
@@ -1762,7 +1762,7 @@ Paseo's MCP server as Paseo builds it: the server a Claude agent runs in its own
 Paseo's MCP endpoint, which Codex and the ACP agents reach. The tools OMP and OpenCode's bridge
 serve in their own process carry no mark.
 
-Fork only (SEATWORK.md S7): `preapproved: true` lets a Codex agent call the tool without an approval
+Fork only (SEATWORK.md `tools.eager`): `preapproved: true` lets a Codex agent call the tool without an approval
 prompt: Paseo sets that tool's `approval_mode` to `approve` on its MCP server. Only the marked tool
 is approved, never the whole server. The grant is taken when a session opens. Other providers ignore
 it.

@@ -5229,7 +5229,9 @@ export class DaemonClientCore {
     return this.sendAgentMessage(agentId, text, options);
   }
 
-  /** S9: one listing of an ACP program: started once, one session opened and closed. */
+  /**
+   * acp.declaredModes: one listing of an ACP program: started once, one session opened and closed.
+   */
   probeAcpProgram(
     input: Omit<ProviderAcpProbeRequestMessage, "type" | "requestId">,
     requestId?: string,

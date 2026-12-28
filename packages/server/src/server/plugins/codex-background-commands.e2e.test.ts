@@ -552,7 +552,7 @@ function heldWake() {
   return { holdWake, release };
 }
 
-test("S6 on Codex: a command its turn left running holds a Codex agent; its end wakes one turn that reads a notice, not a person's message, and one finish follows", async () => {
+test("agent.backgroundHold on Codex: a command its turn left running holds a Codex agent; its end wakes one turn that reads a notice, not a person's message, and one finish follows", async () => {
   const room = await startRoom("codex-commands-wake-");
   const { agentId, codex } = await createAgent(room, ONE);
   expect(room.lifecycle(agentId)).toBe("running");
@@ -584,7 +584,7 @@ test("S6 on Codex: a command its turn left running holds a Codex agent; its end 
   expect(configs.filter((params) => params.includes("holdBackgroundCommands"))).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: a command that ends while a turn is open is told at that turn's end, in a turn of its own, and one finish follows it", async () => {
+test("agent.backgroundHold on Codex: a command that ends while a turn is open is told at that turn's end, in a turn of its own, and one finish follows it", async () => {
   const room = await startRoom("codex-commands-open-turn-");
   const { agentId, codex } = await createAgent(room, ONE);
   await room.client.sendMessage(agentId, SLOW);
@@ -613,7 +613,7 @@ test("S6 on Codex: a command that ends while a turn is open is told at that turn
   expect(await hooks(room.log, agentId, "agent.turn.after")).toHaveLength(3);
 }, 60_000);
 
-test("S6 on Codex: a command that fails still ends the hold; the notice gives its exit code and only the tail of its output", async () => {
+test("agent.backgroundHold on Codex: a command that fails still ends the hold; the notice gives its exit code and only the tail of its output", async () => {
   const room = await startRoom("codex-commands-failed-");
   const { agentId, codex } = await createAgent(room, ONE);
   const { tailChars } = BACKGROUND_COMMANDS_NOTICE_LIMITS;
@@ -629,7 +629,7 @@ test("S6 on Codex: a command that fails still ends the hold; the notice gives it
   expect(wakeInput).not.toContain(output.slice(-tailChars - 1));
 }, 60_000);
 
-test("S6 on Codex: a command that ends while another still runs wakes the agent with its own notice; the agent stays held, and the other's end wakes it again before the one finish", async () => {
+test("agent.backgroundHold on Codex: a command that ends while another still runs wakes the agent with its own notice; the agent stays held, and the other's end wakes it again before the one finish", async () => {
   const room = await startRoom("codex-commands-each-end-");
   const { agentId, codex } = await createAgent(room, TWO);
   const [build, server] = codex.commands;
@@ -652,7 +652,7 @@ test("S6 on Codex: a command that ends while another still runs wakes the agent 
   expect(later[2]).not.toContain(build!.command);
 }, 60_000);
 
-test("S6 on Codex: two commands that end while a turn is open are told in one notice, in one wake turn after that turn's end", async () => {
+test("agent.backgroundHold on Codex: two commands that end while a turn is open are told in one notice, in one wake turn after that turn's end", async () => {
   const room = await startRoom("codex-commands-two-");
   const { agentId, codex } = await createAgent(room, TWO);
   const [build, tests] = codex.commands;
@@ -683,7 +683,7 @@ test("S6 on Codex: two commands that end while a turn is open are told in one no
   expect(await hooks(room.log, agentId, "agent.turn.after")).toHaveLength(3);
 }, 60_000);
 
-test("S6 on Codex: a person's Stop releases a held Codex agent at once and ends nothing; the command's end still wakes one turn, reported as a finish of its own", async () => {
+test("agent.backgroundHold on Codex: a person's Stop releases a held Codex agent at once and ends nothing; the command's end still wakes one turn, reported as a finish of its own", async () => {
   const room = await startRoom("codex-commands-stop-");
   const { agentId, codex } = await createAgent(room, ONE);
 
@@ -701,7 +701,7 @@ test("S6 on Codex: a person's Stop releases a held Codex agent at once and ends 
   expect(codex.turnStarts()).toHaveLength(2);
 }, 60_000);
 
-test("S6 on Codex: a person's Stop of the turn that started a command ends that command with its turn: the agent is not held, and the command's end wakes nothing", async () => {
+test("agent.backgroundHold on Codex: a person's Stop of the turn that started a command ends that command with its turn: the agent is not held, and the command's end wakes nothing", async () => {
   const room = await startRoom("codex-commands-stop-turn-");
   const agent = await room.client.createAgent({
     config: { provider: "codex", cwd: room.workspace, providerOptions: HELD },
@@ -732,7 +732,7 @@ test("S6 on Codex: a person's Stop of the turn that started a command ends that 
   expect(await hooks(room.log, agent.id, "agent.turn.before")).toHaveLength(2);
 }, 60_000);
 
-test("S6 on Codex: a person's Stop of the turn that started a command Codex gave no process id leaves that command counted, since nothing can end it, and its end wakes the agent", async () => {
+test("agent.backgroundHold on Codex: a person's Stop of the turn that started a command Codex gave no process id leaves that command counted, since nothing can end it, and its end wakes the agent", async () => {
   const room = await startRoom("codex-commands-stop-turn-no-id-");
   const agent = await room.client.createAgent({
     config: { provider: "codex", cwd: room.workspace, providerOptions: HELD },
@@ -764,7 +764,7 @@ test("S6 on Codex: a person's Stop of the turn that started a command Codex gave
   expect(await noticesAsPrompts(room, agent.id)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: the app-server's exit while its agent is held releases it in error", async () => {
+test("agent.backgroundHold on Codex: the app-server's exit while its agent is held releases it in error", async () => {
   const room = await startRoom("codex-commands-exit-");
   const { agentId, codex } = await createAgent(room, ONE);
 
@@ -774,7 +774,7 @@ test("S6 on Codex: the app-server's exit while its agent is held releases it in 
   expect(room.lifecycle(agentId)).toBe("error");
 }, 60_000);
 
-test("S6 on Codex: a prompt sent while the wake turn starts waits for it to be cut, so Codex never gets a second turn start over an open turn", async () => {
+test("agent.backgroundHold on Codex: a prompt sent while the wake turn starts waits for it to be cut, so Codex never gets a second turn start over an open turn", async () => {
   let releaseWake!: () => void;
   const holdWake = new Promise<void>((resolve) => {
     releaseWake = resolve;
@@ -800,7 +800,7 @@ test("S6 on Codex: a prompt sent while the wake turn starts waits for it to be c
   expect(codex.turnStarts()[2]).toBe(QUIET);
 }, 60_000);
 
-test("S6 on Codex: a command that starts and ends within its turn owes the agent nothing: it is finished at that turn's end, and no wake turn starts", async () => {
+test("agent.backgroundHold on Codex: a command that starts and ends within its turn owes the agent nothing: it is finished at that turn's end, and no wake turn starts", async () => {
   const room = await startRoom("codex-commands-within-turn-");
   const { agentId, codex } = await createAgent(room, CHECK);
   const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -811,7 +811,7 @@ test("S6 on Codex: a command that starts and ends within its turn owes the agent
   expect(codex.turnStarts()).toEqual([CHECK, QUIET]);
 }, 60_000);
 
-test("S6 on Codex: a command that ends while the wake turn is starting is told in a wake of its own after that turn, never in a second start beside it", async () => {
+test("agent.backgroundHold on Codex: a command that ends while the wake turn is starting is told in a wake of its own after that turn, never in a second start beside it", async () => {
   let releaseWake!: () => void;
   const holdWake = new Promise<void>((resolve) => {
     releaseWake = resolve;
@@ -840,7 +840,7 @@ test("S6 on Codex: a command that ends while the wake turn is starting is told i
   expect(finish!.outcome).toEqual({ kind: "idle" });
 }, 60_000);
 
-test("S6 on Codex: a wake turn Codex refuses to start ends the agent's run in error; the agent is not left running", async () => {
+test("agent.backgroundHold on Codex: a wake turn Codex refuses to start ends the agent's run in error; the agent is not left running", async () => {
   const room = await startRoom("codex-commands-wake-refused-", { refuseWake: true });
   const { agentId, codex } = await createAgent(room, ONE);
 
@@ -850,7 +850,7 @@ test("S6 on Codex: a wake turn Codex refuses to start ends the agent's run in er
   expect(room.lifecycle(agentId)).not.toBe("running");
 }, 60_000);
 
-test("S6 on Codex: without the option, a Codex agent is finished at its turn's end while its command runs, and the command's end wakes nothing", async () => {
+test("agent.backgroundHold on Codex: without the option, a Codex agent is finished at its turn's end while its command runs, and the command's end wakes nothing", async () => {
   const room = await startRoom("codex-commands-off-");
   const { agentId, codex } = await createAgent(room, ONE, null);
   const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -862,7 +862,7 @@ test("S6 on Codex: without the option, a Codex agent is finished at its turn's e
   expect(codex.turnStarts()).toEqual([ONE, QUIET]);
 }, 60_000);
 
-test("S6 on Codex: a prompt the manager admits as the wake turn is announced cuts that turn before its own start, so one turn is open at a time on the wire", async () => {
+test("agent.backgroundHold on Codex: a prompt the manager admits as the wake turn is announced cuts that turn before its own start, so one turn is open at a time on the wire", async () => {
   const room = await startRoom("codex-commands-beside-wake-");
   const { agentId, codex } = await createAgent(room, ONE);
   const interrupts = timeInterrupts(room.provider.sessions.at(-1)!);
@@ -881,7 +881,7 @@ test("S6 on Codex: a prompt the manager admits as the wake turn is announced cut
   expect(interrupts.every((ms) => ms !== null && ms < 2_000)).toBe(true);
 }, 60_000);
 
-test("S6 on Codex: a prompt admitted as the wake turn is announced, before Codex names it, waits for the name, cuts it and then starts", async () => {
+test("agent.backgroundHold on Codex: a prompt admitted as the wake turn is announced, before Codex names it, waits for the name, cuts it and then starts", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-beside-unnamed-wake-", { holdWake });
   const { agentId, codex } = await createAgent(room, ONE);
@@ -910,7 +910,7 @@ test("S6 on Codex: a prompt admitted as the wake turn is announced, before Codex
   expect(interrupts.every((ms) => ms !== null && ms < 2_000)).toBe(true);
 }, 60_000);
 
-test("S6 on Codex: a prompt that waits on a wake turn Codex refuses to start goes once, when the refusal comes", async () => {
+test("agent.backgroundHold on Codex: a prompt that waits on a wake turn Codex refuses to start goes once, when the refusal comes", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-beside-refused-wake-", {
     holdWake,
@@ -942,7 +942,7 @@ test("S6 on Codex: a prompt that waits on a wake turn Codex refuses to start goe
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: the app-server's exit while a prompt waits on the unnamed wake turn fails that prompt's start, and nothing is left waiting", async () => {
+test("agent.backgroundHold on Codex: the app-server's exit while a prompt waits on the unnamed wake turn fails that prompt's start, and nothing is left waiting", async () => {
   const { holdWake } = heldWake();
   const room = await startRoom("codex-commands-beside-wake-exit-", { holdWake });
   const { agentId, codex } = await createAgent(room, ONE);
@@ -982,7 +982,7 @@ test("S6 on Codex: the app-server's exit while a prompt waits on the unnamed wak
   expect(interrupts.every((ms) => ms !== null && ms < 2_000)).toBe(true);
 }, 60_000);
 
-test("S6 on Codex: the app-server's exit while a replacement prompt waits on a tracked unnamed wake turn with another command running fails the start once, clears held work, and lets a later prompt recover", async () => {
+test("agent.backgroundHold on Codex: the app-server's exit while a replacement prompt waits on a tracked unnamed wake turn with another command running fails the start once, clears held work, and lets a later prompt recover", async () => {
   const { holdWake } = heldWake();
   const room = await startRoom("codex-commands-tracked-wake-exit-", { holdWake });
   const { agentId, codex } = await createAgent(room, TWO);
@@ -1026,7 +1026,7 @@ test("S6 on Codex: the app-server's exit while a replacement prompt waits on a t
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on Codex: the app-server's exit after a person's Stop cut an unnamed wake turn leaves the stopped agent idle with no second finish", async () => {
+test("agent.backgroundHold on Codex: the app-server's exit after a person's Stop cut an unnamed wake turn leaves the stopped agent idle with no second finish", async () => {
   const { holdWake } = heldWake();
   const room = await startRoom("codex-commands-stop-then-exit-", { holdWake });
   const { agentId, codex } = await createAgent(room, ONE);
@@ -1047,7 +1047,7 @@ test("S6 on Codex: the app-server's exit after a person's Stop cut an unnamed wa
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on Codex: a person's Stop while a prompt waits on the unnamed wake turn stops it at once, and the prompt never starts", async () => {
+test("agent.backgroundHold on Codex: a person's Stop while a prompt waits on the unnamed wake turn stops it at once, and the prompt never starts", async () => {
   const { holdWake } = heldWake();
   const room = await startRoom("codex-commands-beside-wake-stop-", { holdWake });
   const { agentId, codex } = await createAgent(room, ONE);
@@ -1065,7 +1065,7 @@ test("S6 on Codex: a person's Stop while a prompt waits on the unnamed wake turn
   expect(codex.turnStarts()).toHaveLength(2);
 }, 60_000);
 
-test("S6 on Codex: a person's Stop while Codex has not named the wake turn ends its run at once; the turn is interrupted once named and reaches no one", async () => {
+test("agent.backgroundHold on Codex: a person's Stop while Codex has not named the wake turn ends its run at once; the turn is interrupted once named and reaches no one", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-stop-unnamed-wake-", { holdWake });
   const { agentId, codex } = await createAgent(room, ONE);
@@ -1089,7 +1089,7 @@ test("S6 on Codex: a person's Stop while Codex has not named the wake turn ends 
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on Codex: a notice lists no more than its bound of commands and says how many it leaves out", async () => {
+test("agent.backgroundHold on Codex: a notice lists no more than its bound of commands and says how many it leaves out", async () => {
   const room = await startRoom("codex-commands-many-");
   const { agentId, codex } = await createAgent(room, MANY);
   const { commands: bound } = BACKGROUND_COMMANDS_NOTICE_LIMITS;
@@ -1127,7 +1127,7 @@ async function turnEndsOf(room: Room, agentId: string, text: string) {
   );
 }
 
-test("S6 on Codex: an agent's steer to a held Codex agent starts its turn at once, and the hold goes on past it: one finish comes once the command ends", async () => {
+test("agent.backgroundHold on Codex: an agent's steer to a held Codex agent starts its turn at once, and the hold goes on past it: one finish comes once the command ends", async () => {
   const room = await startRoom("codex-commands-steer-");
   const { agentId, codex } = await createAgent(room, ONE);
   const senderId = await createSender(room);
@@ -1153,7 +1153,7 @@ test("S6 on Codex: an agent's steer to a held Codex agent starts its turn at onc
   expect(startsOverOpenTurns(codex.wire)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: an agent's queued message to a held Codex agent waits for the whole hold and starts its turn once the agent is at rest", async () => {
+test("agent.backgroundHold on Codex: an agent's queued message to a held Codex agent waits for the whole hold and starts its turn once the agent is at rest", async () => {
   const room = await startRoom("codex-commands-queue-");
   const { agentId, codex } = await createAgent(room, ONE);
   const senderId = await createSender(room);
@@ -1207,7 +1207,7 @@ async function nextTurnPending(room: Room, agentId: string) {
   return (await room.client.fetchAgent(agentId))?.agent.nextTurnPending;
 }
 
-test("S6 on Codex: a message ready when a held turn ends waits for the hold, then runs once, and the agent rests with nothing pending", async () => {
+test("agent.backgroundHold on Codex: a message ready when a held turn ends waits for the hold, then runs once, and the agent rests with nothing pending", async () => {
   const room = await startRoom("codex-commands-ready-queue-");
   const { agentId, codex } = await heldTurnWithQueuedMessage(room);
   expect(await nextTurnPending(room, agentId)).toBeUndefined();
@@ -1223,7 +1223,7 @@ test("S6 on Codex: a message ready when a held turn ends waits for the hold, the
   expect(startsOverOpenTurns(codex.wire)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: a person's Stop of an agent held with a message ready leaves no next turn pending: it rests stopped and the message waits", async () => {
+test("agent.backgroundHold on Codex: a person's Stop of an agent held with a message ready leaves no next turn pending: it rests stopped and the message waits", async () => {
   const room = await startRoom("codex-commands-ready-stop-");
   const { agentId, codex } = await heldTurnWithQueuedMessage(room);
 
@@ -1238,7 +1238,7 @@ test("S6 on Codex: a person's Stop of an agent held with a message ready leaves 
   expect(await nextTurnPending(room, agentId)).toBeUndefined();
 }, 60_000);
 
-test("S6 on Codex: an agent's interrupt sent at the wake turn's announcement, before Codex names it, waits for the name, cuts it and then starts, so one turn is open at a time on the wire", async () => {
+test("agent.backgroundHold on Codex: an agent's interrupt sent at the wake turn's announcement, before Codex names it, waits for the name, cuts it and then starts, so one turn is open at a time on the wire", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-steer-wake-", { holdWake });
   const { agentId, codex } = await createAgent(room, ONE);
@@ -1301,7 +1301,7 @@ async function personSays(room: Room, agentId: string, codex: FakeCodex, text: s
     .toBeGreaterThanOrEqual(1);
 }
 
-test("S6 on Codex: a person's message to an agent whose wake turn Codex never names starts its turn once the cut's bound has passed, and ends; the agent then rests", async () => {
+test("agent.backgroundHold on Codex: a person's message to an agent whose wake turn Codex never names starts its turn once the cut's bound has passed, and ends; the agent then rests", async () => {
   const { room, agentId, codex, session } = await unnamedWake("codex-commands-never-named-", ONE);
 
   await personSays(room, agentId, codex, QUIET);
@@ -1313,7 +1313,7 @@ test("S6 on Codex: a person's message to an agent whose wake turn Codex never na
   expect(codex.wire.filter((entry) => entry.startsWith("interrupt:"))).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: after a person's Stop of an agent whose wake turn Codex never names, one finish, the agent at rest and holding nothing; the next message starts and ends", async () => {
+test("agent.backgroundHold on Codex: after a person's Stop of an agent whose wake turn Codex never names, one finish, the agent at rest and holding nothing; the next message starts and ends", async () => {
   const { room, agentId, codex, session } = await unnamedWake(
     "codex-commands-never-named-stop-",
     ONE,
@@ -1331,7 +1331,7 @@ test("S6 on Codex: after a person's Stop of an agent whose wake turn Codex never
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on Codex: a wake turn a start has waited its bound for is given up: a second message starts with it still unnamed, and the next command's end wakes the agent again", async () => {
+test("agent.backgroundHold on Codex: a wake turn a start has waited its bound for is given up: a second message starts with it still unnamed, and the next command's end wakes the agent again", async () => {
   const { room, agentId, codex } = await unnamedWake("codex-commands-given-up-", TWO);
 
   await personSays(room, agentId, codex, QUIET);
@@ -1349,7 +1349,7 @@ test("S6 on Codex: a wake turn a start has waited its bound for is given up: a s
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: a given-up wake turn that Codex names late is interrupted, and nothing of it reaches a run", async () => {
+test("agent.backgroundHold on Codex: a given-up wake turn that Codex names late is interrupted, and nothing of it reaches a run", async () => {
   const { room, agentId, codex, release } = await unnamedWake("codex-commands-named-late-", ONE);
   await personSays(room, agentId, codex, QUIET);
   await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -1407,7 +1407,7 @@ async function promptRanAsItsOwn(room: Room, agentId: string, codex: FakeCodex) 
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }
 
-test("S6 on Codex: where Codex's answer names the wake turn, a prompt that cuts the wake before its answer puts no interrupt on the wire until Codex announces the wake, one after, and runs as a turn of its own", async () => {
+test("agent.backgroundHold on Codex: where Codex's answer names the wake turn, a prompt that cuts the wake before its answer puts no interrupt on the wire until Codex announces the wake, one after, and runs as a turn of its own", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-cut-before-answer-", {
     holdWake,
@@ -1424,7 +1424,7 @@ test("S6 on Codex: where Codex's answer names the wake turn, a prompt that cuts 
   await promptRanAsItsOwn(room, agentId, codex);
 }, 60_000);
 
-test("S6 on Codex: where Codex's answer names the wake turn, a prompt that cuts the wake between its answer and its announcement puts no interrupt on the wire until the announcement, one after, and runs as a turn of its own", async () => {
+test("agent.backgroundHold on Codex: where Codex's answer names the wake turn, a prompt that cuts the wake between its answer and its announcement puts no interrupt on the wire until the announcement, one after, and runs as a turn of its own", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-cut-before-announcement-", {
     holdWake,
@@ -1442,7 +1442,7 @@ test("S6 on Codex: where Codex's answer names the wake turn, a prompt that cuts 
   await promptRanAsItsOwn(room, agentId, codex);
 }, 60_000);
 
-test("S6 on Codex: a given-up wake turn its answer named, which Codex announces late while a prompt's turn is open, is interrupted on its announcement and reaches no run; the prompt's turn ends as its own", async () => {
+test("agent.backgroundHold on Codex: a given-up wake turn its answer named, which Codex announces late while a prompt's turn is open, is interrupted on its announcement and reaches no run; the prompt's turn ends as its own", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-answer-named-late-", {
     holdWake,
@@ -1479,7 +1479,7 @@ test("S6 on Codex: a given-up wake turn its answer named, which Codex announces 
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on Codex: where Codex's answer names the wake turn, a command's end wakes the agent, and the wake turn runs and ends as its own with nothing interrupted", async () => {
+test("agent.backgroundHold on Codex: where Codex's answer names the wake turn, a command's end wakes the agent, and the wake turn runs and ends as its own with nothing interrupted", async () => {
   const room = await startRoom("codex-commands-answer-plain-wake-", { answersWakeId: true });
   const { agentId, codex } = await createAgent(room, ONE);
 
@@ -1502,7 +1502,7 @@ test("S6 on Codex: where Codex's answer names the wake turn, a command's end wak
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: where Codex's answer names the wake turn, a person's Stop before Codex announces it ends the run at once and interrupts the turn on the wire once Codex announces it; one finish, the agent at rest and holding nothing; the next message starts and ends", async () => {
+test("agent.backgroundHold on Codex: where Codex's answer names the wake turn, a person's Stop before Codex announces it ends the run at once and interrupts the turn on the wire once Codex announces it; one finish, the agent at rest and holding nothing; the next message starts and ends", async () => {
   const { room, agentId, codex, session, release } = await unnamedWake(
     "codex-commands-answer-named-stop-",
     ONE,
@@ -1562,7 +1562,7 @@ async function secondEndWakes(
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }
 
-test("S6 on Codex: after a person's Stop of a wake its answer named, a second command's end that waited behind that wake wakes the agent", async () => {
+test("agent.backgroundHold on Codex: after a person's Stop of a wake its answer named, a second command's end that waited behind that wake wakes the agent", async () => {
   const { room, agentId, codex, session, release } = await stopWithASecondEndBehind(
     "codex-commands-stop-end-behind-named-",
     { answersWakeId: true },
@@ -1573,7 +1573,7 @@ test("S6 on Codex: after a person's Stop of a wake its answer named, a second co
   expect(wake.slice(0, 3)).toEqual(["announced:turn-2", "interrupt:turn-2", "completed:turn-2"]);
 }, 60_000);
 
-test("S6 on Codex: after a person's Stop of a wake Codex never names, a second command's end that waited behind that wake wakes the agent once the cut's bound has passed", async () => {
+test("agent.backgroundHold on Codex: after a person's Stop of a wake Codex never names, a second command's end that waited behind that wake wakes the agent once the cut's bound has passed", async () => {
   const { room, agentId, codex, session } = await stopWithASecondEndBehind(
     "codex-commands-stop-end-behind-unnamed-",
     {},
@@ -1582,7 +1582,7 @@ test("S6 on Codex: after a person's Stop of a wake Codex never names, a second c
   expect(codex.wire.filter((entry) => entry.startsWith("interrupt:"))).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: a wake turn Codex refuses to start leaves the slot, and a command's end that waited behind it wakes the agent", async () => {
+test("agent.backgroundHold on Codex: a wake turn Codex refuses to start leaves the slot, and a command's end that waited behind it wakes the agent", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-refused-end-behind-", {
     holdWake,
@@ -1615,7 +1615,7 @@ async function stoppedWakeStartsCommand(prefix: string, command: { processId?: s
   return { room, agentId, codex, session };
 }
 
-test("S6 on Codex: a command a cut wake turn starts is ended by its process id once Codex accepts the wake's interrupt, as any interrupted turn's are, and holds nothing", async () => {
+test("agent.backgroundHold on Codex: a command a cut wake turn starts is ended by its process id once Codex accepts the wake's interrupt, as any interrupted turn's are, and holds nothing", async () => {
   const { room, agentId, codex, session } = await stoppedWakeStartsCommand(
     "codex-commands-cut-wake-command-",
     { processId: "4460" },
@@ -1640,7 +1640,7 @@ test("S6 on Codex: a command a cut wake turn starts is ended by its process id o
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on Codex: a command a cut wake turn starts with no process id stays counted after the wake's interrupt, and its end wakes the agent", async () => {
+test("agent.backgroundHold on Codex: a command a cut wake turn starts with no process id stays counted after the wake's interrupt, and its end wakes the agent", async () => {
   const { room, agentId, codex, session } = await stoppedWakeStartsCommand(
     "codex-commands-cut-wake-command-unnamed-",
     {},
@@ -1659,7 +1659,7 @@ test("S6 on Codex: a command a cut wake turn starts with no process id stays cou
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: after a person's Stop of a wake its answer named, a command still running stays counted, and its end wakes the agent", async () => {
+test("agent.backgroundHold on Codex: after a person's Stop of a wake its answer named, a command still running stays counted, and its end wakes the agent", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-stop-named-wake-other-runs-", {
     holdWake,
@@ -1707,7 +1707,7 @@ async function promptCutsHeldWake(prefix: string, prompt: string, script: Script
   return { room, agentId, codex, session: room.provider.sessions.at(-1)! };
 }
 
-test("S6 on Codex: a prompt that cuts a wake whose notice Codex never recorded runs as its own turn; then one wake tells the same ends, and one finish follows", async () => {
+test("agent.backgroundHold on Codex: a prompt that cuts a wake whose notice Codex never recorded runs as its own turn; then one wake tells the same ends, and one finish follows", async () => {
   const { room, agentId, codex, session } = await promptCutsHeldWake(
     "codex-commands-notice-lost-",
     QUIET,
@@ -1731,7 +1731,7 @@ test("S6 on Codex: a prompt that cuts a wake whose notice Codex never recorded r
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: a prompt that cuts a wake whose notice Codex recorded after the interrupt was written does not tell its ends again", async () => {
+test("agent.backgroundHold on Codex: a prompt that cuts a wake whose notice Codex recorded after the interrupt was written does not tell its ends again", async () => {
   const { room, agentId, codex, session } = await promptCutsHeldWake(
     "codex-commands-notice-after-interrupt-",
     QUIET,
@@ -1749,7 +1749,7 @@ test("S6 on Codex: a prompt that cuts a wake whose notice Codex recorded after t
   expect(session.hasPendingBackgroundWork()).toBe(false);
 }, 60_000);
 
-test("S6 on Codex: a prompt that cuts a wake whose notice Codex recorded before the interrupt was written does not tell its ends again", async () => {
+test("agent.backgroundHold on Codex: a prompt that cuts a wake whose notice Codex recorded before the interrupt was written does not tell its ends again", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-notice-before-interrupt-", {
     holdWake,
@@ -1778,7 +1778,7 @@ test("S6 on Codex: a prompt that cuts a wake whose notice Codex recorded before 
   expect(session.hasPendingBackgroundWork()).toBe(false);
 }, 60_000);
 
-test("S6 on Codex: a person's Stop of a wake whose notice Codex never recorded leaves its ends owed; a wake of its own tells them, a finish of its own", async () => {
+test("agent.backgroundHold on Codex: a person's Stop of a wake whose notice Codex never recorded leaves its ends owed; a wake of its own tells them, a finish of its own", async () => {
   const { room, agentId, codex, session, release } = await unnamedWake(
     "codex-commands-notice-lost-stop-",
     ONE,
@@ -1800,7 +1800,7 @@ test("S6 on Codex: a person's Stop of a wake whose notice Codex never recorded l
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: a wake that Codex completes with no record of its notice is not told again", async () => {
+test("agent.backgroundHold on Codex: a wake that Codex completes with no record of its notice is not told again", async () => {
   const room = await startRoom("codex-commands-notice-never-recorded-", {
     answersWakeId: true,
     wakeNoticeItem: "never",
@@ -1820,7 +1820,7 @@ test("S6 on Codex: a wake that Codex completes with no record of its notice is n
   expect(session.hasPendingBackgroundWork()).toBe(false);
 }, 60_000);
 
-test("S6 on Codex: ends given back by a wake whose notice Codex never recorded go first in the next notice, with an end that came while that wake waited", async () => {
+test("agent.backgroundHold on Codex: ends given back by a wake whose notice Codex never recorded go first in the next notice, with an end that came while that wake waited", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-notice-lost-order-", {
     holdWake,
@@ -1850,7 +1850,7 @@ test("S6 on Codex: ends given back by a wake whose notice Codex never recorded g
   ]);
 }, 60_000);
 
-test("S6 on Codex: a given-up wake whose notice Codex never recorded, announced and interrupted late while a prompt's turn is open, gives its ends back, told after that turn", async () => {
+test("agent.backgroundHold on Codex: a given-up wake whose notice Codex never recorded, announced and interrupted late while a prompt's turn is open, gives its ends back, told after that turn", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-notice-lost-given-up-", {
     holdWake,
@@ -1927,7 +1927,7 @@ async function oneIdleFinish(room: Room, agentId: string, session: CodexAppServe
   expect(await noticesAsPrompts(room, agentId)).toEqual([]);
 }
 
-test("S6 on Codex: a prompt that replaces an announced wake whose notice Codex never recorded is not refused: it runs as its own turn, then one wake tells the given-back ends", async () => {
+test("agent.backgroundHold on Codex: a prompt that replaces an announced wake whose notice Codex never recorded is not refused: it runs as its own turn, then one wake tells the given-back ends", async () => {
   const { room, agentId, codex, session } = await announcedWake(
     "codex-commands-replace-announced-lost-",
     ONE,
@@ -1944,7 +1944,7 @@ test("S6 on Codex: a prompt that replaces an announced wake whose notice Codex n
   await oneIdleFinish(room, agentId, session);
 }, 60_000);
 
-test("S6 on Codex: a prompt that replaces an announced wake while a second command's end waits is not refused: it runs, then one wake tells that end", async () => {
+test("agent.backgroundHold on Codex: a prompt that replaces an announced wake while a second command's end waits is not refused: it runs, then one wake tells that end", async () => {
   const { room, agentId, codex, session } = await announcedWake(
     "codex-commands-replace-announced-second-",
     TWO,
@@ -1966,7 +1966,7 @@ test("S6 on Codex: a prompt that replaces an announced wake while a second comma
   await oneIdleFinish(room, agentId, session);
 }, 60_000);
 
-test("S6 on Codex: a person's Stop of an announced wake whose notice Codex never recorded finishes it stopped at once; the given-back ends wake the agent once the interrupt's bound has passed", async () => {
+test("agent.backgroundHold on Codex: a person's Stop of an announced wake whose notice Codex never recorded finishes it stopped at once; the given-back ends wake the agent once the interrupt's bound has passed", async () => {
   const { room, agentId, codex, session } = await announcedWake(
     "codex-commands-stop-announced-lost-",
     ONE,
@@ -1990,7 +1990,7 @@ test("S6 on Codex: a person's Stop of an announced wake whose notice Codex never
   expect(session.hasPendingBackgroundWork()).toBe(false);
 }, 60_000);
 
-test("S6 on Codex: a prompt that replaces a person's turn while a command's end waits for that turn is not refused: it runs, then one wake tells the end", async () => {
+test("agent.backgroundHold on Codex: a prompt that replaces a person's turn while a command's end waits for that turn is not refused: it runs, then one wake tells the end", async () => {
   const room = await startRoom("codex-commands-replace-foreground-", { answersWakeId: true });
   const { agentId, codex } = await createAgent(room, ONE);
   const session = room.provider.sessions.at(-1)!;
@@ -2010,7 +2010,7 @@ test("S6 on Codex: a prompt that replaces a person's turn while a command's end 
   await oneIdleFinish(room, agentId, session);
 }, 60_000);
 
-test("S6 on Codex: a prompt that comes after a Stop, inside the interrupt's bound, ends the wait: the given-back ends wake the agent at that prompt's end, not when the bound passes", async () => {
+test("agent.backgroundHold on Codex: a prompt that comes after a Stop, inside the interrupt's bound, ends the wait: the given-back ends wake the agent at that prompt's end, not when the bound passes", async () => {
   const { room, agentId, codex, session } = await announcedWake(
     "codex-commands-stop-then-prompt-",
     ONE,
@@ -2065,7 +2065,7 @@ function sessionTimers() {
 }
 
 test.each(["close", "exit"] as const)(
-  "S6 on Codex: the session's %s while a Stop's interrupt waits for a start leaves no timer of the session's set",
+  "agent.backgroundHold on Codex: the session's %s while a Stop's interrupt waits for a start leaves no timer of the session's set",
   async (end) => {
     const { room, agentId, codex, session } = await announcedWake(
       `codex-commands-stop-then-${end}-`,
@@ -2087,7 +2087,7 @@ test.each(["close", "exit"] as const)(
   60_000,
 );
 
-test("S6 on Codex: without the option, a person's Stop of a turn leaves no timer of the session's set, and no wake follows", async () => {
+test("agent.backgroundHold on Codex: without the option, a person's Stop of a turn leaves no timer of the session's set, and no wake follows", async () => {
   const room = await startRoom("codex-commands-stop-without-option-", { answersWakeId: true });
   const { agentId, codex } = await createAgent(room, QUIET, null);
   const slow = promptOutcome(room, agentId, SLOW);
@@ -2120,7 +2120,7 @@ async function settledWakes(codex: FakeCodex, waitMs = 500): Promise<string[]> {
   return wakesOf(codex);
 }
 
-test("S6 on Codex: a command whose call yielded and that ends in its turn's last model step, before the turn's end, is owed as one still running then: its end wakes one turn, and one finish follows it", async () => {
+test("agent.backgroundHold on Codex: a command whose call yielded and that ends in its turn's last model step, before the turn's end, is owed as one still running then: its end wakes one turn, and one finish follows it", async () => {
   const room = await startRoom("codex-commands-final-step-");
   const { agentId, codex, turnId } = await agentAtWork(room);
   const build = codex.startsCommandIn(turnId, "build", "4501");
@@ -2151,7 +2151,7 @@ test("S6 on Codex: a command whose call yielded and that ends in its turn's last
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on Codex: a command whose call yielded and that ends with two model steps after it in its turn was read by its model: it owes nothing, and no wake turn starts", async () => {
+test("agent.backgroundHold on Codex: a command whose call yielded and that ends with two model steps after it in its turn was read by its model: it owes nothing, and no wake turn starts", async () => {
   const room = await startRoom("codex-commands-read-in-turn-");
   const { agentId, codex, turnId } = await agentAtWork(room);
   const build = codex.startsCommandIn(turnId, "build", "4501");
@@ -2169,7 +2169,7 @@ test("S6 on Codex: a command whose call yielded and that ends with two model ste
   expect(await hooks(room.log, agentId, "agent.finish.after")).toHaveLength(1);
 }, 60_000);
 
-test("S6 on Codex: a command that ends before its turn's end, after its model wrote while it ran, is owed as one still running then: its end wakes one turn", async () => {
+test("agent.backgroundHold on Codex: a command that ends before its turn's end, after its model wrote while it ran, is owed as one still running then: its end wakes one turn", async () => {
   const room = await startRoom("codex-commands-wrote-while-running-");
   const { agentId, codex, turnId } = await agentAtWork(room);
   const build = codex.startsCommandIn(turnId, "build", "4501");
@@ -2184,7 +2184,7 @@ test("S6 on Codex: a command that ends before its turn's end, after its model wr
   expect(await hooks(room.log, agentId, "agent.turn.after")).toHaveLength(2);
 }, 60_000);
 
-test("S6 on Codex: a command its model wrote to after it ended in its turn, by its item id or by its process id, owes nothing, and no wake turn starts", async () => {
+test("agent.backgroundHold on Codex: a command its model wrote to after it ended in its turn, by its item id or by its process id, owes nothing, and no wake turn starts", async () => {
   const room = await startRoom("codex-commands-polled-in-turn-");
   const { agentId, codex, turnId } = await agentAtWork(room);
   const build = codex.startsCommandIn(turnId, "build", "4501");
@@ -2214,7 +2214,7 @@ test("S6 on Codex: a command its model wrote to after it ended in its turn, by i
   expect(await settledWakes(codex)).toEqual([]);
 }, 60_000);
 
-test("S6 on Codex: a command an earlier turn left running that ends in a later turn is owed at that turn's end, however many model steps follow it there", async () => {
+test("agent.backgroundHold on Codex: a command an earlier turn left running that ends in a later turn is owed at that turn's end, however many model steps follow it there", async () => {
   const room = await startRoom("codex-commands-outlived-read-later-");
   const { agentId, codex } = await createAgent(room, ONE);
   await room.client.sendMessage(agentId, SLOW);
@@ -2234,7 +2234,7 @@ test("S6 on Codex: a command an earlier turn left running that ends in a later t
   expect(wakes[0]).toContain(codex.commands[0]!.command);
 }, 60_000);
 
-test("S6 on Codex: of two commands whose calls yielded and that ended before a person's Stop interrupted their turn, the one Codex gave a process id owes nothing, and the other's end wakes the agent once the interrupt's bound has passed", async () => {
+test("agent.backgroundHold on Codex: of two commands whose calls yielded and that ended before a person's Stop interrupted their turn, the one Codex gave a process id owes nothing, and the other's end wakes the agent once the interrupt's bound has passed", async () => {
   const room = await startRoom("codex-commands-stop-after-step-");
   const { agentId, codex, turnId } = await agentAtWork(room);
   const build = codex.startsCommandIn(turnId, "build", "4501");
@@ -2254,7 +2254,7 @@ test("S6 on Codex: of two commands whose calls yielded and that ended before a p
   expect(wakes[0]).not.toContain(build.command);
 }, 60_000);
 
-test("S6 on Codex: a given-up wake whose command yielded and ended before Codex ended the wake on its own, refusing its interrupt, is owed that command once the prompt's turn ends; a late step of the wake marks none of that turn's commands", async () => {
+test("agent.backgroundHold on Codex: a given-up wake whose command yielded and ended before Codex ended the wake on its own, refusing its interrupt, is owed that command once the prompt's turn ends; a late step of the wake marks none of that turn's commands", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-cut-wake-step-ends-", {
     holdWake,
@@ -2282,7 +2282,7 @@ test("S6 on Codex: a given-up wake whose command yielded and ended before Codex 
   await expect.poll(() => room.lifecycle(agentId), { timeout: 10_000 }).toBe("idle");
 }, 60_000);
 
-test("S6 on Codex: a given-up wake whose command yielded and ended before Codex accepted the wake's interrupt owes that command to no one, as any interrupted turn's", async () => {
+test("agent.backgroundHold on Codex: a given-up wake whose command yielded and ended before Codex accepted the wake's interrupt owes that command to no one, as any interrupted turn's", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-cut-wake-step-interrupted-", {
     holdWake,
@@ -2306,7 +2306,7 @@ test("S6 on Codex: a given-up wake whose command yielded and ended before Codex 
   expect(await settledWakes(codex, 2_500)).toHaveLength(1);
 }, 60_000);
 
-test("S6 on Codex: a given-up wake's late model step reads none of the ends of the turn that cut it: a command of that turn that yielded and ended, with one step of its own after, is owed at that turn's end", async () => {
+test("agent.backgroundHold on Codex: a given-up wake's late model step reads none of the ends of the turn that cut it: a command of that turn that yielded and ended, with one step of its own after, is owed at that turn's end", async () => {
   const { holdWake, release } = heldWake();
   const room = await startRoom("codex-commands-cut-wake-late-step-", {
     holdWake,

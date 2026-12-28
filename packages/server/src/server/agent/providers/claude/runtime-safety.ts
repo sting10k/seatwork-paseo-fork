@@ -27,7 +27,10 @@ export class ClaudeRuntimeSafety {
   private sessionCronsUnknown = false;
   // One-shot wakeups (ScheduleWakeup) start a turn by themselves; recurring crons never settle.
   private oneShotWakeups = 0;
-  /** Seatwork fork (S6): tasks Claude flags `ambient` (no activity) or `awaited` (no follow-up turn). */
+  /**
+   * Seatwork fork (agent.backgroundHold): tasks Claude flags `ambient` (no activity) or `awaited`
+   * (no follow-up turn).
+   */
   private readonly quietTasks = new Set<string>();
 
   reset(): void {
@@ -206,7 +209,10 @@ export class ClaudeRuntimeSafety {
     });
   }
 
-  /** Seatwork fork (S6): which roster tasks Claude flags as bringing the agent no follow-up turn. */
+  /**
+   * Seatwork fork (agent.backgroundHold): which roster tasks Claude flags as bringing the agent no
+   * follow-up turn.
+   */
   private observeQuietTasks(message: SDKMessage): void {
     if (message.type !== "system") return;
     if (message.subtype === "background_tasks_changed") {
@@ -219,8 +225,8 @@ export class ClaudeRuntimeSafety {
   }
 
   /**
-   * Seatwork fork (S6): a task that is activity still runs or owes its notification. A CLI with no
-   * roster never pends.
+   * Seatwork fork (agent.backgroundHold): a task that is activity still runs or owes its
+   * notification. A CLI with no roster never pends.
    */
   hasPendingWork(): boolean {
     if (this.inventoryState !== "supported") return false;
@@ -232,7 +238,10 @@ export class ClaudeRuntimeSafety {
   }
 }
 
-/** Seatwork fork (S6): Claude 2.1.300 flags roster entries that bring the agent no follow-up turn. */
+/**
+ * Seatwork fork (agent.backgroundHold): Claude 2.1.300 flags roster entries that bring the agent no
+ * follow-up turn.
+ */
 function isQuietTask(task: object): boolean {
   return (
     ("ambient" in task && task.ambient === true) || ("awaited" in task && task.awaited === true)

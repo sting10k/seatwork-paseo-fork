@@ -12298,7 +12298,7 @@ test("rejects startTurn without emitting a stray turn_failed when the app-server
   }
 });
 
-test("Seatwork fork (S6): canStopRuntime returns false while holdBackgroundCommands has pending background work even when backgroundTerminals/list is empty", async () => {
+test("Seatwork fork (agent.backgroundHold): canStopRuntime returns false while holdBackgroundCommands has pending background work even when backgroundTerminals/list is empty", async () => {
   const appServer = createFakeCodexAppServer({
     "thread/loaded/list": () => ({ data: ["thread-1"] }),
     "thread/backgroundTerminals/list": () => ({ data: [], nextCursor: null }),
@@ -12349,7 +12349,7 @@ test("Seatwork fork (S6): canStopRuntime returns false while holdBackgroundComma
   }
 });
 
-test("S6 on Codex: an app-server that exits while a Stop settles is retired with nothing it ran still counted, and the next turn's end holds nothing", async () => {
+test("agent.backgroundHold on Codex: an app-server that exits while a Stop settles is retired with nothing it ran still counted, and the next turn's end holds nothing", async () => {
   const first = createFakeCodexAppServer();
   const replacement = createFakeCodexAppServer();
   const servers = [first, replacement];
@@ -12399,7 +12399,7 @@ test("S6 on Codex: an app-server that exits while a Stop settles is retired with
   }
 });
 
-test("S6 on Codex: a forced Stop retires the app-server with nothing it ran still counted, and the next turn's end holds nothing", async () => {
+test("agent.backgroundHold on Codex: a forced Stop retires the app-server with nothing it ran still counted, and the next turn's end holds nothing", async () => {
   const first = createFakeCodexAppServer();
   const replacement = createFakeCodexAppServer();
   const servers = [first, replacement];

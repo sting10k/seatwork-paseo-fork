@@ -1292,7 +1292,10 @@ export class ACPAgentClient implements AgentClient {
     return catalog;
   }
 
-  /** The catalogue one probe session gives, with the mode the agent opened it in (S9's probe). */
+  /**
+   * The catalogue one probe session gives, with the mode the agent opened it in (for
+   * acp.declaredModes).
+   */
   async readCatalog(
     options: FetchCatalogOptions,
     context?: ProviderRefreshContext,
@@ -2315,8 +2318,9 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   }
 
   /**
-   * S20: loads the session just opened, so its system prompt comes from a session/load alone. The
-   * session has no history, so what the load replays is dropped; state the answer leaves out stands.
+   * acp.systemPromptOnLoad: loads the session just opened, so its system prompt comes from a
+   * session/load alone. The session has no history, so what the load replays is dropped; state the
+   * answer leaves out stands.
    */
   private async loadNewSession(
     opened: NewSessionResponse,

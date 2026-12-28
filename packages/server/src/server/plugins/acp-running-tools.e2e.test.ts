@@ -211,7 +211,7 @@ async function createAgent(room: Room, prompt: string) {
   return agent.id;
 }
 
-test("S6 on ACP: a tool call its turn left running holds the agent; what the agent sends once it ends is one turn of its own, and one finish follows with its reply", async () => {
+test("agent.backgroundHold on ACP: a tool call its turn left running holds the agent; what the agent sends once it ends is one turn of its own, and one finish follows with its reply", async () => {
   const room = await startRoom("acp-running-tools-held-");
   const agentId = await createAgent(room, BUILD);
   expect(room.lifecycle(agentId)).toBe("running");
@@ -227,7 +227,7 @@ test("S6 on ACP: a tool call its turn left running holds the agent; what the age
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on ACP: when the agent says nothing after its tool call ends, its turn closes after upstream's quiet time, and the finish follows", async () => {
+test("agent.backgroundHold on ACP: when the agent says nothing after its tool call ends, its turn closes after upstream's quiet time, and the finish follows", async () => {
   const room = await startRoom("acp-running-tools-quiet-");
   const agentId = await createAgent(room, BUILD);
   vi.useFakeTimers({
@@ -247,7 +247,7 @@ test("S6 on ACP: when the agent says nothing after its tool call ends, its turn 
   expect(await hooks(room, agentId, "agent.turn.after")).toHaveLength(2);
 }, 60_000);
 
-test("S6 on ACP: a person's Stop releases a held agent and sends the agent nothing; the call's end still opens one turn, reported as a finish of its own", async () => {
+test("agent.backgroundHold on ACP: a person's Stop releases a held agent and sends the agent nothing; the call's end still opens one turn, reported as a finish of its own", async () => {
   const room = await startRoom("acp-running-tools-stop-");
   const agentId = await createAgent(room, BUILD);
 
@@ -265,7 +265,7 @@ test("S6 on ACP: a person's Stop releases a held agent and sends the agent nothi
   );
 }, 60_000);
 
-test("S6 on ACP: a call the history replays as running when the session is loaded again holds nothing", async () => {
+test("agent.backgroundHold on ACP: a call the history replays as running when the session is loaded again holds nothing", async () => {
   const room = await startRoom("acp-running-tools-replay-", {
     loadSession: true,
     replay: ["tool:old:in_progress"],
@@ -283,7 +283,7 @@ test("S6 on ACP: a call the history replays as running when the session is loade
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on ACP: a call that ends within its turn, just before the turn's response, holds nothing", async () => {
+test("agent.backgroundHold on ACP: a call that ends within its turn, just before the turn's response, holds nothing", async () => {
   const room = await startRoom("acp-running-tools-ended-");
   const agentId = await createAgent(room, QUICK);
   const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -291,7 +291,7 @@ test("S6 on ACP: a call that ends within its turn, just before the turn's respon
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on ACP: a call that ends in the same write as its turn's response is read after it: the agent is held, and what follows is a turn of its own", async () => {
+test("agent.backgroundHold on ACP: a call that ends in the same write as its turn's response is read after it: the agent is held, and what follows is a turn of its own", async () => {
   const room = await startRoom("acp-running-tools-race-");
   const agentId = await createAgent(room, RACE);
   const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -302,7 +302,7 @@ test("S6 on ACP: a call that ends in the same write as its turn's response is re
   expect(ends[1]!.result!.finalText).toBe("It passed.");
 }, 60_000);
 
-test("S6 on ACP: a turn that ends other than by end_turn holds nothing, though a call it opened is still running", async () => {
+test("agent.backgroundHold on ACP: a turn that ends other than by end_turn holds nothing, though a call it opened is still running", async () => {
   const room = await startRoom("acp-running-tools-max-tokens-");
   const agentId = await createAgent(room, LONG);
   const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -310,7 +310,7 @@ test("S6 on ACP: a turn that ends other than by end_turn holds nothing, though a
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on ACP: a turn a new prompt cuts while the agent is held drops none of the earlier turn's calls: the hold goes on past the next turn", async () => {
+test("agent.backgroundHold on ACP: a turn a new prompt cuts while the agent is held drops none of the earlier turn's calls: the hold goes on past the next turn", async () => {
   const room = await startRoom("acp-running-tools-cut-");
   const agentId = await createAgent(room, BUILD);
   await room.client.sendMessage(agentId, "hold");
@@ -330,7 +330,7 @@ test("S6 on ACP: a turn a new prompt cuts while the agent is held drops none of 
   );
 }, 60_000);
 
-test("S6 on ACP: the agent's exit while it is held releases it in error", async () => {
+test("agent.backgroundHold on ACP: the agent's exit while it is held releases it in error", async () => {
   const room = await startRoom("acp-running-tools-exit-");
   const agentId = await createAgent(room, BUILD);
   expect(room.lifecycle(agentId)).toBe("running");
@@ -340,7 +340,7 @@ test("S6 on ACP: the agent's exit while it is held releases it in error", async 
   expect(finish!.outcome?.kind).toBe("error");
 }, 60_000);
 
-test("S6 on ACP: a prompt during the agent's own turn ends that turn here at once, sends no cancel, and goes; the finish follows its turn", async () => {
+test("agent.backgroundHold on ACP: a prompt during the agent's own turn ends that turn here at once, sends no cancel, and goes; the finish follows its turn", async () => {
   const room = await startRoom("acp-running-tools-prompt-");
   const agentId = await createAgent(room, BUILD);
   // A reply no usage update closes: the turn stays open for the quiet time.
@@ -364,7 +364,7 @@ test("S6 on ACP: a prompt during the agent's own turn ends that turn here at onc
   expect(methods.filter((method) => method === "session/prompt")).toHaveLength(2);
 }, 60_000);
 
-test("S6 on ACP: a tool call that fails ends the hold as one that completes does: its end opens one turn, and one finish follows", async () => {
+test("agent.backgroundHold on ACP: a tool call that fails ends the hold as one that completes does: its end opens one turn, and one finish follows", async () => {
   const room = await startRoom("acp-running-tools-failed-");
   const agentId = await createAgent(room, BUILD);
 
@@ -376,7 +376,7 @@ test("S6 on ACP: a tool call that fails ends the hold as one that completes does
   );
 }, 60_000);
 
-test("S6 on ACP: a usage update the agent sends before its reply does not close its own turn: a reply after a pause is in that turn, and one finish follows it", async () => {
+test("agent.backgroundHold on ACP: a usage update the agent sends before its reply does not close its own turn: a reply after a pause is in that turn, and one finish follows it", async () => {
   const room = await startRoom("acp-running-tools-early-usage-");
   const agentId = await createAgent(room, BUILD);
   vi.useFakeTimers({
@@ -399,7 +399,7 @@ test("S6 on ACP: a usage update the agent sends before its reply does not close 
   expect(ends[1]!.result!.finalText).toBe("The build passed.");
 }, 60_000);
 
-test("S6 on ACP: a call that ends just after a reply its usage update settled while the call ran starts the settle over: the reply after it is in that turn, and one finish follows it", async () => {
+test("agent.backgroundHold on ACP: a call that ends just after a reply its usage update settled while the call ran starts the settle over: the reply after it is in that turn, and one finish follows it", async () => {
   const room = await startRoom("acp-running-tools-interim-reply-");
   const agentId = await createAgent(room, BUILD);
   vi.useFakeTimers({
@@ -422,7 +422,7 @@ test("S6 on ACP: a call that ends just after a reply its usage update settled wh
   expect(ends[1]!.result!.finalText).toBe("The build passed.");
 }, 60_000);
 
-test("S6 on ACP: a reply its usage update settled while a call still runs ends the agent's own turn after upstream's settle delay, and the agent stays held", async () => {
+test("agent.backgroundHold on ACP: a reply its usage update settled while a call still runs ends the agent's own turn after upstream's settle delay, and the agent stays held", async () => {
   const room = await startRoom("acp-running-tools-interim-settled-");
   const agentId = await createAgent(room, BUILD);
   vi.useFakeTimers({
@@ -440,7 +440,7 @@ test("S6 on ACP: a reply its usage update settled while a call still runs ends t
   expect(await hooks(room, agentId, "agent.finish.after")).toEqual([]);
 }, 60_000);
 
-test("S6 on ACP: a usage update alone, sent while the agent is held, opens no turn", async () => {
+test("agent.backgroundHold on ACP: a usage update alone, sent while the agent is held, opens no turn", async () => {
   const room = await startRoom("acp-running-tools-bare-usage-");
   const agentId = await createAgent(room, BUILD);
 
@@ -455,7 +455,7 @@ test("S6 on ACP: a usage update alone, sent while the agent is held, opens no tu
   expect(await hooks(room, agentId, "agent.turn.before")).toHaveLength(2);
 }, 60_000);
 
-test("S6 on ACP: after a person's Stop, the idle runtime cleanup may not stop the agent's process while its call still runs, and may once it has ended", async () => {
+test("agent.backgroundHold on ACP: after a person's Stop, the idle runtime cleanup may not stop the agent's process while its call still runs, and may once it has ended", async () => {
   const room = await startRoom("acp-running-tools-runtime-");
   const agentId = await createAgent(room, BUILD);
   await room.client.cancelAgent(agentId);
@@ -470,7 +470,7 @@ test("S6 on ACP: after a person's Stop, the idle runtime cleanup may not stop th
   expect(await canStop()).toBe(true);
 }, 60_000);
 
-test("S6 on ACP: a provider entry without the option holds nothing, as upstream", async () => {
+test("agent.backgroundHold on ACP: a provider entry without the option holds nothing, as upstream", async () => {
   const room = await startRoom("acp-running-tools-off-", { held: false });
   const agentId = await createAgent(room, BUILD);
   const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -482,7 +482,7 @@ test("S6 on ACP: a provider entry without the option holds nothing, as upstream"
   expect(await hooks(room, agentId, "agent.finish.after")).toHaveLength(1);
 }, 60_000);
 
-test("S6 on ACP: what the agent sends of its own accord with no prompt open and nothing held, as a timer's wake, is one turn of its own from its first frame, and one finish follows its reply", async () => {
+test("agent.backgroundHold on ACP: what the agent sends of its own accord with no prompt open and nothing held, as a timer's wake, is one turn of its own from its first frame, and one finish follows its reply", async () => {
   const room = await startRoom("acp-running-tools-own-wake-");
   const agentId = await createAgent(room, QUIET);
   await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -507,7 +507,7 @@ test("S6 on ACP: what the agent sends of its own accord with no prompt open and 
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on ACP: a plan the agent sends of its own accord with nothing held opens a turn of its own, which closes after upstream's quiet time when nothing follows", async () => {
+test("agent.backgroundHold on ACP: a plan the agent sends of its own accord with nothing held opens a turn of its own, which closes after upstream's quiet time when nothing follows", async () => {
   const room = await startRoom("acp-running-tools-own-plan-");
   const agentId = await createAgent(room, QUIET);
   await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -525,7 +525,7 @@ test("S6 on ACP: a plan the agent sends of its own accord with nothing held open
   expect(finishes[1]!.outcome).toEqual({ kind: "idle" });
 }, 60_000);
 
-test("S6 on ACP: a permission request the agent sends of its own accord with nothing held opens a turn of its own, which waits for the answer; one finish follows its reply", async () => {
+test("agent.backgroundHold on ACP: a permission request the agent sends of its own accord with nothing held opens a turn of its own, which waits for the answer; one finish follows its reply", async () => {
   const room = await startRoom("acp-running-tools-own-permission-");
   const agentId = await createAgent(room, QUIET);
   await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -543,7 +543,7 @@ test("S6 on ACP: a permission request the agent sends of its own accord with not
   expect((await hooks(room, agentId, "agent.turn.after"))[1]!.result!.finalText).toBe("Fixed it.");
 }, 60_000);
 
-test("S6 on ACP: a turn of the agent's own, opened with nothing held, that leaves its tool call running holds the agent; the call's end opens one more turn, and one finish follows it", async () => {
+test("agent.backgroundHold on ACP: a turn of the agent's own, opened with nothing held, that leaves its tool call running holds the agent; the call's end opens one more turn, and one finish follows it", async () => {
   const room = await startRoom("acp-running-tools-own-holds-");
   const agentId = await createAgent(room, QUIET);
   await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -563,7 +563,7 @@ test("S6 on ACP: a turn of the agent's own, opened with nothing held, that leave
   expect(later[2]!.result!.finalText).toBe("bg2 done.");
 }, 60_000);
 
-test("S6 on ACP: a session title and a usage update the agent sends while held open no turn", async () => {
+test("agent.backgroundHold on ACP: a session title and a usage update the agent sends while held open no turn", async () => {
   const room = await startRoom("acp-running-tools-passive-held-");
   const agentId = await createAgent(room, BUILD);
 
@@ -578,7 +578,7 @@ test("S6 on ACP: a session title and a usage update the agent sends while held o
   expect(await hooks(room, agentId, "agent.turn.before")).toHaveLength(2);
 }, 60_000);
 
-test("S6 on ACP: a session title and a usage update the agent sends with nothing held open no turn; a reply after them opens one", async () => {
+test("agent.backgroundHold on ACP: a session title and a usage update the agent sends with nothing held open no turn; a reply after them opens one", async () => {
   const room = await startRoom("acp-running-tools-passive-idle-");
   const agentId = await createAgent(room, QUIET);
   await waitForHooks(room, agentId, "agent.finish.after", 1);
@@ -597,7 +597,7 @@ test("S6 on ACP: a session title and a usage update the agent sends with nothing
   );
 }, 60_000);
 
-test("S6 on ACP: what the history replays when the session is loaded again is no turn of the agent's own", async () => {
+test("agent.backgroundHold on ACP: what the history replays when the session is loaded again is no turn of the agent's own", async () => {
   const room = await startRoom("acp-running-tools-replay-own-", {
     loadSession: true,
     replay: ["thought", "say:Done before.", "usage"],
@@ -657,7 +657,7 @@ async function createAskingAgent(room: Room) {
   };
 }
 
-test("S6 on ACP: another agent's steer to a held agent starts its turn at once and cuts nothing; the hold goes on past it, and one finish follows the work", async () => {
+test("agent.backgroundHold on ACP: another agent's steer to a held agent starts its turn at once and cuts nothing; the hold goes on past it, and one finish follows the work", async () => {
   const room = await startRoom("acp-running-tools-steer-held-");
   const agentId = await createAgent(room, BUILD);
   const sender = await createSender(room);
@@ -680,7 +680,7 @@ test("S6 on ACP: another agent's steer to a held agent starts its turn at once a
   expect(await hooks(room, agentId, "agent.turn.after")).toHaveLength(3);
 }, 60_000);
 
-test("S6 on ACP: the finish notice of an agent it watches starts a held agent's turn while its work still runs", async () => {
+test("agent.backgroundHold on ACP: the finish notice of an agent it watches starts a held agent's turn while its work still runs", async () => {
   const room = await startRoom("acp-running-tools-notice-held-");
   const child = await createSender(room);
   const agentId = await createAgent(room, BUILD);
@@ -694,7 +694,7 @@ test("S6 on ACP: the finish notice of an agent it watches starts a held agent's 
   expect(await hooks(room, agentId, "agent.finish.after")).toEqual([]);
 }, 60_000);
 
-test("S6 on ACP: a steer that comes during a prompt's turn does not cut it, and starts a turn once that one ends held", async () => {
+test("agent.backgroundHold on ACP: a steer that comes during a prompt's turn does not cut it, and starts a turn once that one ends held", async () => {
   const room = await startRoom("acp-running-tools-steer-turn-");
   const { agentId, answer } = await createAskingAgent(room);
   const sender = await createSender(room);
@@ -716,7 +716,7 @@ test("S6 on ACP: a steer that comes during a prompt's turn does not cut it, and 
   expect(await hooks(room, agentId, "agent.finish.after")).toEqual([]);
 }, 60_000);
 
-test("S6 on ACP: a steer that comes during the agent's own turn waits for that turn's end, and starts one while the agent is still held", async () => {
+test("agent.backgroundHold on ACP: a steer that comes during the agent's own turn waits for that turn's end, and starts one while the agent is still held", async () => {
   const room = await startRoom("acp-running-tools-steer-own-");
   const agentId = await createAgent(room, BUILD);
   const sender = await createSender(room);
@@ -736,7 +736,7 @@ test("S6 on ACP: a steer that comes during the agent's own turn waits for that t
   expect(room.lifecycle(agentId)).toBe("running");
 }, 60_000);
 
-test("S6 on ACP: a person's Stop holds the steer that waited for the turn it stops, though the turn's work still runs", async () => {
+test("agent.backgroundHold on ACP: a person's Stop holds the steer that waited for the turn it stops, though the turn's work still runs", async () => {
   const room = await startRoom("acp-running-tools-steer-stop-");
   const { agentId } = await createAskingAgent(room);
   const sender = await createSender(room);
@@ -753,7 +753,7 @@ test("S6 on ACP: a person's Stop holds the steer that waited for the turn it sto
   expect(room.lifecycle(agentId)).toBe("idle");
 }, 60_000);
 
-test("S6 on ACP: a person's queued prompt and a plugin's idle delivery wait for the whole hold, past the turn a steer starts", async () => {
+test("agent.backgroundHold on ACP: a person's queued prompt and a plugin's idle delivery wait for the whole hold, past the turn a steer starts", async () => {
   const room = await startRoom("acp-running-tools-queue-held-");
   const agentId = await createAgent(room, BUILD);
   const sender = await createSender(room);

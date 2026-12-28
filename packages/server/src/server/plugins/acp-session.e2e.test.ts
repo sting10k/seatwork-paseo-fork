@@ -15,12 +15,15 @@ const STUB = fileURLToPath(
 
 const SESSION_OPTIONS = { systemPromptMeta: "stub.role.text" };
 
-/** The `_meta` S8 sends for an agent whose system prompt is `prompt`. */
+/** The `_meta` acp.systemPromptMeta sends for an agent whose system prompt is `prompt`. */
 function metaFor(prompt: string) {
   return { stub: { role: { text: prompt } } };
 }
 
-/** A plugin that reloads agents on request, tells the seams it sees, and asks S20 for the agents titled "Seat". */
+/**
+ * A plugin that reloads agents on request, tells the seams it sees, and asks acp.systemPromptOnLoad
+ * for the agents titled "Seat".
+ */
 const pluginSource = `import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
@@ -139,7 +142,7 @@ async function promptedSessions(fixture: Fixture): Promise<Set<string>> {
   );
 }
 
-test("S8: the system prompt reaches each session the agent opens, and S2's reload reaches the next open", async () => {
+test("acp.systemPromptMeta: the system prompt reaches each session the agent opens, and agent.reload's reload reaches the next open", async () => {
   const fixture = await createFixture();
   const first = await startDaemon(fixture, { options: SESSION_OPTIONS, loadSession: true }, false);
   const agent = await first.client.createAgent({
@@ -219,7 +222,7 @@ test("S8: the system prompt reaches each session the agent opens, and S2's reloa
   }
 }, 90_000);
 
-test("S8 unset: an ACP provider without systemPromptMeta sends no _meta, before and after a reload", async () => {
+test("acp.systemPromptMeta unset: an ACP provider without systemPromptMeta sends no _meta, before and after a reload", async () => {
   const fixture = await createFixture();
   const running = await startDaemon(fixture, { loadSession: true }, true);
   onTestFinished(async () => {
@@ -245,7 +248,7 @@ test("S8 unset: an ACP provider without systemPromptMeta sends no _meta, before 
   expect(opened.filter((request) => "_meta" in request.params)).toEqual([]);
 }, 60_000);
 
-test("S8: a create on a provider with a bad option value is refused with an error that names the provider and the option", async () => {
+test("acp.systemPromptMeta: a create on a provider with a bad option value is refused with an error that names the provider and the option", async () => {
   const fixture = await createFixture();
   const running = await startDaemon(
     fixture,
@@ -263,7 +266,7 @@ test("S8: a create on a provider with a bad option value is refused with an erro
   expect(await openings(fixture)).toEqual([]);
 }, 60_000);
 
-test("S8: a create whose own options carry a bad value is refused with an error that names the provider and the option", async () => {
+test("acp.systemPromptMeta: a create whose own options carry a bad value is refused with an error that names the provider and the option", async () => {
   const fixture = await createFixture();
   const running = await startDaemon(fixture, { options: SESSION_OPTIONS, loadSession: true }, true);
   onTestFinished(async () => {
@@ -285,11 +288,13 @@ test("S8: a create whose own options carry a bad value is refused with an error 
   expect((await openings(fixture)).filter((request) => "_meta" in request.params)).toEqual([]);
 }, 60_000);
 
-test("S20: a plugin that sees the seam asks for it in an agent's create, over the provider's options: that agent's prompt comes by session/load alone, at its create, at S2's reload and after a restart", async () => {
+test("acp.systemPromptOnLoad: a plugin that sees the seam asks for it in an agent's create, over the provider's options: that agent's prompt comes by session/load alone, at its create, at agent.reload's reload and after a restart", async () => {
   const fixture = await createFixture();
   const provider = { options: SESSION_OPTIONS, loadSession: true };
   const first = await startDaemon(fixture, provider, false);
-  expect(await first.client.invokePluginRpc(PLUGIN_ID, "seams", {})).toContain("S20");
+  expect(await first.client.invokePluginRpc(PLUGIN_ID, "seams", {})).toContain(
+    "acp.systemPromptOnLoad",
+  );
   const agent = await first.client.createAgent({
     config: {
       provider: PROVIDER_ID,

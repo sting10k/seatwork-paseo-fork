@@ -688,7 +688,10 @@ export type PaseoProviderUsageResult = ProviderUsageListResponseMessage["payload
 export interface PaseoProviderUsageOptions {
   requestId?: string;
 }
-/** S4: one agent's session (`agentId`), or these reports (`reportIds`), not both; `forceRefresh` passes the cache. */
+/**
+ * plugin.paseo: one agent's session (`agentId`), or these reports (`reportIds`), not both;
+ * `forceRefresh` passes the cache.
+ */
 export interface PaseoUsageReportsOptions {
   agentId?: string;
   reportIds?: string[];
@@ -749,9 +752,9 @@ export interface PaseoProviderActions {
   ): Promise<PaseoProviderDiagnosticResult>;
   listUsage(options?: PaseoProviderUsageOptions): Promise<PaseoProviderUsageResult>;
   /**
-   * S4: upstream's newer usage listing, `usage.list_reports.request`; `onReport` gets each report
-   * as it arrives. On a daemon that does not advertise it, the older listing answers and a request
-   * by agent gets no reports.
+   * plugin.paseo: upstream's newer usage listing, `usage.list_reports.request`; `onReport` gets
+   * each report as it arrives. On a daemon that does not advertise it, the older listing answers
+   * and a request by agent gets no reports.
    */
   listUsageReports(
     options?: PaseoUsageReportsOptions,
@@ -759,10 +762,10 @@ export interface PaseoProviderActions {
   ): Promise<PaseoUsageReportsResult>;
   subscribe(handler: (update: PaseoProviderSnapshotUpdate) => void): () => void;
   /**
-   * S9: one listing of an ACP program, whatever any provider declares: the daemon starts the
-   * command once, opens one session in `cwd` (the home folder when absent) and closes it, and
-   * answers the models and modes that session gives. Nothing is kept. A failure is `code` with
-   * `error`, and empty lists.
+   * acp.declaredModes: one listing of an ACP program, whatever any provider declares: the daemon
+   * starts the command once, opens one session in `cwd` (the home folder when absent) and closes
+   * it, and answers the models and modes that session gives. Nothing is kept. A failure is `code`
+   * with `error`, and empty lists.
    */
   probeAcp(
     input: PaseoAcpProbeInput,
@@ -1418,7 +1421,7 @@ function createAgentHandleFactory(
         return result;
       },
       reload: (async (options?: { requestId?: string; systemPrompt?: string }) => {
-        // With a systemPrompt this is SEATWORK.md S2, which refuses a running agent.
+        // With a systemPrompt this is SEATWORK.md agent.reload, which refuses a running agent.
         if (options?.systemPrompt !== undefined) {
           const result = await daemonClient.reloadAgent(
             id,

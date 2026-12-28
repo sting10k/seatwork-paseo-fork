@@ -992,7 +992,7 @@ describe("AgentStorage", () => {
     expect(after.some((r) => r.id === agentId)).toBe(false);
   });
 
-  test("Seatwork fork (S1/S5): activeTurn and persistedEnv survive write and disk reload, and drop once cleared", async () => {
+  test("Seatwork fork (turn.result/agent.hooks): activeTurn and persistedEnv survive write and disk reload, and drop once cleared", async () => {
     const startedAt = new Date("2026-06-01T12:00:00.000Z");
     await storage.applySnapshot(
       createManagedAgent({

@@ -44,7 +44,7 @@ async function openings(): Promise<Array<{ method: string; params: { _meta?: unk
     .filter((request) => request.method !== "session/prompt");
 }
 
-test("S8: the daemon's appended prompt follows the agent's own at the named path, a blank line between", async () => {
+test("acp.systemPromptMeta: the daemon's appended prompt follows the agent's own at the named path, a blank line between", async () => {
   const session = await configuredClient().createSession({
     provider: "stub",
     cwd: dir,
@@ -64,7 +64,7 @@ test("S8: the daemon's appended prompt follows the agent's own at the named path
   ]);
 });
 
-test("S8: the daemon's appended prompt follows the agent's own on session/load and session/resume too", async () => {
+test("acp.systemPromptMeta: the daemon's appended prompt follows the agent's own on session/load and session/resume too", async () => {
   const prompts = {
     systemPrompt: "the role",
     daemonAppendSystemPrompt: "the daemon's addition",
@@ -108,7 +108,7 @@ function createOn(options: Record<string, unknown>) {
   return registry.stub.createClient(logger).createSession({ provider: "stub", cwd: dir });
 }
 
-test("S8: a provider whose systemPromptMeta is not a dotted path of keys opens no session", async () => {
+test("acp.systemPromptMeta: a provider whose systemPromptMeta is not a dotted path of keys opens no session", async () => {
   await expect(createOn({ systemPromptMeta: "stub..role" })).rejects.toThrow();
   expect(await openings()).toEqual([]);
 });
@@ -180,7 +180,7 @@ test.each([
   ["absent", OPTIONS],
   ["false", { ...OPTIONS, systemPromptMetaOnLoadOnly: false }],
 ])(
-  "S20 %s: a new session gets its system prompt in session/new and is not loaded",
+  "acp.systemPromptOnLoad %s: a new session gets its system prompt in session/new and is not loaded",
   async (_, options) => {
     const session = await clientOn(options, { opened: DEFAULTS }).createSession({
       provider: "stub",
@@ -198,7 +198,7 @@ test.each([
   ["leaves its state out", {}],
   ["gives null for its state", { modes: null, models: null, configOptions: null }],
 ])(
-  "S20: a new session gets its system prompt from a session/load alone, then the configured mode, model and effort, when the load's answer %s",
+  "acp.systemPromptOnLoad: a new session gets its system prompt from a session/load alone, then the configured mode, model and effort, when the load's answer %s",
   async (_, loaded) => {
     const session = await clientOn(ON_LOAD, { opened: DEFAULTS, loaded }).createSession({
       provider: "stub",
@@ -218,7 +218,7 @@ test.each([
   },
 );
 
-test("S20: a reopened session is loaded once with its system prompt, and gets the configured model again", async () => {
+test("acp.systemPromptOnLoad: a reopened session is loaded once with its system prompt, and gets the configured model again", async () => {
   const scenario = { opened: DEFAULTS, loaded: DEFAULTS };
   const config = { provider: "stub", cwd: dir, systemPrompt: "the role", ...CONFIGURED };
   const created = await clientOn(ON_LOAD, scenario).createSession(config);
@@ -237,7 +237,7 @@ test("S20: a reopened session is loaded once with its system prompt, and gets th
   ]);
 });
 
-test("S20: what the load of a new session replays is no message of the agent's, and leaves the session free to stop", async () => {
+test("acp.systemPromptOnLoad: what the load of a new session replays is no message of the agent's, and leaves the session free to stop", async () => {
   const session = await clientOn(ON_LOAD, {
     replay: ["say:An old reply.", "user:An old prompt."],
   }).createSession({ provider: "stub", cwd: dir, systemPrompt: "the role" });
@@ -256,7 +256,7 @@ test("S20: what the load of a new session replays is no message of the agent's, 
   expect(texts).toEqual(["hello", "Done."]);
 });
 
-test("S20: the load's answer stands over what the agent said before session/new answered", async () => {
+test("acp.systemPromptOnLoad: the load's answer stands over what the agent said before session/new answered", async () => {
   const session = await clientOn(ON_LOAD, {
     early: ["mode:auto"],
     opened: DEFAULTS,
@@ -270,7 +270,7 @@ test("S20: the load's answer stands over what the agent said before session/new 
   ]);
 });
 
-test("S20: an agent that cannot load sessions is refused before a session opens, and its process ends", async () => {
+test("acp.systemPromptOnLoad: an agent that cannot load sessions is refused before a session opens, and its process ends", async () => {
   const pidFile = path.join(dir, "pid");
   await expect(
     clientOn(ON_LOAD, { loadSession: false, pidFile }).createSession({
@@ -298,7 +298,7 @@ test.each([
   ["no system prompt", ON_LOAD, undefined],
   ["no systemPromptMeta", { systemPromptMetaOnLoadOnly: true }, "the role"],
 ])(
-  "S20: a new session with %s is not loaded, on an agent that cannot load too",
+  "acp.systemPromptOnLoad: a new session with %s is not loaded, on an agent that cannot load too",
   async (_, options, systemPrompt) => {
     const session = await clientOn(options, { loadSession: false }).createSession({
       provider: "stub",
@@ -310,7 +310,7 @@ test.each([
   },
 );
 
-test("S20: a provider whose systemPromptMetaOnLoadOnly is not a boolean opens no session, and the error names both", async () => {
+test("acp.systemPromptOnLoad: a provider whose systemPromptMetaOnLoadOnly is not a boolean opens no session, and the error names both", async () => {
   await expect(createOn({ ...OPTIONS, systemPromptMetaOnLoadOnly: "yes" })).rejects.toThrow(
     'ACP provider "stub": option "systemPromptMetaOnLoadOnly" is not valid: ',
   );

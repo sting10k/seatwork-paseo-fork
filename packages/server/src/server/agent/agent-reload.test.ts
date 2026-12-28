@@ -132,7 +132,7 @@ test.each([
   },
   { reloaded: PROMPT, resumedWith: preset(PROMPT) },
 ])(
-  "S2: a live Claude agent reloaded with $reloaded resumes its conversation, keeping Claude Code's recorded prompt only while the prompt is the same",
+  "agent.reload: a live Claude agent reloaded with $reloaded resumes its conversation, keeping Claude Code's recorded prompt only while the prompt is the same",
   async ({ reloaded, resumedWith }) => {
     const workdir = createTempDirSync("agent-reload-");
     const logger = createTestLogger();
