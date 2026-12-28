@@ -190,11 +190,16 @@ describe.skipIf(process.platform === "win32")("acp.declaredModes at the snapshot
       "d-laid-plain-acp": entry("Laid plain", acp.laidPlain.command),
       "e-laid-declared-acp": entry("Laid declared", acp.laidDeclared.command, MODES),
     });
-    // The config change reads the providers it lays, as upstream does; the intervals add nothing.
-    const laid = new Set(["d-laid-plain-acp", "e-laid-declared-acp"]);
+    // The config change and first snapshot read warm all four ACP providers; the intervals add nothing.
+    const allAcp = new Set([
+      "b-plain-acp",
+      "c-declared-acp",
+      "d-laid-plain-acp",
+      "e-laid-declared-acp",
+    ]);
     await vi.waitFor(
       async () => {
-        expect(statusesOf(manager, laid)).toEqual(["ready", "ready"]);
+        expect(statusesOf(manager, allAcp)).toEqual(["ready", "ready", "ready", "ready"]);
         expect((await startsOf(Object.values(acp))).flat().filter(isStillRunning)).toEqual([]);
       },
       { timeout: 15_000, interval: 50 },
