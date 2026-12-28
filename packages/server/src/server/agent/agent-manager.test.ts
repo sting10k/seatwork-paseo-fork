@@ -21686,6 +21686,136 @@ test("Seatwork fork (S6): an autonomous turn whose timeline write fails transiti
   }
 });
 
+test("Seatwork fork (S6): only background work holds an agent between its turns: not while a turn of its own or a prompt's runs, nor while a prompt replaces one", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-between-turns-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const interruptEntered = deferred<void>();
+  const allowInterruptToReturn = deferred<void>();
+  let session!: HeldSession;
+  let turns = 0;
+  class HeldSession extends TestAgentSession {
+    hasPendingBackgroundWork(): boolean {
+      return true;
+    }
+    override async startTurn(): Promise<{ turnId: string }> {
+      return { turnId: `turn-${++turns}` };
+    }
+    /** The turn ends before the provider answers the interrupt. */
+    override async interrupt(): Promise<void> {
+      this.pushEvent({
+        type: "turn_canceled",
+        provider: this.provider,
+        reason: "interrupted",
+        turnId: "turn-1",
+      });
+      interruptEntered.resolve();
+      await allowInterruptToReturn.promise;
+    }
+  }
+  const manager = new AgentManager({
+    clients: {
+      claude: new (class extends TestAgentClient {
+        override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+          session = new HeldSession(config);
+          return session;
+        }
+      })("claude"),
+    },
+    timeline: new AgentTimeline(new DeferredTimelineBackend()),
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const drain = async (run: AsyncGenerator<AgentStreamEvent>) => {
+    for await (const _event of run) {
+      // Drain the turn.
+    }
+  };
+  const isHeld = () => manager.isHeldByBackgroundWork(agent.id);
+  try {
+    expect(isHeld()).toBe(false);
+    session.pushEvent({ type: "turn_started", provider: "claude" });
+    await manager.flush();
+    expect(manager.getAgent(agent.id)?.lifecycle).toBe("running");
+    expect(isHeld()).toBe(false);
+    session.pushEvent({ type: "turn_completed", provider: "claude" });
+    await manager.flush();
+    expect(isHeld()).toBe(true);
+
+    const first = drain(manager.streamAgent(agent.id, "first"));
+    await manager.waitForAgentRunStart(agent.id);
+    expect(isHeld()).toBe(false);
+
+    const replacing = manager.replaceAgentRun(agent.id, "second");
+    await interruptEntered.promise;
+    await first;
+    expect(manager.getAgent(agent.id)).toMatchObject({
+      lifecycle: "running",
+      activeForegroundTurnId: null,
+    });
+    expect(isHeld()).toBe(false);
+
+    allowInterruptToReturn.resolve();
+    const second = drain(await replacing);
+    await manager.waitForAgentRunStart(agent.id);
+    session.pushEvent({ type: "turn_completed", provider: "claude", turnId: "turn-2" });
+    await second;
+    expect(isHeld()).toBe(true);
+  } finally {
+    allowInterruptToReturn.resolve();
+    await manager.closeAgent(agent.id);
+  }
+});
+
+test("Seatwork fork (S6): an agent its provider switch still reserves for the switch's first turn is not between turns, though work of its own holds it", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-s6-between-turns-switch-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  let session!: HeldSession;
+  class HeldSession extends TestAgentSession {
+    hasPendingBackgroundWork(): boolean {
+      return true;
+    }
+  }
+  const manager = new AgentManager({
+    clients: {
+      claude: new TestAgentClient("claude"),
+      codex: new (class extends TestAgentClient {
+        override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+          session = new HeldSession(config);
+          return session;
+        }
+      })("codex"),
+    },
+    registry: new AgentStorage(join(workdir, "agents"), logger),
+    timeline: new AgentTimeline(new DeferredTimelineBackend()),
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const isHeld = () => manager.isHeldByBackgroundWork(agent.id);
+  let whileReserved: boolean | undefined;
+  try {
+    await manager.switchAgentProvider(agent.id, {
+      toProvider: "codex",
+      prompt: "Continue on Codex",
+      messageId: "msg-s6-between-turns-switch",
+      admitFirstTurn: async () => {
+        session.pushEvent({ type: "turn_started", provider: "codex" });
+        session.pushEvent({ type: "turn_completed", provider: "codex" });
+        await expect.poll(() => manager.getAgent(agent.id)?.lifecycle).toBe("running");
+        await expect.poll(() => manager.getAgent(agent.id)?.activeTurnId).toBeNull();
+        whileReserved = isHeld();
+      },
+    });
+    expect(whileReserved).toBe(false);
+    expect(isHeld()).toBe(true);
+  } finally {
+    await manager.closeAgent(agent.id);
+  }
+});
+
 test("Seatwork fork (S6): switchAgentProvider with interruptRunning releases a held agent so the switch proceeds", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-s6-switch-held-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));

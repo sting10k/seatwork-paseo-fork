@@ -436,20 +436,25 @@ S8's check take.
   manager's stop listeners as a Stop of a running turn does, so upstream's queue of agent messages
   holds what waits for the agent; what opens it again is upstream's (`hold`, `admit`, `sendDirect`
   and `close` in `agent/agent-messages/delivery.ts`). An agent's message
-  that interrupts (or steers on a provider that supports steering, such as Claude or Codex; on a
-  non-steering provider such as ACP, upstream #11915 downgrades `steer` to `queue`) is no Stop: a
-  held agent has no turn to join or cut, so its turn
-  starts at once and the hold carries on past it; one sent to `queue` waits for the whole hold.
+  that interrupts or steers is no Stop: a held agent has no turn to join or cut, so its turn
+  starts at once and the hold carries on past it, on a provider that cannot steer too
+  (`isHeldByBackgroundWork` in `agent/agent-manager.ts`, which the queue reads as `betweenTurns`).
+  A subscription's notice is such a steer, after its quiet window. Upstream (#11915) makes a steer
+  that meets a running turn it cannot enter wait as a queued message; the queue remembers it in
+  memory (`steersWhenHeld`), so it starts a turn once no turn runs, though the agent is still held.
+  A Stop drops that mark, and a restart ends the hold with it. A message sent to `queue` waits for
+  the whole hold, unless it is an agent's and a later steer takes it along, as upstream's release
+  does; a person's queued prompt waits.
   Upstream (#12571) has a turn's end claim a queued message that is ready (`pendingTurnClaim`); a
   turn end S6 holds claims nothing, and the release claims it as a turn's end would
   (`releaseHeldAgent`), so it starts with no finish between; a Stop holds the queue first and leaves
   no claim behind.
-  The receipt upstream gives the sender (`describeAgentMessage`) reads a held agent as in a running
-  turn: a steer's says it steers the running turn, and a queued message's offers a steer that
-  "joins the running turn"; neither is so. Known, and left: making it true needs a third fact in
-  upstream's admission and a branch in its text. A rewind or a forced provider switch
-  (`interruptRunning`) stops a held agent first, as it stops a running turn, so the agent
-  comes to rest `stopped` before the provider retires the process that ran the work.
+  The receipt upstream gives the sender (`describeAgentMessage`) says of a steer or an interrupt to
+  a held agent that its turn starts now, and offers the sender of a queued message a steer whatever
+  the provider. Known, and left: its text has no word for a held agent, so it calls the agent idle
+  in the first and says a steer "joins the running turn" in the second. A rewind or a forced
+  provider switch (`interruptRunning`) stops a held agent first, as it stops a running turn, so the
+  agent comes to rest `stopped` before the provider retires the process that ran the work.
 - **A Stop**, and a reload, a rewind or a forced provider switch, which cancel first, mark the
   agent's next finish `stopped`
   and hold nothing past its turn; a turn sent now in its place does not. A Stop that a
@@ -515,7 +520,8 @@ reader and `hasPendingWork()`; the logic is in `pending-work.ts`.
 
 **Upstream files**, under `packages/server/src/server` unless named: `agent/agent-manager.ts`,
 `agent/agent-sdk-types.ts`, `agent/provider-registry.ts`, `agent/plugin-delivery/index.ts`,
-`agent/providers/claude/agent.ts`,
+`agent/agent-messages/delivery.ts` and its test (a steer while held), `websocket-server.ts` (hands
+the queue `isHeldByBackgroundWork`), `agent/providers/claude/agent.ts`,
 `agent/providers/claude/agent.runtime-exit.test.ts`, `agent/providers/claude/runtime-safety.ts`,
 `plugins/lifecycle/turns.ts`, `plugins/lifecycle/handlers.test.ts` (the legacy name),
 `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
@@ -725,11 +731,10 @@ agent's, so an entry turns it on only for a program seen to.
   quiet time, as upstream's own rule does. At its end the agent is
   held while a counted call is open, a call that turn opened included, and released otherwise.
 - **A prompt or a cancel** during that turn ends it in the session and sends the agent nothing
-  (`session/cancel` is sent only with a prompt open), so the prompt goes at once. Note that because
-  ACP does not support active-turn steering (`canSteer === false`), upstream's delivery path
-  (`agent/agent-messages/delivery.ts`) downgrades `activeTurnBehavior: "steer"` messages — including
-  agent-subscription notifications — to `queue` whenever `hasInFlightRun` is true, including while
-  an ACP agent is held by S6 with no foreground turn running.
+  (`session/cancel` is sent only with a prompt open), so the prompt goes at once. An
+  agent's steer or a subscription's notice cuts no turn, a prompt's or the agent's own, because ACP
+  offers no steering: it waits for that turn's end and then starts one, held or not (S6, "The
+  release").
 - **The release.** That turn's end with nothing counted; a person's Stop; the agent's exit while
   held, which emits a turn failure with no turn open and clears the count; upstream's retirement of a
   hung turn after its cancel, which kills the process, clears it too, before the retirement's end is

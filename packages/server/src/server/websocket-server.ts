@@ -1033,6 +1033,7 @@ export class VoiceAssistantWebSocketServer {
         ),
       isRunning: (agentId) => agentManager.hasInFlightRun(agentId),
       canSteer: (agentId) => agentManager.canSteer(agentId),
+      betweenTurns: (agentId) => agentManager.isHeldByBackgroundWork(agentId),
       hasPendingPermission: (agentId) => agentManager.hasPendingPermissions(agentId),
       subscribe: (notify) =>
         agentManager.subscribe(

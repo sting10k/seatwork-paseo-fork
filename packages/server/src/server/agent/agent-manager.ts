@@ -1905,6 +1905,17 @@ export class AgentManager {
     return Boolean(this.agents.get(agentId)?.session?.steerActiveTurn);
   }
 
+  /** Only background work keeps the agent running: no turn runs, starts or is about to replace one. */
+  isHeldByBackgroundWork(agentId: string): boolean {
+    const agent = this.agents.get(agentId);
+    return (
+      !!agent &&
+      agent.pendingTurnClaim !== "replacement" &&
+      !this.providerSwitchReservations.has(agentId) &&
+      this.finishHold.isHeld(agent, this.runs.hasRun(agentId))
+    );
+  }
+
   private reserveProviderSwitch(
     agentId: string,
     onRelease?: () => void,

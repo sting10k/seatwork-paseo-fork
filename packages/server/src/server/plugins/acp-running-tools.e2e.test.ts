@@ -1,10 +1,13 @@
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { experimental_createMCPClient } from "ai";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { RUNNING_TOOLS_TURN_TIMES } from "../agent/providers/acp-running-tools.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
+import { ownerRequest } from "../test-utils/owner-request.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createTempDir } from "../../test-utils/temp-dir.js";
 
@@ -19,6 +22,7 @@ const QUICK = "Run the check";
 const RACE = "Start the build and wait for it";
 const QUIET = "Say hello";
 const LONG = "Write it all out";
+const ASK = "Start the build, then ask before you go on";
 
 /** What the stub does, by prompt text: see its head comment. */
 const PROMPTS = {
@@ -31,6 +35,9 @@ const PROMPTS = {
   [LONG]: {
     frames: ["tool:long:in_progress", "say:Out of room."],
     stopReason: "max_tokens",
+  },
+  [ASK]: {
+    frames: ["tool:build:in_progress", "perm:go", "say:Going on.", "usage"],
   },
   [RACE]: {
     frames: ["tool:race:in_progress", "say:Started."],
@@ -76,6 +83,9 @@ export default function contribute(server) {
   }
   server.handle(defineRpc({ name: "reload", input: any, output: any }), ({ agentId }) =>
     server.paseo.agents.ref(agentId).reload({ systemPrompt: "again" }),
+  );
+  server.handle(defineRpc({ name: "deliver", input: any, output: any }), ({ agentId, text }) =>
+    server.paseo.agents.ref(agentId).deliver(text, { when: "idle" }),
   );
   return () => undefined;
 }
@@ -151,6 +161,11 @@ async function startRoom(
     appendFile(control, JSON.stringify(command) + "\n");
   const methods = async () =>
     (await readLines<{ method: string }>(requests)).map((request) => request.method);
+  /** The prompts the stub was sent that contain `text`. */
+  const prompted = async (text: string) =>
+    (await readLines<{ method: string; params: { text: string } }>(requests)).filter(
+      (request) => request.method === "session/prompt" && request.params.text.includes(text),
+    ).length;
   const said = async (agentId: string) =>
     (await daemon.daemon.agentManager.getTimeline(agentId))
       .flatMap((item) => (item.type === "assistant_message" ? [item.text] : []))
@@ -163,7 +178,9 @@ async function startRoom(
     lifecycle,
     agentSends,
     methods,
+    prompted,
     said,
+    daemon,
   };
 }
 
@@ -596,4 +613,164 @@ test("S6 on ACP: what the history replays when the session is loaded again is no
   expect(await hooks(room, agentId, "agent.turn.after")).toHaveLength(1);
   expect(await hooks(room, agentId, "agent.finish.after")).toHaveLength(1);
   expect(room.lifecycle(agentId)).toBe("idle");
+}, 60_000);
+
+/** Longer than an agent's message waits to be sent, so one that could go would have gone. */
+const DELIVERY_WINDOW_MS = 5_000;
+
+/** Another agent, at rest, that sends messages or is watched. */
+async function createSender(room: Room) {
+  const sender = await room.client.createAgent({
+    config: { provider: PROVIDER_ID, cwd: room.workspace },
+  });
+  return sender.id;
+}
+
+/** The agent subscribes, through its own tool, to hear when `targetId` finishes. */
+async function subscribeTo(room: Room, agentId: string, targetId: string) {
+  const url = new URL("/_internal/mcp/agents", `http://127.0.0.1:${room.daemon.port}`);
+  url.searchParams.set("callerAgentId", agentId);
+  const mcp = await experimental_createMCPClient({
+    transport: new StreamableHTTPClientTransport(url, {
+      requestInit: ownerRequest(room.daemon.ownerEndpoint!),
+    }),
+  });
+  onTestFinished(() => mcp.close());
+  const callTool: (input: { name: string; args: Record<string, unknown> }) => Promise<unknown> =
+    Reflect.get(mcp, "callTool").bind(mcp);
+  expect(await callTool({ name: "subscribe_agent", args: { agentId: targetId } })).toMatchObject({
+    structuredContent: { subscription: { agentId: targetId } },
+  });
+}
+
+/** An agent in a turn that started the build and runs on until `answer` lets it end. */
+async function createAskingAgent(room: Room) {
+  const { id: agentId } = await room.client.createAgent({
+    config: { provider: PROVIDER_ID, cwd: room.workspace },
+    initialPrompt: ASK,
+  });
+  const pending = () => [...(room.manager.getAgent(agentId)?.pendingPermissions.keys() ?? [])];
+  await expect.poll(pending, { timeout: 20_000 }).toHaveLength(1);
+  return {
+    agentId,
+    answer: () => room.manager.respondToPermission(agentId, pending()[0]!, { behavior: "allow" }),
+  };
+}
+
+test("S6 on ACP: another agent's steer to a held agent starts its turn at once and cuts nothing; the hold goes on past it, and one finish follows the work", async () => {
+  const room = await startRoom("acp-running-tools-steer-held-");
+  const agentId = await createAgent(room, BUILD);
+  const sender = await createSender(room);
+
+  await expect(
+    room.client.sendMessage(agentId, "Use the other API", {
+      sourceAgentId: sender,
+      activeTurnBehavior: "steer",
+    }),
+  ).resolves.toMatchObject({ activeTurnBehavior: "steer" });
+  const ends = await waitForHooks(room, agentId, "agent.turn.after", 2);
+  expect(ends[1]!.result!.prompts[0]!.text).toContain("Use the other API");
+  expect(await room.methods()).not.toContain("session/cancel");
+  expect(room.lifecycle(agentId)).toBe("running");
+  expect(await hooks(room, agentId, "agent.finish.after")).toEqual([]);
+
+  await room.agentSends({ frames: BUILD_ENDS });
+  const [finish] = await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(finish!.outcome).toEqual({ kind: "idle" });
+  expect(await hooks(room, agentId, "agent.turn.after")).toHaveLength(3);
+}, 60_000);
+
+test("S6 on ACP: the finish notice of an agent it watches starts a held agent's turn while its work still runs", async () => {
+  const room = await startRoom("acp-running-tools-notice-held-");
+  const child = await createSender(room);
+  const agentId = await createAgent(room, BUILD);
+  await subscribeTo(room, agentId, child);
+
+  await room.client.sendMessage(child, QUIET);
+  const ends = await waitForHooks(room, agentId, "agent.turn.after", 2);
+  expect(ends[1]!.result!.prompts[0]!.text).toContain(child);
+  expect(await room.methods()).not.toContain("session/cancel");
+  expect(room.lifecycle(agentId)).toBe("running");
+  expect(await hooks(room, agentId, "agent.finish.after")).toEqual([]);
+}, 60_000);
+
+test("S6 on ACP: a steer that comes during a prompt's turn does not cut it, and starts a turn once that one ends held", async () => {
+  const room = await startRoom("acp-running-tools-steer-turn-");
+  const { agentId, answer } = await createAskingAgent(room);
+  const sender = await createSender(room);
+  await expect(
+    room.client.sendMessage(agentId, "Use the other API", {
+      sourceAgentId: sender,
+      activeTurnBehavior: "steer",
+    }),
+  ).resolves.toMatchObject({ activeTurnBehavior: "queue" });
+  await new Promise((resolve) => setTimeout(resolve, DELIVERY_WINDOW_MS));
+  expect(await room.prompted("Use the other API")).toBe(0);
+
+  await answer();
+  const ends = await waitForHooks(room, agentId, "agent.turn.after", 2);
+  expect(ends[0]!.result!.finalText).toBe("Going on.");
+  expect(ends[1]!.result!.prompts[0]!.text).toContain("Use the other API");
+  expect(await room.methods()).not.toContain("session/cancel");
+  expect(room.lifecycle(agentId)).toBe("running");
+  expect(await hooks(room, agentId, "agent.finish.after")).toEqual([]);
+}, 60_000);
+
+test("S6 on ACP: a steer that comes during the agent's own turn waits for that turn's end, and starts one while the agent is still held", async () => {
+  const room = await startRoom("acp-running-tools-steer-own-");
+  const agentId = await createAgent(room, BUILD);
+  const sender = await createSender(room);
+  await room.agentSends({ frames: ["say:Still building."] });
+  await waitForHooks(room, agentId, "agent.turn.before", 2);
+  await room.client.sendMessage(agentId, "Use the other API", {
+    sourceAgentId: sender,
+    activeTurnBehavior: "steer",
+  });
+  await new Promise((resolve) => setTimeout(resolve, DELIVERY_WINDOW_MS));
+  expect(await room.prompted("Use the other API")).toBe(0);
+
+  await room.agentSends({ frames: ["usage"] });
+  const ends = await waitForHooks(room, agentId, "agent.turn.after", 3);
+  expect(ends[1]!.result!.finalText).toBe("Still building.");
+  expect(ends[2]!.result!.prompts[0]!.text).toContain("Use the other API");
+  expect(room.lifecycle(agentId)).toBe("running");
+}, 60_000);
+
+test("S6 on ACP: a person's Stop holds the steer that waited for the turn it stops, though the turn's work still runs", async () => {
+  const room = await startRoom("acp-running-tools-steer-stop-");
+  const { agentId } = await createAskingAgent(room);
+  const sender = await createSender(room);
+  await room.client.sendMessage(agentId, "Use the other API", {
+    sourceAgentId: sender,
+    activeTurnBehavior: "steer",
+  });
+
+  await room.client.cancelAgent(agentId);
+  const [stopped] = await waitForHooks(room, agentId, "agent.finish.after", 1);
+  expect(stopped!.outcome).toEqual({ kind: "stopped" });
+  await new Promise((resolve) => setTimeout(resolve, DELIVERY_WINDOW_MS));
+  expect(await room.prompted("Use the other API")).toBe(0);
+  expect(room.lifecycle(agentId)).toBe("idle");
+}, 60_000);
+
+test("S6 on ACP: a person's queued prompt and a plugin's idle delivery wait for the whole hold, past the turn a steer starts", async () => {
+  const room = await startRoom("acp-running-tools-queue-held-");
+  const agentId = await createAgent(room, BUILD);
+  const sender = await createSender(room);
+  await room.client.sendMessage(agentId, "When you are done", { activeTurnBehavior: "queue" });
+  await room.client.invokePluginRpc(PLUGIN_ID, "deliver", { agentId, text: "Room mail" });
+  await room.client.sendMessage(agentId, "Use the other API", {
+    sourceAgentId: sender,
+    activeTurnBehavior: "steer",
+  });
+  await waitForHooks(room, agentId, "agent.turn.after", 2);
+  await new Promise((resolve) => setTimeout(resolve, DELIVERY_WINDOW_MS));
+  expect(await room.prompted("Use the other API")).toBe(1);
+  expect(await room.prompted("When you are done")).toBe(0);
+  expect(await room.prompted("Room mail")).toBe(0);
+  expect(room.lifecycle(agentId)).toBe("running");
+
+  await room.agentSends({ frames: BUILD_ENDS });
+  await expect.poll(() => room.prompted("When you are done"), { timeout: 20_000 }).toBe(1);
+  await expect.poll(() => room.prompted("Room mail"), { timeout: 20_000 }).toBe(1);
 }, 60_000);
