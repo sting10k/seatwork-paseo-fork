@@ -1,6 +1,6 @@
 name: daemon
 
-# By hand only: builds and tests the daemon packages of a seatwork-0xx branch on Linux and Windows.
+# By hand only: builds and tests the daemon packages of a seatwork-0xx branch in parallel slices on Linux and Windows.
 on:
   workflow_dispatch:
     inputs:
@@ -9,12 +9,21 @@ on:
         required: true
         default: seatwork-022
         type: string
+      os:
+        description: "Runners to include"
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - ubuntu-latest
+          - windows-latest
 
 permissions:
   contents: read
 
 concurrency:
-  group: daemon-${{ inputs.ref }}
+  group: daemon-${{ inputs.ref }}-${{ inputs.os }}
   cancel-in-progress: false
 
 env:
@@ -88,15 +97,54 @@ env:
   STACK_CASES_FILTER: "tools.eager:|the agent endpoint offers and runs a plugin tool only for the agent it is attached to, on either protocol era|the agent endpoint withholds the tools its provider disables from the agent, on either protocol era|the agent endpoint refuses a client of either era with neither an agent's token nor the daemon's owner endpoint, and holds an agent's token to its own id"
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - name: Plan parallel slices
+        id: build
+        shell: node {0}
+        env:
+          TARGET_OS: ${{ inputs.os }}
+        run: |
+          const fs = require("node:fs");
+          const include = [];
+          const want = (os) => process.env.TARGET_OS === "both" || process.env.TARGET_OS === os;
+          if (want("ubuntu-latest")) {
+            include.push(
+              { os: "ubuntu-latest", label: "packages", slice: "packages", shard: "", second: false },
+              { os: "ubuntu-latest", label: "unit 1/2", slice: "unit", shard: "1/2", second: false },
+              { os: "ubuntu-latest", label: "unit 2/2", slice: "unit", shard: "2/2", second: false },
+              { os: "ubuntu-latest", label: "integration", slice: "integration", shard: "", second: true },
+              { os: "ubuntu-latest", label: "seams", slice: "seams", shard: "", second: false },
+            );
+          }
+          if (want("windows-latest")) {
+            include.push(
+              { os: "windows-latest", label: "packages", slice: "packages", shard: "", second: false },
+              { os: "windows-latest", label: "unit 1/4", slice: "unit", shard: "1/4", second: false },
+              { os: "windows-latest", label: "unit 2/4", slice: "unit", shard: "2/4", second: false },
+              { os: "windows-latest", label: "unit 3/4", slice: "unit", shard: "3/4", second: false },
+              { os: "windows-latest", label: "unit 4/4", slice: "unit", shard: "4/4", second: false },
+              { os: "windows-latest", label: "integration 1/2", slice: "integration", shard: "1/2", second: false },
+              { os: "windows-latest", label: "integration 2/2", slice: "integration", shard: "2/2", second: true },
+              { os: "windows-latest", label: "seams", slice: "seams", shard: "", second: false },
+            );
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
+          console.log(`Planned ${include.length} parallel jobs for os=${process.env.TARGET_OS}`);
+
   daemon:
-    name: daemon (${{ matrix.os }})
+    needs: plan
+    name: daemon (${{ matrix.os }} · ${{ matrix.label }})
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    # Room for the server steps on Windows under upstream's cap of 2 fork workers (packages/server/vitest.config.ts at 0.22.1).
-    timeout-minutes: 150
+    # Each parallel slice runs in ~6-13 min even under Windows's 2-worker cap (packages/server/vitest.config.ts at 0.22.1).
+    timeout-minutes: 45
     steps:
       - name: Log runner capacity
         run: |
@@ -170,6 +218,7 @@ jobs:
         run: npm run build:server
 
       - name: Seams and version
+        if: ${{ !cancelled() && matrix.slice == 'packages' }}
         shell: bash
         run: |
           seams=0
@@ -188,7 +237,7 @@ jobs:
 
       # Steps that leave tests out run vitest with their package script's flags, copied here; this step fails when a copied script changes.
       - name: Check the copied test scripts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' }}
         shell: node {0}
         run: |
           const fs = require("node:fs");
@@ -216,7 +265,7 @@ jobs:
       # Fails when an e2e file the stack adds or changes over its upstream tag (v + the root package.json version, fetched from upstream) is named by no step,
       # when a case the stack adds or renames in a file the second half filters is taken by no filter, and when STACK_CASES_FILTER names no case.
       - name: Check every stack e2e file is run
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' }}
         shell: node {0}
         run: |
           const { execFileSync } = require("node:child_process");
@@ -275,18 +324,18 @@ jobs:
           console.log(`${cases.filter((name) => stackCases.test(name)).length} cases of ${stackFile} taken by STACK_CASES_FILTER, every part of it a case.`);
 
       - name: protocol tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' }}
         run: npm run test --workspace=@getpaseo/protocol
 
       # Linux only, as upstream runs it.
       - name: relay tests
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' && runner.os == 'Linux' }}
         shell: node {0}
         env:
           DIR: packages/relay
           # src/e2e.test.ts: starts the relay through wrangler, which only the app and website declare.
           SKIP_FILE: src/e2e.test.ts
-        # Runs vitest in DIR as the package script does (ARGS; FILTER is the script's own -t), with the runner's own PATH and tools and node's own file name,
+        # Runs vitest in DIR as the package script does (ARGS; FILTER is the script's own -t; SHARD is vitest's --shard), with the runner's own PATH and tools and node's own file name,
         # leaving out by name the tests in SKIP (and SKIP_WINDOWS on Windows) by a negative lookahead in -t, and the file SKIP_FILE.
         run: &run_vitest |
           const { spawnSync } = require("node:child_process");
@@ -296,6 +345,7 @@ jobs:
           const dir = path.resolve(env.DIR);
           const skip = [env.SKIP, process.platform === "win32" && env.SKIP_WINDOWS].filter(Boolean).join("|");
           const args = ["run", ...(env.ARGS || "").split(/\s+/).filter(Boolean)];
+          if (env.SHARD) args.push("--shard", env.SHARD);
           if (env.SKIP_FILE) args.push("--exclude", env.SKIP_FILE);
           if (skip || env.FILTER) args.push("-t", "^" + (skip ? "(?!.*(?:" + skip + "))" : "") + (env.FILTER ? ".*(?:" + env.FILTER + ")" : ""));
           const own = path.join(dir, "node_modules", "vitest", "vitest.mjs");
@@ -309,15 +359,15 @@ jobs:
 
       # Linux only, as upstream runs it.
       - name: client tests
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' && runner.os == 'Linux' }}
         run: npm run test --workspace=@getpaseo/client
 
       - name: highlight tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' }}
         run: npm run test --workspace=@getpaseo/highlight
 
       - name: plugin SDK tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' }}
         shell: node {0}
         env:
           DIR: packages/plugin
@@ -326,27 +376,29 @@ jobs:
         run: *run_vitest
 
       - name: server unit tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'unit' }}
         shell: node {0}
         env:
           DIR: packages/server
           ARGS: --fileParallelism --exclude **/*.e2e.test.ts
+          SHARD: ${{ matrix.shard }}
           # agent/directory.test.ts "queryAgents filters by workspaceId, …": known on Windows, its fixture's temp path spells the query.
           SKIP_WINDOWS: queryAgents filters by workspaceId, cwd, statuses, labels, archived, and background
         run: *run_vitest
 
       - name: server integration tests, first half
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'integration' }}
         shell: node {0}
         env:
           DIR: packages/server
           ARGS: --fileParallelism ${{ env.INTEGRATION_FIRST_FILES }}
+          SHARD: ${{ matrix.shard }}
           # frame-compression "measures real wire bytes and latency over local E2EE relay …": starts the relay through wrangler, which only the app and website declare.
           SKIP: 'measures real wire bytes and latency over local E2EE relay \(ProtectedChannel Noise_NK\) on Paseo-shaped workloads'
         run: *run_vitest
 
       - name: server integration tests, second half
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'integration' && matrix.second }}
         shell: node {0}
         env:
           DIR: packages/server
@@ -361,7 +413,7 @@ jobs:
         run: *run_vitest
 
       - name: seam e2e tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'seams' }}
         shell: node {0}
         env:
           DIR: packages/server
@@ -370,7 +422,7 @@ jobs:
 
       # The cases the stack adds to agent-tools, whose other cases upstream's second half filters; "Check every stack e2e file is run" fails on a stack case no filter takes.
       - name: seam e2e tests, the stack's cases of agent-tools (tools.eager and the agent endpoint)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'seams' }}
         shell: node {0}
         env:
           DIR: packages/server
@@ -379,7 +431,7 @@ jobs:
         run: *run_vitest
 
       - name: built-in plugin tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' }}
         shell: node {0}
         env:
           DIR: plugins
@@ -389,7 +441,7 @@ jobs:
 
       # Linux only, as upstream runs it.
       - name: CLI source tests
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && matrix.slice == 'packages' && runner.os == 'Linux' }}
         shell: node {0}
         env:
           DIR: packages/cli
