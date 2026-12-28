@@ -20,7 +20,7 @@ function metaFor(prompt: string) {
   return { stub: { role: { text: prompt } } };
 }
 
-/** A plugin that reloads agents on request. */
+/** A plugin that reloads agents on request, tells the seams it sees, and asks S20 for the agents titled "Seat". */
 const pluginSource = `import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
@@ -29,6 +29,18 @@ const any = z.any();
 export default function contribute(server) {
   server.handle(defineRpc({ name: "reload", input: any, output: any }), ({ agentId, systemPrompt }) =>
     server.paseo.agents.ref(agentId).reload({ systemPrompt }).catch((error) => ({ refused: error.code })),
+  );
+  server.handle(defineRpc({ name: "seams", input: any, output: any }), () => server.seams);
+  server.addHook("agent.create.before", ({ request }) =>
+    request.config.title === "Seat"
+      ? {
+          ...request,
+          config: {
+            ...request.config,
+            providerOptions: { ...request.config.providerOptions, systemPromptMetaOnLoadOnly: true },
+          },
+        }
+      : request,
   );
   return () => undefined;
 }
@@ -272,3 +284,49 @@ test("S8: a create whose own options carry a bad value is refused with an error 
   // No agent's session opened: one would carry its prompt, which no probe gets.
   expect((await openings(fixture)).filter((request) => "_meta" in request.params)).toEqual([]);
 }, 60_000);
+
+test("S20: a plugin that sees the seam asks for it in an agent's create, over the provider's options: that agent's prompt comes by session/load alone, at its create, at S2's reload and after a restart", async () => {
+  const fixture = await createFixture();
+  const provider = { options: SESSION_OPTIONS, loadSession: true };
+  const first = await startDaemon(fixture, provider, false);
+  expect(await first.client.invokePluginRpc(PLUGIN_ID, "seams", {})).toContain("S20");
+  const agent = await first.client.createAgent({
+    config: {
+      provider: PROVIDER_ID,
+      cwd: fixture.workspace,
+      title: "Seat",
+      systemPrompt: "role one",
+    },
+  });
+  await first.client.sendMessage(agent.id, "hello");
+  expect((await first.client.waitForFinish(agent.id, 30_000)).status).toBe("idle");
+  const [sessionId] = await promptedSessions(fixture);
+  const own = async () =>
+    (await openings(fixture))
+      .filter((request) => (request.sessionId ?? request.params.sessionId) === sessionId)
+      .map((request) => [request.method, request.params._meta]);
+  const created = [
+    ["session/new", undefined],
+    ["session/load", metaFor("role one")],
+  ];
+  expect(await own()).toEqual(created);
+
+  await expect(
+    first.client.invokePluginRpc(PLUGIN_ID, "reload", {
+      agentId: agent.id,
+      systemPrompt: "role two",
+    }),
+  ).resolves.toEqual({ appliedTo: "live_session" });
+  const reloaded = [...created, ["session/load", metaFor("role two")]];
+  expect(await own()).toEqual(reloaded);
+  await stopDaemon(first);
+
+  const second = await startDaemon(fixture, provider, true);
+  onTestFinished(async () => {
+    await second.client.close();
+    await second.daemon.close();
+  });
+  await second.client.sendMessage(agent.id, "after restart");
+  expect((await second.client.waitForFinish(agent.id, 30_000)).status).toBe("idle");
+  expect(await own()).toEqual([...reloaded, ["session/load", metaFor("role two")]]);
+}, 90_000);
