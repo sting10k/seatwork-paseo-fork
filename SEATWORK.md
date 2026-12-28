@@ -28,8 +28,8 @@ older fork tags, and a plugin that found one on such a daemon would take it for 
 ## The seam list
 
 `server.seams: readonly string[]` on `PluginServerContext` lists the ids this build carries:
-`S1` to `S9` and `S20`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id; upstream
-Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
+`S1` to `S9` and `S20`. The list is `packages/server/src/server/plugins/seams.ts`, one line per id;
+upstream Paseo has no `seams`, so a plugin reads `server.seams?.includes("S2")`.
 
 ## What the fork leaves to upstream
 
@@ -833,9 +833,9 @@ into the ACP options schema. It goes under a provider entry's `options`, as upst
 
 - `systemPromptMeta`: the agent's system prompt goes at that path in the `_meta` of the agent's
   `session/new` (unless S20's key keeps it out), `session/load` and `session/resume`: the agent's
-  `systemPrompt`, then the daemon's appended prompt, a blank line between (tested on all three at the provider; that the daemon puts
-  its appended prompt in a reopened session's config is read, `prepareSessionConfig` in
-  `agent-manager.ts`). A plugin's `appendSystemPrompt` from `agent.open.before`, which upstream's
+  `systemPrompt`, then the daemon's appended prompt, a blank line between (tested on all three at the
+  provider; that the daemon puts its appended prompt in a reopened session's config is read,
+  `prepareSessionConfig` in `agent-manager.ts`). A plugin's `appendSystemPrompt` from `agent.open.before`, which upstream's
   `composeAgentSystemPrompt` adds for the providers that take a system prompt, is left out. An agent
   with no system prompt gets nothing at the path. No probe (the catalog's, the draft controls', the
   import list's, the diagnostic's) carries it, nor does any other request. Whether the agent reads it
@@ -1009,8 +1009,8 @@ one an agent is, its provider entry or its plugin must know). S20 is one more ke
   features, because a load may set them back (`loadNewSession` in `acp-agent.ts`). What the load
   replays is dropped, the session being new. Of the state a load's answer leaves out, what
   `session/new` said stands, so the configured model is still found and set.
-- An agent that does not offer `loadSession` is refused at its create, and its process closed: it
-  would run without its prompt. Its one empty session stays in the agent's own store.
+- An agent that does not offer `loadSession` is refused at its create, before a session is opened,
+  and its process closed: it would run without its prompt.
 - With no system prompt, or without `systemPromptMeta`, the key does nothing and no load is sent: an
   error there would leave a stored agent that cannot be opened. `false` is as absent: every request
   is S8's to the byte.
@@ -1024,7 +1024,7 @@ one an agent is, its provider entry or its plugin must know). S20 is one more ke
 never loads a session it has just opened.
 
 **Why a provider file changes.** As S8: the ACP provider alone opens the session. In `acp-agent.ts`,
-one call after `session/new` and the method it calls; what the options mean is in
+a check before `session/new`, one call after it and the method it calls; what the options mean is in
 `acp-session-options.ts`.
 
 **Upstream files:** `packages/server/src/server/agent/providers/acp-agent.ts`. Tested beside S8, in

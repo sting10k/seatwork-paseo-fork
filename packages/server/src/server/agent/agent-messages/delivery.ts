@@ -1132,7 +1132,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const running = isRunning(recipientId);
     if (running) inbox.cancelTimer = schedule(QUIET_MS, () => attempt(recipientId));
     const startsTurnNow = betweenTurns(recipientId);
-    if (startsTurnNow) rearmSteers(inbox);
+    // A dispatch still starting takes the slot: what it left behind waits for the turn it becomes.
+    if (startsTurnNow && !releasing.has(recipientId)) rearmSteers(inbox);
     const hasSteerableUrgent = inbox.messages.some(
       (message) =>
         canInterruptOrDirectSteer(message) ||

@@ -3590,6 +3590,31 @@ test("steers with different session modes start one turn each while background w
   await recipient.delivery.close();
 });
 
+test("a steer left behind by a mode change does not join the turn that change is slow to start", async () => {
+  const recipient = createRecipient({ canSteer: true, betweenTurns: true });
+  const admission = recipient.holdAdmission();
+  for (const sessionMode of ["plan", "full-access"]) {
+    await recipient.delivery.enqueue({
+      recipientId: "recipient",
+      messageId: sessionMode,
+      source: { kind: "agent-notification", agentId: "worker", event: "finished" },
+      text: "Worker finished",
+      sessionMode,
+      activeTurnBehavior: "steer",
+    });
+  }
+  await recipient.tick();
+  await recipient.tick(10_000);
+  await admission.release();
+  await recipient.tick(10_000);
+  expect(recipient.ids()).toEqual(["plan"]);
+
+  await recipient.endTurnHeld();
+  await recipient.tick();
+  expect(recipient.ids()).toEqual(["plan", "full-access"]);
+  await recipient.delivery.close();
+});
+
 test("a steer a Stop found in the queue waits like a queued message once a person's prompt reopens the queue", async () => {
   const recipient = createRecipient({ canSteer: false });
   recipient.send("steer", "steer-1");

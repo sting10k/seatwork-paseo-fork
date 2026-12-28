@@ -1,6 +1,7 @@
 // A stdio ACP agent for S8's, S20's and S6's tests. argv[2] is a JSON scenario:
 //   log:         a file each request is appended to as { method, params }, one JSON line each;
 //                a session/new line also names the session it opened
+//   pidFile:     a file it writes its process id to as it starts
 //   loadSession: the agent loads sessions (session/load); else it resumes them (session/resume)
 //   prompts:     by prompt text, { frames, stopReason, after }: the frames it sends, how the
 //                prompt ends (end_turn when absent), and frames sent in one write with the response
@@ -12,15 +13,16 @@
 //   control:     a file it reads lines from, each { frames } sent with no prompt open, or { exit }
 //   logCancels:  session/cancel is appended to the log too
 //   ignoreCancels: session/cancel ends no "hold" prompt, as an agent that hangs
-// A frame is "tool:<id>:<status>", "thought", "say:<text>", "plan", "info" (a session title) or
-// "usage", "user:<text>" (a person's message) or "mode:<id>" (the mode it is in now); "perm:<id>" asks permission for tool call <id>, and the frames after it wait for the
-// answer.
+// A frame is "tool:<id>:<status>", "thought", "say:<text>", "user:<text>" (a person's message),
+// "plan", "info" (a session title), "mode:<id>" (the mode it is in now) or "usage"; "perm:<id>" asks
+// permission for tool call <id>, and the frames after it wait for the answer.
 // A prompt "hold" runs until cancelled; any other prompt answers one chunk and ends with end_turn.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { AgentSideConnection, ndJsonStream } from "@agentclientprotocol/sdk";
 
 const scenario = JSON.parse(process.argv[2] ?? "{}");
+if (scenario.pidFile) writeFileSync(scenario.pidFile, String(process.pid));
 let sessions = 0;
 let session = null;
 const held = new Map();

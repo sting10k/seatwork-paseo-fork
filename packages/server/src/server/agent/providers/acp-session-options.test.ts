@@ -196,6 +196,7 @@ test.each([
 test.each([
   ["reports its state again", DEFAULTS],
   ["leaves its state out", {}],
+  ["gives null for its state", { modes: null, models: null, configOptions: null }],
 ])(
   "S20: a new session gets its system prompt from a session/load alone, then the configured mode, model and effort, when the load's answer %s",
   async (_, loaded) => {
@@ -269,17 +270,18 @@ test("S20: the load's answer stands over what the agent said before session/new 
   ]);
 });
 
-test("S20: an agent that cannot load sessions is refused, and its process ends", async () => {
+test("S20: an agent that cannot load sessions is refused before a session opens, and its process ends", async () => {
+  const pidFile = path.join(dir, "pid");
   await expect(
-    clientOn(ON_LOAD, { loadSession: false }).createSession({
+    clientOn(ON_LOAD, { loadSession: false, pidFile }).createSession({
       provider: "stub",
       cwd: dir,
       systemPrompt: "the role",
     }),
   ).rejects.toThrow("loadSession");
-  const [opened] = (await openings()) as Array<{ sessionId?: string }>;
-  // The stub names its process in the session's id.
-  const pid = Number(/^stub-session-(\d+)-/.exec(opened!.sessionId!)![1]);
+  expect(await openings()).toEqual([]);
+  const pid = Number(await readFile(pidFile, "utf8"));
+  expect(pid).toBeGreaterThan(0);
   await expect.poll(() => isRunning(pid), { timeout: 5_000 }).toBe(false);
 });
 

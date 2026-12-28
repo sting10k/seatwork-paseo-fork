@@ -2287,6 +2287,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       this.child = spawned.child;
       this.connection = spawned.connection;
       this.agentCapabilities = spawned.initialize.agentCapabilities ?? null;
+      const firstLoadMeta = acpFirstLoadMeta(this.config);
+      if (firstLoadMeta && !this.agentCapabilities?.loadSession) {
+        throw new Error(
+          `${this.provider}: systemPromptMetaOnLoadOnly requires ACP loadSession capability`,
+        );
+      }
 
       const response = await this.runACPRequest(() =>
         this.connection!.newSession({
@@ -2301,7 +2307,6 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       for (const update of this.earlySessionUpdates.splice(0)) {
         await this.sessionUpdate(update);
       }
-      const firstLoadMeta = acpFirstLoadMeta(this.config);
       if (firstLoadMeta) await this.loadNewSession(response, firstLoadMeta);
       await this.applyConfiguredOverrides();
     } catch (error) {
@@ -2317,11 +2322,6 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     opened: NewSessionResponse,
     meta: { _meta: Record<string, unknown> },
   ): Promise<void> {
-    if (!this.agentCapabilities?.loadSession) {
-      throw new Error(
-        `${this.provider}: systemPromptMetaOnLoadOnly requires ACP loadSession capability`,
-      );
-    }
     this.replayingHistory = true;
     const loaded = await this.runACPRequest(() =>
       this.connection!.loadSession({
