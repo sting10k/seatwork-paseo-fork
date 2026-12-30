@@ -20,6 +20,10 @@ export interface AgentToolDefinition {
   name: string;
   title?: string;
   description: string;
+  /** Load the tool up front where a provider defers MCP tools behind a search (Claude's tool search; on Codex, with the rest of Paseo's server). */
+  alwaysLoad?: boolean;
+  /** On Codex, run without the approval prompt Codex would give before an MCP tool call. */
+  preapproved?: boolean;
   input: z.ZodType;
   execute(input: unknown, context: AgentToolContext): AgentToolResult | Promise<AgentToolResult>;
 }
@@ -28,6 +32,8 @@ export function defineAgentTool<Input extends z.ZodType>(tool: {
   name: string;
   title?: string;
   description: string;
+  alwaysLoad?: boolean;
+  preapproved?: boolean;
   input: Input;
   execute(
     input: z.output<Input>,

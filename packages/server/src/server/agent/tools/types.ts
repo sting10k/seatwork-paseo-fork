@@ -45,6 +45,8 @@ export interface PaseoToolInlineImageOutput {
 export interface PaseoToolConfig {
   title?: string;
   description?: string;
+  /** Listed for eager loading where a provider defers MCP tools (see `eager-tool-meta.ts`). */
+  alwaysLoad?: boolean;
   inputSchema?: z.ZodRawShape | z.ZodType;
   outputSchema?: PaseoToolOutputSchema;
   inlineImageOutput?: PaseoToolInlineImageOutput;
