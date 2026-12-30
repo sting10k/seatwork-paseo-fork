@@ -7,6 +7,7 @@ import {
   type ProviderStreamLimitError,
 } from "@getpaseo/protocol/provider-line-reader";
 import { ACPProviderOptionsSchema } from "./acp-options.js";
+import { acpFirstLoadMeta, acpNewSessionMeta, acpSessionMeta } from "./acp-session-options.js";
 import { ACPRunningTools } from "./acp-running-tools.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive } from "../provider-options.js";
@@ -2286,11 +2287,18 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       this.child = spawned.child;
       this.connection = spawned.connection;
       this.agentCapabilities = spawned.initialize.agentCapabilities ?? null;
+      const firstLoadMeta = acpFirstLoadMeta(this.config);
+      if (firstLoadMeta && !this.agentCapabilities?.loadSession) {
+        throw new Error(
+          `${this.provider}: systemPromptMetaOnLoadOnly requires ACP loadSession capability`,
+        );
+      }
 
       const response = await this.runACPRequest(() =>
         this.connection!.newSession({
           cwd: this.config.cwd,
           mcpServers: this.acpMcpServers(),
+          ...acpNewSessionMeta(this.config),
         }),
       );
       this.sessionId = response.sessionId;
@@ -2299,10 +2307,41 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       for (const update of this.earlySessionUpdates.splice(0)) {
         await this.sessionUpdate(update);
       }
+      if (firstLoadMeta) await this.loadNewSession(response, firstLoadMeta);
       await this.applyConfiguredOverrides();
     } catch (error) {
       await this.closeAfterInitializationFailure(error);
     }
+  }
+
+  /**
+   * acp.systemPromptOnLoad: loads the session just opened, so its system prompt comes from a
+   * session/load alone. The session has no history, so what the load replays is dropped; state the
+   * answer leaves out stands.
+   */
+  private async loadNewSession(
+    opened: NewSessionResponse,
+    meta: { _meta: Record<string, unknown> },
+  ): Promise<void> {
+    this.replayingHistory = true;
+    const loaded = await this.runACPRequest(() =>
+      this.connection!.loadSession({
+        sessionId: opened.sessionId,
+        cwd: this.config.cwd,
+        mcpServers: this.acpMcpServers(),
+        ...meta,
+      }),
+    );
+    this.replayingHistory = false;
+    this.pendingUserMessage = null;
+    this.persistedHistory.length = 0;
+    this.applySessionState({
+      ...opened,
+      ...loaded,
+      modes: loaded.modes ?? opened.modes,
+      models: loaded.models ?? opened.models,
+      configOptions: loaded.configOptions ?? opened.configOptions,
+    });
   }
 
   /**

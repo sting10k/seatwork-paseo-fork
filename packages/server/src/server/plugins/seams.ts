@@ -10,4 +10,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "tools.eager", // agent tool alwaysLoad lists a tool eagerly, on Codex too; on Codex, preapproved runs it without an approval prompt
   "acp.systemPromptMeta", // a custom ACP provider's options: systemPromptMeta
   "acp.declaredModes", // a custom ACP provider may declare its modes; with its models too, nothing starts its program to list it; providers.probeAcp lists a program once
+  "acp.systemPromptOnLoad", // a custom ACP provider's options: systemPromptMetaOnLoadOnly gives a new session its systemPromptMeta by session/load alone
 ];

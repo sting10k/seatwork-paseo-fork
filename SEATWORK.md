@@ -36,6 +36,7 @@ plugin reads `server.seams?.includes("agent.reload")`. Each has its section belo
 - `tools.eager`
 - `acp.systemPromptMeta`
 - `acp.declaredModes`
+- `acp.systemPromptOnLoad`
 
 ## What the fork leaves to upstream
 
@@ -1009,6 +1010,44 @@ session opened in, and `fetchCatalog` calls it; `public-docs/reference/sdk.md` (
 `daemon-e2e/acp-declared-modes.e2e.test.ts` on a stand-in program,
 `agent/providers/test-utils/fake-acp-modes-agent.mjs`, and `agent/acp-declared-modes.snapshot.test.ts`
 (upstream's background refresh leaving custom ACP providers out, and the shutdown).
+
+## acp.systemPromptOnLoad: a new ACP session may get its system prompt by session/load alone
+
+Some ACP agents keep what `session/new` carried in the conversation itself and add to it what a later
+`session/load` carries, so after `agent.reload` the model reads both prompts. Such an agent,
+given its prompt by `session/load` alone, reads only the last one it was loaded with (seen on
+one agent; which one an agent is, its provider entry or its plugin must know).
+`acp.systemPromptOnLoad` is one more key beside `systemPromptMeta`, in the same
+`ACPSessionOptionsShape`; Paseo's code names no agent.
+
+- `systemPromptMetaOnLoadOnly: true`: a new session is opened without `_meta`, then loaded at once
+  with the `_meta` of `acp.systemPromptMeta`, and only then given the agent's configured mode,
+  model, effort and features, because a load may set them back (`loadNewSession` in `acp-agent.ts`).
+  What the load replays is dropped, the session being new. Of the state a load's answer leaves out,
+  what `session/new` said stands, so the configured model is still found and set.
+- An agent that does not offer `loadSession` is refused at its create, before a session is opened,
+  and its process closed: it would run without its prompt.
+- With no system prompt, or without `systemPromptMeta`, the key does nothing and no load is sent: an
+  error there would leave a stored agent that cannot be opened. `false` is as absent: every request
+  is `acp.systemPromptMeta`'s to the byte.
+- A reopened session is `acp.systemPromptMeta`'s case, unchanged: `session/load` or `session/resume`
+  carries the prompt.
+- An agent's own options go over its provider's (`mergeProviderOptions`) and are kept with the
+  agent, so a plugin may ask for the key in `agent.create.before`, for each agent it creates, and
+  knows then which agents were opened so. A daemon without `acp.systemPromptOnLoad` takes the key
+  and does nothing, so a plugin checks `acp.systemPromptOnLoad` first. A bad value is refused as
+  `acp.systemPromptMeta`'s is.
+
+**Why upstream does not give it.** Upstream sends an ACP agent no system prompt at all
+(`acp.systemPromptMeta`), and never loads a session it has just opened.
+
+**Why a provider file changes.** As `acp.systemPromptMeta`: the ACP provider alone opens the
+session. In `acp-agent.ts`, a check before `session/new`, one call after it and the method it calls;
+what the options mean is in `acp-session-options.ts`.
+
+**Upstream files:** `packages/server/src/server/agent/providers/acp-agent.ts`. Tested beside
+`acp.systemPromptMeta`, in `agent/providers/acp-session-options.test.ts` and
+`plugins/acp-session.e2e.test.ts`.
 
 ## Tests
 
