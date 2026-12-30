@@ -6,4 +6,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "agent.reload", // agents.ref(id).reload({ systemPrompt })
   "agent.deliver", // agents.ref(id).deliver(text, { when: "idle" | "now", messageId })
   "agent.hooks", // agent.create.before sees agentId, parentAgentId and labels; agent.open.before persistEnv keeps named env across resume
+  "agent.backgroundHold", // an agent stays running while its background work runs; agent.finish.after reports each finish once
 ];

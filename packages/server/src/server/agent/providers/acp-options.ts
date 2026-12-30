@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ACPRunningToolsOptionsShape } from "./acp-running-tools.js";
 
 export const ACPProviderOptionsSchema = z
   .object({
@@ -16,5 +17,6 @@ export const ACPProviderOptionsSchema = z
         terminal: z.boolean().optional(),
       })
       .optional(),
+    ...ACPRunningToolsOptionsShape,
   })
   .passthrough();

@@ -304,6 +304,7 @@ test.each([
   ["agent.turn_ended", "agent.turn.after"],
   ["agent.permission_requested", "agent.permission.before"],
   ["agent.permission_resolved", "agent.permission.after"],
+  ["agent.finished", "agent.finish.after"],
 ] as const)("legacy %s registers only %s across the process boundary", (oldName, newName) => {
   const hooks = new PluginHookHandlers(() => {});
   const handler = async () => {};

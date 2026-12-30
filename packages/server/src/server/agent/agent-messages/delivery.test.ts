@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { writeUploadedImage } from "../../file-upload/index.js";
+import { describeAgentMessage } from "./guidance.js";
 import {
   createAgentMessageDelivery,
   createMemoryAgentMessageQueueStore,
@@ -1142,6 +1143,8 @@ function createRecipient(
     canSteer?: boolean;
     steerDisposition?: "steered" | "turn_started";
     refuseSteer?: boolean;
+    /** No turn runs; background work alone keeps the recipient running. */
+    betweenTurns?: boolean;
     outOfBand?: (prompt: AgentPromptInput) => boolean;
     store?: AgentMessageQueueStore;
     onPrompt?: (recipientId: string) => boolean;
@@ -1161,6 +1164,8 @@ function createRecipient(
   const settleListeners = new Set<(recipientId: string) => void>();
   const stopListeners = new Set<(recipientId: string) => void>();
   let running = options.running ?? true;
+  let betweenTurns = options.betweenTurns ?? false;
+  let turnTakesNextStart = false;
   const answered = Promise.resolve();
   let providerAnswer: Promise<void> = answered;
   let managerReady: Promise<void> = answered;
@@ -1172,6 +1177,7 @@ function createRecipient(
     canSteer: () => options.canSteer ?? true,
     onPrompt: options.onPrompt,
     awaitStart: options.awaitStart,
+    betweenTurns: () => betweenTurns,
     subscribe: (listener) => {
       settleListeners.add(listener);
       return () => settleListeners.delete(listener);
@@ -1191,6 +1197,11 @@ function createRecipient(
     dispatch: async (request) => {
       // The manager admits the prompt, the provider gets it, and the provider answers.
       await managerReady;
+      if (turnTakesNextStart) {
+        turnTakesNextStart = false;
+        betweenTurns = false;
+        throw new AgentTurnBusyError("Agent recipient is running");
+      }
       if (!request.admit()) throw new Error("The prompt was not admitted");
       const wasRunning = running;
       if (
@@ -1212,6 +1223,7 @@ function createRecipient(
       });
       // An accepted dispatch leaves the recipient with a running turn.
       running = true;
+      betweenTurns = false;
       await providerAnswer;
       if (
         options.steerDisposition &&
@@ -1325,6 +1337,7 @@ function createRecipient(
                 : undefined;
             recordReceived(joinedIds ?? [messageId]);
             running = true;
+            betweenTurns = false;
             return {
               disposition: "turn_started" as const,
               started: outcome.started ?? Promise.resolve(),
@@ -1345,13 +1358,25 @@ function createRecipient(
     },
     async endTurn() {
       running = false;
+      betweenTurns = false;
       for (const listener of settleListeners) listener("recipient");
       await settle();
+    },
+    /** The turn ends, and background work it started keeps the recipient running. */
+    async endTurnHeld() {
+      betweenTurns = true;
+      for (const listener of settleListeners) listener("recipient");
+      await settle();
+    },
+    /** A turn of the recipient's own starts before the next dispatch does. */
+    loseNextStart() {
+      turnTakesNextStart = true;
     },
     /** Stop / cancel_agent: the manager announces the stop, then the turn settles. */
     async stop() {
       for (const listener of stopListeners) listener("recipient");
       running = false;
+      betweenTurns = false;
       for (const listener of settleListeners) listener("recipient");
       await settle();
     },
@@ -3634,6 +3659,246 @@ test("a non-steering provider keeps agent and finish steers queued until turn en
   ]);
   await recipient.delivery.close();
 });
+
+test("an agent's steer starts a turn at once when only background work keeps a non-steering recipient running", async () => {
+  const recipient = createRecipient({ canSteer: false, betweenTurns: true });
+  const receipt = await recipient.delivery.enqueue({
+    recipientId: "recipient",
+    messageId: "steer-1",
+    source: { kind: "agent-message", agentId: "worker" },
+    text: "Use the other API",
+    activeTurnBehavior: "steer",
+  });
+  expect(receipt.activeTurnBehavior).toBe("steer");
+  await recipient.settle();
+  expect(recipient.ids()).toEqual(["steer-1"]);
+  await recipient.delivery.close();
+});
+
+test("a finish notice starts a turn after its quiet window when only background work keeps a non-steering recipient running", async () => {
+  const recipient = createRecipient({ canSteer: false, betweenTurns: true });
+  await recipient.delivery.enqueue({
+    recipientId: "recipient",
+    messageId: "finish-1",
+    source: { kind: "agent-notification", agentId: "worker", event: "finished" },
+    text: "Worker finished",
+    activeTurnBehavior: "steer",
+  });
+  await recipient.tick();
+  expect(recipient.ids()).toEqual(["finish-1"]);
+  await recipient.delivery.close();
+});
+
+test.each([
+  { kind: "agent-message", agentId: "worker" },
+  { kind: "agent-notification", agentId: "worker", event: "finished" },
+] as const)(
+  "a steer ($kind) queued behind a non-steering recipient's turn starts one when that turn ends with background work left, and a queued message waits on",
+  async (source) => {
+    const recipient = createRecipient({ canSteer: false });
+    const steer = await recipient.delivery.enqueue({
+      recipientId: "recipient",
+      messageId: "steer-1",
+      source,
+      text: "Worker finished",
+      activeTurnBehavior: "steer",
+    });
+    expect(steer.activeTurnBehavior).toBe("queue");
+    recipient.send("queue", "queue-1");
+    await recipient.tick(10_000);
+    expect(recipient.ids()).toEqual([]);
+
+    await recipient.endTurnHeld();
+    await recipient.tick();
+    expect(recipient.ids()).toEqual(["steer-1"]);
+
+    await recipient.endTurnHeld();
+    await recipient.tick(10_000);
+    expect(recipient.ids()).toEqual(["steer-1"]);
+    await recipient.endTurn();
+    expect(recipient.ids()).toEqual(["steer-1", "queue-1"]);
+    await recipient.delivery.close();
+  },
+);
+
+test("a steer that loses its start to another turn waits for that turn, then starts one while background work remains", async () => {
+  const recipient = createRecipient({ canSteer: false, betweenTurns: true });
+  recipient.loseNextStart();
+  recipient.send("steer", "steer-1");
+  await recipient.settle();
+  await recipient.tick(10_000);
+  expect(recipient.ids()).toEqual([]);
+  expect(await recipient.delivery.list("recipient")).toMatchObject({
+    held: false,
+    items: [{ id: "steer-1", state: "queued", urgency: null }],
+  });
+
+  await recipient.endTurnHeld();
+  await recipient.tick();
+  expect(recipient.ids()).toEqual(["steer-1"]);
+  await recipient.delivery.close();
+});
+
+test("a refused steer that gets its turn back once only background work remains is no longer reported as refused", async () => {
+  const recipient = createRecipient({ canSteer: true });
+  const enqueue = () =>
+    recipient.delivery.enqueue({
+      recipientId: "recipient",
+      messageId: "steer-1",
+      source: { kind: "agent-message", agentId: "worker" },
+      text: "Use the other API",
+      activeTurnBehavior: "steer",
+    });
+  recipient.loseNextStart();
+  const refused = await enqueue();
+  expect((await enqueue()).guidance).toBe(refused.guidance);
+
+  const admission = recipient.holdAdmission();
+  await recipient.endTurnHeld();
+  await recipient.tick();
+  const starting = await enqueue();
+  expect(starting.status).toBe("queued");
+  // No turn runs, so the sender reads what it would of a recipient at rest.
+  expect(starting.guidance).toBe(
+    describeAgentMessage({
+      status: "queued",
+      reason: "queued",
+      activeTurnBehavior: "steer",
+      running: false,
+      canSteer: true,
+      immediateWhenIdle: false,
+    }),
+  );
+
+  await admission.release();
+  expect(recipient.ids()).toEqual(["steer-1"]);
+  await recipient.delivery.close();
+});
+
+test("steers with different session modes start one turn each while background work remains", async () => {
+  const recipient = createRecipient({ canSteer: false, betweenTurns: true });
+  for (const sessionMode of ["plan", "full-access"]) {
+    await recipient.delivery.enqueue({
+      recipientId: "recipient",
+      messageId: sessionMode,
+      source: { kind: "agent-notification", agentId: "worker", event: "finished" },
+      text: "Worker finished",
+      sessionMode,
+      activeTurnBehavior: "steer",
+    });
+  }
+  await recipient.tick();
+  await recipient.tick(10_000);
+  expect(recipient.ids()).toEqual(["plan"]);
+
+  await recipient.endTurnHeld();
+  await recipient.tick();
+  expect(recipient.ids()).toEqual(["plan", "full-access"]);
+  await recipient.delivery.close();
+});
+
+test("a steer left behind by a mode change does not join the turn that change is slow to start", async () => {
+  const recipient = createRecipient({ canSteer: true, betweenTurns: true });
+  const admission = recipient.holdAdmission();
+  for (const sessionMode of ["plan", "full-access"]) {
+    await recipient.delivery.enqueue({
+      recipientId: "recipient",
+      messageId: sessionMode,
+      source: { kind: "agent-notification", agentId: "worker", event: "finished" },
+      text: "Worker finished",
+      sessionMode,
+      activeTurnBehavior: "steer",
+    });
+  }
+  await recipient.tick();
+  await recipient.tick(10_000);
+  await admission.release();
+  await recipient.tick(10_000);
+  expect(recipient.ids()).toEqual(["plan"]);
+
+  await recipient.endTurnHeld();
+  await recipient.tick();
+  expect(recipient.ids()).toEqual(["plan", "full-access"]);
+  await recipient.delivery.close();
+});
+
+test("a steer a Stop found in the queue waits like a queued message once a person's prompt reopens the queue", async () => {
+  const recipient = createRecipient({ canSteer: false });
+  recipient.send("steer", "steer-1");
+  await recipient.settle();
+  await recipient.stop();
+  await recipient.person("Go on", "person-1");
+  await recipient.endTurnHeld();
+  await recipient.tick(10_000);
+  expect(recipient.received).toEqual(["person-1"]);
+
+  await recipient.endTurn();
+  expect(recipient.received).toEqual(["person-1", "steer-1"]);
+  await recipient.delivery.close();
+});
+
+test("a queued steer a person promotes to an interrupt stays an interrupt when its first start is lost", async () => {
+  const recipient = createRecipient({ canSteer: false });
+  recipient.send("steer", "steer-1");
+  await recipient.settle();
+  recipient.loseNextStart();
+  await recipient.delivery.promote("recipient", "steer-1", "interrupt");
+  await recipient.settle();
+  expect(recipient.sent).toEqual([]);
+
+  await recipient.endTurnHeld();
+  await recipient.tick();
+  expect(recipient.sent).toMatchObject([{ ids: ["steer-1"], behavior: "interrupt" }]);
+  await recipient.delivery.close();
+});
+
+test("a steer between turns takes the agents' messages queued before it and leaves a person's queued prompt waiting", async () => {
+  const recipient = createRecipient({ canSteer: false, betweenTurns: true });
+  await recipient.delivery.enqueue({
+    recipientId: "recipient",
+    messageId: "human-1",
+    text: "When you are done",
+    activeTurnBehavior: "queue",
+  });
+  recipient.send("queue", "agent-1");
+  recipient.send("steer", "steer-1");
+  await recipient.settle();
+  expect(recipient.ids()).toEqual(["agent-1", "steer-1"]);
+
+  await recipient.endTurnHeld();
+  await recipient.tick(10_000);
+  expect(recipient.ids()).toEqual(["agent-1", "steer-1"]);
+  await recipient.endTurn();
+  expect(recipient.ids()).toEqual(["agent-1", "steer-1", "human-1"]);
+  await recipient.delivery.close();
+});
+
+test.each([true, false])(
+  "between turns, a receipt tells the sender what a recipient at rest or one that can steer would do (can steer: %s)",
+  async (canSteer) => {
+    const receiptOf = async (
+      activeTurnBehavior: "queue" | "steer" | "interrupt",
+      state: { running: boolean; canSteer: boolean; betweenTurns?: boolean },
+    ) => {
+      const recipient = createRecipient(state);
+      const { activeTurnBehavior: behavior, guidance } = await recipient.delivery.enqueue({
+        recipientId: "recipient",
+        source: { kind: "agent-message", agentId: "sender" },
+        text: "report",
+        activeTurnBehavior,
+      });
+      await recipient.delivery.close();
+      return { behavior, guidance };
+    };
+    const between = { running: true, canSteer, betweenTurns: true };
+    const atRest = { running: false, canSteer };
+    expect(await receiptOf("steer", between)).toEqual(await receiptOf("steer", atRest));
+    expect(await receiptOf("interrupt", between)).toEqual(await receiptOf("interrupt", atRest));
+    expect(await receiptOf("queue", between)).toEqual(
+      await receiptOf("queue", { running: true, canSteer: true }),
+    );
+  },
+);
 
 test("deliver preserves queued batches across AgentTurnBusyError on steer and transient AbortError / RPC errors", async () => {
   const clock = createClock();
