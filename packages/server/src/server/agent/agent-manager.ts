@@ -226,6 +226,7 @@ import {
   resolveStoredAgentUpdatedAt,
   toAgentPersistenceHandle,
 } from "../persistence-hooks.js";
+import { AgentRunningError, type AgentReloadOptions } from "./agent-reload.js";
 
 const RELOAD_SESSION_CLOSE_TIMEOUT_MS = 3_000;
 const INTERRUPT_SESSION_TIMEOUT_MS = 30_000;
@@ -2013,6 +2014,26 @@ export class AgentManager {
     return (await this.refreshPluginTools(agentId)).stale && this.isPluginSessionIdle(agentId);
   }
 
+  /**
+   * Refuses a reload that would cut a turn, or the background work whose process it would close. A provider that says
+   * what will wake it (Claude) is taken at its word: its inventory also lists tasks that are no activity. One that does
+   * not is asked whether its process may stop too, as its inventory can lag a turn's end.
+   */
+  private async refuseBusyReload(agentId: string): Promise<void> {
+    if (this.hasInFlightRun(agentId)) throw new AgentRunningError(agentId, "turn");
+    const session = this.getAgent(agentId)?.session;
+    if (!session) return;
+    const isWorking = session.hasPendingWakeup
+      ? session.hasPendingWakeup() || this.runningProviderSubagents.has(agentId)
+      : !(await this.canStopPluginSession(agentId, session)) || !this.isPluginSessionIdle(agentId);
+    if (isWorking) {
+      throw new AgentRunningError(
+        agentId,
+        this.hasInFlightRun(agentId) ? "turn" : "background_work",
+      );
+    }
+  }
+
   private isPluginSessionIdle(agentId: string): boolean {
     const agent = this.getAgent(agentId);
     if (!agent || agent.lifecycle === "closed" || this.hasInFlightRun(agentId)) return false;
@@ -3525,14 +3546,11 @@ export class AgentManager {
   reloadAgentSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: {
-      rehydrateFromDisk?: boolean;
-      requireVoiceSpeak?: boolean;
-      caller?: DaemonCaller;
-    },
+    options?: AgentReloadOptions,
   ): Promise<ManagedAgent> {
     return this.trackAgentRegistrationOperation(
       this.runLifecycleMutation(agentId, async () => {
+        if (options?.refuseBusy) await this.refuseBusyReload(agentId);
         await this.reconcilePendingProviderSwitchUnlocked(agentId);
         return (await this.reloadSession(agentId, overrides, options)).agent;
       }),
@@ -4036,11 +4054,7 @@ export class AgentManager {
   private reloadSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: {
-      rehydrateFromDisk?: boolean;
-      requireVoiceSpeak?: boolean;
-      caller?: DaemonCaller;
-    },
+    options?: AgentReloadOptions,
   ): Promise<{ agent: ManagedAgent; rewind: RewindSettlement }> {
     return this.launchAgent(agentId, () => this.reopenAgentSession(agentId, overrides, options));
   }
@@ -4068,11 +4082,7 @@ export class AgentManager {
   private async reopenAgentSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: {
-      rehydrateFromDisk?: boolean;
-      requireVoiceSpeak?: boolean;
-      caller?: DaemonCaller;
-    },
+    options?: AgentReloadOptions,
   ): Promise<{ agent: ManagedAgent; rewind: RewindSettlement }> {
     this.assertAcceptingAgentRegistrations();
     let existing = this.requireSessionAgent(agentId);

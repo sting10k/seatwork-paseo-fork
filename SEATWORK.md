@@ -29,6 +29,7 @@ holds the type, `plugins/plugin-process.ts` hands it over). Upstream Paseo has n
 plugin reads `server.seams?.includes("agent.reload")`. Each has its section below:
 
 - `turn.result`
+- `agent.reload`
 
 ## What the fork leaves to upstream
 
@@ -238,6 +239,80 @@ has no end.
 `agent/agent-messages/envelope.ts` (the notice's source on its item), `agent/agent-messages/envelope.test.ts`;
 `public-docs/reference/plugins.md`. New: `plugins/lifecycle/turns.ts`, `plugins/lifecycle/turns.test.ts`, `agent/agent-messages/notice-source.ts`, `plugins/turns.e2e.test.ts`,
 and with `agent.deliver` `plugins/turn-deliveries.e2e.test.ts`.
+
+## agent.reload: reload an agent's system prompt
+
+A plugin gives an agent a new system prompt, which it keeps, and learns whether a live session or
+only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
+`PaseoAgentReloadOptions`, `PaseoAgentReloadResult` and `PaseoAgentReloadError`, in
+`packages/client/src/index.ts`.
+
+- An open, idle agent: its session is closed and resumed with the new prompt. Agent id, provider
+  session and timeline stay. Answers `live_session`.
+- An agent that is not open: the stored record's `config.systemPrompt` is replaced, and the next
+  open resumes with it. Answers `stored_agent`.
+- A running agent, a pending permission included, is refused with `code: "agent_running"`: a reload
+  never cancels a turn. The check runs inside the agent's lifecycle mutation (`refuseBusyReload` in
+  `agent/agent-manager.ts`). A turn the provider starts on its own after the check ends with
+  `turn.result`'s `agent_reloaded` cut.
+- **An agent at rest whose background work runs** is refused with the same code, because the reload
+  would end that work with the provider's process. Upstream makes such an agent `idle`, so the check
+  reads upstream's own signals. Every agent is refused while a provider subagent of it runs. Beyond
+  that:
+  - **A provider with `hasPendingWakeup` (Claude)** is refused while it says a turn will start by
+    itself: a live task, an end its model has yet to be told, a one-shot `ScheduleWakeup`.
+    - A task Claude marks `ambient` (no activity, such as a watcher) or `awaited` refuses no reload,
+      while listed or after: it may run as long as the agent, or leave the list without a
+      `task_notification`. A reload ends it. The fork leaves such tasks out of `hasPendingWakeup`
+      itself (`isQuietTask` in `agent/providers/claude/runtime-safety.ts`), so upstream's agent
+      subscriptions no longer wait on one that left the list so; the inventory they also read, and
+      `canStopRuntime()`, still count them.
+    - Any other task that leaves the list without a `task_notification` keeps the agent refused until
+      its Claude process ends. Claude's SDK says a task can, "as when its process ends".
+    - The inventory is not asked, because it lists the marked tasks too; nor is `canStopRuntime()`,
+      which also says no for a recurring cron, which never settles, and for a CLI that sends no list
+      of tasks: such an agent would never reload. A reload ends a session's recurring cron.
+    - After a person stops a task the agent is refused until its next turn has ended
+      (`notificationTurnId`).
+  - **Any other provider** is refused while its background work inventory lists work, as upstream's
+    reopen for a changed plugin has it (`isPluginSessionIdle`), or while `canStopRuntime()`, where it
+    has one, does not say yes within its bound. The inventory can lag a turn's end: Codex reads it by
+    a request that end starts.
+    - A no that comes from such an open request passes, and the caller asks again. One from a provider
+      that cannot answer does not: a probe that fails or hangs each time, a Codex app server without
+      `thread/backgroundTerminals/list`, an exited provider process. Asking again does not help there:
+      the agent keeps its prompt until its session is closed, and a reload asked then is stored.
+- The prompt is persisted with the agent record and survives a daemon restart.
+- What a reload changes at the model is the provider's: the new prompt reaches the model only where
+  the provider sends a system prompt when it opens the session again. Upstream's custom ACP provider
+  (`extends: "acp"`) sends none; its bundled Antigravity provider does (see
+  `acp.pluginSystemPromptOnLoad`).
+- **On Claude**, upstream (#13170) keeps the system prompt Claude Code recorded for a conversation
+  while the composed append (the agent's system prompt with what the daemon and plugins append) is
+  the one a receipt in the session's persistence names (`planPromptSnapshot` in
+  `agent/providers/claude/agent.ts`); a resume without a matching receipt sends
+  `systemPrompt.snapshot: false`, and that conversation sends it at every later launch. So: a live
+  reload with a changed prompt resumes with `snapshot: false` and the new prompt; a live reload with
+  the same prompt keeps the record; a stored reload sends nothing and the next open does the same
+  by the same rule, as the record keeps its persistence. A conversation whose persistence holds no
+  receipt, and one already detached, sends `snapshot: false` at every launch, whatever the text.
+
+Wire: `agent.reload.request` → `agent.reload.response` (`AgentReloadRequestMessageSchema`,
+`AgentReloadResponseMessageSchema` in `packages/protocol/src/messages.ts`), permission
+`workspace.write`.
+
+**Why upstream does not give it.** Upstream's `reload({ requestId })` refreshes a session with the
+config it has and cancels a running turn; nothing changes a live agent's system prompt.
+
+**Why a provider file changes.** The marks are on Claude's list of tasks, which `runtime-safety.ts`
+keeps, and nothing it hands on carries them. Its edit is a set, what fills and empties it, and the test of a mark.
+
+**Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
+`packages/client/src/index.ts`, and under `packages/server/src/server`: `agent/agent-manager.ts`
+(`refuseBusyReload`), `agent/providers/claude/runtime-safety.ts`, `session.ts`,
+`authorization/operation-permissions.ts`, `session/session-scope-guard.ts` (the request is held to
+the caller's scope). New:
+`agent/agent-reload.ts`, `agent/agent-reload.test.ts`; tested in `plugins/plugin-sdk-seams.e2e.test.ts`.
 
 ## Tests
 

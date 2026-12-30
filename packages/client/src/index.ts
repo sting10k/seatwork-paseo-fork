@@ -758,6 +758,30 @@ export type PaseoAgentCommandsResult = ListCommandsResponse["payload"];
 
 export type PaseoAgentUpdate = Extract<SessionOutboundMessage, { type: "agent_update" }>["payload"];
 
+export interface PaseoAgentReloadOptions {
+  systemPrompt: string;
+  requestId?: string;
+}
+
+export interface PaseoAgentReloadResult {
+  /** live_session: the open session was reopened; stored_agent: applies when the agent next opens. */
+  appliedTo: "live_session" | "stored_agent";
+}
+
+type PaseoAgentReloadErrorCode = "agent_running";
+
+/** A reload the daemon refused; `code` is "agent_running" while a turn or background work of the agent runs. */
+export class PaseoAgentReloadError extends Error {
+  constructor(
+    readonly agentId: string,
+    readonly code: PaseoAgentReloadErrorCode | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PaseoAgentReloadError";
+  }
+}
+
 export type PaseoAgentStream = Extract<SessionOutboundMessage, { type: "agent_stream" }>["payload"];
 
 export type PaseoAgentUpdateHandler = (update: PaseoAgentUpdate) => void;
@@ -942,6 +966,11 @@ export interface PaseoAgentHandle {
   readonly providerSubagents: PaseoAgentProviderSubagentsHandle;
   current(): PaseoAgent | null;
   refresh(requestId?: string): Promise<PaseoAgentRefetchResult | null>;
+  /**
+   * Gives the agent a new system prompt, keeping its id and conversation. Never cancels a turn or
+   * ends background work: meanwhile it is refused with code "agent_running"; reload it once both end.
+   */
+  reload(options: PaseoAgentReloadOptions): Promise<PaseoAgentReloadResult>;
   /**
    * Reopens the provider session with current configuration, rerunning session-open hooks.
    * Interrupts a running turn and returns the refreshed snapshot.
@@ -2019,12 +2048,24 @@ function createAgentHandleFactory(
         current = result?.agent ?? null;
         return result;
       },
-      reload: async (options) => {
+      reload: (async (options?: { requestId?: string; systemPrompt?: string }) => {
+        // With a systemPrompt this is SEATWORK.md agent.reload, which refuses a running agent.
+        if (options?.systemPrompt !== undefined) {
+          const result = await daemonClient.reloadAgent(
+            id,
+            options.systemPrompt,
+            options.requestId,
+          );
+          if (!result.appliedTo) {
+            throw new PaseoAgentReloadError(id, result.code, result.error ?? "Agent reload failed");
+          }
+          return { appliedTo: result.appliedTo };
+        }
         await daemonClient.refreshAgent(id, options?.requestId);
         const result = await daemonClient.fetchAgent({ agentId: id });
         current = result?.agent ?? null;
         return result;
-      },
+      }) as PaseoAgentHandle["reload"],
       send: async (text, options) => {
         await daemonClient.sendAgentMessage(id, text, toSendMessageOptions(options));
       },

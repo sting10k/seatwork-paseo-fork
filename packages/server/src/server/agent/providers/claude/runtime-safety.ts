@@ -17,6 +17,8 @@ export class ClaudeRuntimeSafety {
   private liveTasks: readonly ClaudeBackgroundTask[] = [];
   private published: AgentBackgroundWorkInput[] | undefined;
   private readonly awaitingNotifications = new Set<string>();
+  /** Seatwork fork (agent.reload): the tasks above whose end will wake the agent. */
+  private readonly awaitingWakeups = new Set<string>();
   private readonly monitorTools = new Set<string>();
   private readonly toolInputs = new Map<string, { description?: string; command?: string }>();
   private readonly taskTools = new Map<string, string>();
@@ -38,6 +40,7 @@ export class ClaudeRuntimeSafety {
     this.liveTasks = [];
     this.published = undefined;
     this.awaitingNotifications.clear();
+    this.awaitingWakeups.clear();
     this.monitorTools.clear();
     this.toolInputs.clear();
     this.taskTools.clear();
@@ -75,10 +78,13 @@ export class ClaudeRuntimeSafety {
   /**
    * True while a live background task or an undelivered task notification will start a turn,
    * or a one-shot wakeup is scheduled. Recurring crons are excluded: they never settle.
+   * Seatwork fork (agent.reload): so are quiet tasks, which may never end or say so.
    */
   hasPendingWakeup(): boolean {
     return (
-      this.liveTasks.length > 0 || this.awaitingNotifications.size > 0 || this.oneShotWakeups > 0
+      this.liveTasks.some((task) => !isQuietTask(task)) ||
+      this.awaitingWakeups.size > 0 ||
+      this.oneShotWakeups > 0
     );
   }
 
@@ -165,11 +171,20 @@ export class ClaudeRuntimeSafety {
     if (message.subtype === "background_tasks_changed") {
       this.inventoryState = "supported";
       this.liveTasks = message.tasks;
-      for (const task of this.liveTasks) this.awaitingNotifications.add(task.task_id);
+      for (const task of this.liveTasks) this.awaitEnd(task);
       return true;
     }
-    if (message.subtype === "task_notification") this.awaitingNotifications.delete(message.task_id);
+    if (message.subtype === "task_notification") {
+      this.awaitingNotifications.delete(message.task_id);
+      this.awaitingWakeups.delete(message.task_id);
+    }
     return false;
+  }
+
+  private awaitEnd(task: ClaudeBackgroundTask): void {
+    this.awaitingNotifications.add(task.task_id);
+    if (isQuietTask(task)) this.awaitingWakeups.delete(task.task_id);
+    else this.awaitingWakeups.add(task.task_id);
   }
 
   canStopRuntime(): boolean {
@@ -201,6 +216,13 @@ export class ClaudeRuntimeSafety {
       return item;
     });
   }
+}
+
+/** Seatwork fork (agent.reload): Claude flags a task that is no activity `ambient`, one a turn waits on `awaited`. */
+function isQuietTask(task: object): boolean {
+  return (
+    ("ambient" in task && task.ambient === true) || ("awaited" in task && task.awaited === true)
+  );
 }
 
 function sameInventory(
