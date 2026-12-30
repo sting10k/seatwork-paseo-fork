@@ -28,6 +28,8 @@ so an id once given keeps its meaning.
 holds the type, `plugins/plugin-process.ts` hands it over). Upstream Paseo has no `seams`, so a
 plugin reads `server.seams?.includes("agent.reload")`. Each has its section below:
 
+- `turn.result`
+
 ## What the fork leaves to upstream
 
 - **Agent messages the fork wrote raw.** While the fork carried upstream's PR #7523, it wrote an
@@ -162,6 +164,80 @@ plugin reads `server.seams?.includes("agent.reload")`. Each has its section belo
     `launchContract`); upstream (#11938) also defers the reopen while provider subagents,
     background work, or `canStopRuntime()` say the runtime is not safe to stop. The gap above stays, so reload a plugin only while
     the room it serves is quiet, with a source that builds.
+
+## turn.result: a turn's result, structured
+
+Plugins get a turn id that is unique for the agent's whole life, what the turn did when it ends, and
+a turn end for every turn they saw start, including one cut by a runtime close or a daemon that
+stopped without closing it.
+
+The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`, `PluginTurn`,
+`PluginTurnOutcome`, `PLUGIN_TURN_CUT_CAUSE`, `PluginTurnResult` and the types it holds, in
+`packages/plugin/src/server/lifecycle.ts`; for a plugin's author, `public-docs/reference/plugins.md`,
+"Turns on the Seatwork fork". The result's bounds are the constants at the head of
+`packages/server/src/server/plugins/lifecycle/turns.ts` (`RESULT_ITEMS`, `RESULT_CHARS`,
+`TURN_PROMPTS`), which also builds `turn.id` and `finalText`.
+
+- A turn the daemon cuts ends with `outcome: { kind: "canceled", reason, cause }`. `cause` is
+  `agent_closed` (the runtime closes, as at daemon shutdown or a live session closed for a provider
+  switch, with the turn still running),
+  `agent_reloaded` (a turn the provider started on its own after a reload refused or canceled the
+  running one and before the old session closed), `turn_superseded` (a new turn started without an
+  end for the last), or `daemon_restarted`. A provider or person cancel has no `cause`.
+  `daemon_restarted` is emitted once at startup, after plugins start and before schedules start and
+  connections are accepted, for each agent record that still names a running turn, archived or not
+  (an archive is stored before its runtime closes); the record then drops it, and keeps what else was
+  written to it meanwhile (`clearActiveTurn` in `agent/agent-storage.ts`). The turn a record names
+  tells, never its status, which startup recovery has set by then.
+- Each hook names the account its turn ran for, as upstream's do (`DaemonCaller`): a turn superseded
+  or cut by a close names its own, and one cut by a restart names the daemon's system account, since
+  the daemon that knew went with it.
+- The agent record in `paseo.db` keeps `activeTurn: { turnId, startedAt }` while a turn runs (a field
+  of `RAW_STORED_AGENT_SCHEMA` in `agent/agent-storage.ts`, which drops, at every read, write and the
+  one import of the older JSON records, each key it does not name), so the restart end
+  carries the same `turn.id` plugins saw at the start. Reconciling a committed provider switch
+  after a crash (`reconcilePendingProviderSwitchUnlocked`) clears any stale `activeTurn` from the
+  previous provider's record.
+- A turn's prompts include those recorded under its id before it started: upstream (#12571) records
+  a queued delivery's prompt (an agent's message, a notice) before it publishes `turn_started`, and
+  (#13555) every accepted prompt that carries a client message id, a plugin's direct send among
+  them, so `plugins/lifecycle/turns.ts` keeps rows of a turn not started yet, one turn per agent and bounded, for that
+  turn; a runtime's close drops them, since no turn of that runtime starts after it.
+- A tool call item in `items` whose command failed carries its exit code in `detail.exitCode`: from
+  the provider, else read from Claude's "Exit code N" failure text. App timelines are unchanged.
+- A prompt's `plugin` source comes from the plugin's daemon session: `send_agent_message_request`
+  from a `plugin:<id>` client notes its `messageId` (the latest `PLUGIN_PROMPTS`, `plugins/lifecycle/turns.ts`). A text
+  a plugin delivers through `agent.deliver` is a `plugin` prompt with its delivery `messageId`. A
+  prompt Claude Code submits for a Claude Code plugin of its own reaches the timeline as a user row
+  with no client message id (`routeSdkMessageFromPump` in `agent/providers/claude/agent.ts`), so
+  `turn.result` gives it the source `person`.
+- A notice about another agent (its finish, error, permission request or close) that opens a turn
+  is an `agent` prompt from that agent, by its id. Upstream projects such a notice as a tool call
+  named by its event, labelled with the agent's title or id; the fork keeps the agent's id and the
+  event on that item as `agentNotice` where it is projected (`agent/agent-messages/notice-source.ts`),
+  and `turn.result` builds the prompt from it, never from the label or the text. The field stays in
+  the daemon: the wire schema drops it, so clients see upstream's item. A plugin that builds its
+  record from a turn's `items` reads such a notice as a tool call by its name and label, without its
+  text; the prompt carries the text.
+
+- **`timeline`.** Upstream 0.16.0 took the deprecated `timeline` field out of `agent.turn.after`'s
+  type, and `turn.result` does not add it back. The daemon's runtime still adds `timeline: []` to
+  every `agent.turn.after` a plugin process receives (`plugins/runtime.ts`,
+  `COMPAT(pluginTurnTimeline)`, upstream's, to be removed after 2027-05-31); a plugin reads `result`
+  instead.
+
+**Why upstream does not give it.** Upstream's turn events carry the provider's turn id, which
+repeats across an agent's sessions, and no history of the turn; a turn cut by a close or a restart
+has no end.
+
+**Upstream files:** `packages/plugin/src/server/lifecycle.ts`, `packages/plugin/src/server/index.ts`,
+`packages/plugin/src/boundaries.test.ts`, and under `packages/server/src/server`:
+`plugins/lifecycle/index.ts` (its turn events are published by `PluginTurns` in `plugins/lifecycle/turns.ts` instead), `agent/agent-manager.ts`,
+`agent/agent-storage.ts` and `agent/agent-storage-table.ts` (the archived agents whose record names a turn), `agent/agent-storage.test.ts`, `agent/agent-projections.ts`, `bootstrap.ts` (`emitInterruptedTurns`),
+`session.ts` (a plugin session's message id), `agent/agent-manager.test.ts`,
+`agent/agent-messages/envelope.ts` (the notice's source on its item), `agent/agent-messages/envelope.test.ts`;
+`public-docs/reference/plugins.md`. New: `plugins/lifecycle/turns.ts`, `plugins/lifecycle/turns.test.ts`, `agent/agent-messages/notice-source.ts`, `plugins/turns.e2e.test.ts`,
+and with `agent.deliver` `plugins/turn-deliveries.e2e.test.ts`.
 
 ## Tests
 

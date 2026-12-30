@@ -11178,6 +11178,12 @@ export class Session {
     return receipt;
   }
 
+  /** A plugin's prompt is the plugin's in the turn result, not a person's. */
+  private notePluginPrompt(agentId: string, messageId: string): void {
+    const pluginId = this.pluginId ?? parsePluginClientId(this.clientId);
+    if (pluginId) this.agentManager.pluginTurns?.notePluginPrompt(agentId, messageId, pluginId);
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -11200,6 +11206,7 @@ export class Session {
       if (msg.providerSwitch) assertCanSwitchProvider(msg);
       // An empty id names nothing, the same as no id.
       const messageId = msg.messageId || undefined;
+      if (messageId) this.notePluginPrompt(agentId, messageId);
 
       const { prompt, uploadedImages, clientUploadedImages, attachments } =
         await resolveAgentPrompt({

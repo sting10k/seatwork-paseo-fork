@@ -115,6 +115,7 @@ describe("plugin SDK import boundaries", () => {
   it("publishes server capabilities without their Windows implementation helpers", () => {
     expect(Object.keys(server).sort()).toEqual([
       "AuthenticationError",
+      "PLUGIN_TURN_CUT_CAUSE",
       "defineAgentTool",
       "execCommand",
       "spawnProcess",
