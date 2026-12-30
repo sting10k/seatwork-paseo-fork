@@ -29,6 +29,7 @@ import {
 } from "./plugins/access-policy.js";
 import { resolvePluginActorAccount } from "./plugins/access-audit.js";
 import { describeHookWorkspace } from "./plugins/lifecycle/index.js";
+import { emitInterruptedTurns } from "./plugins/lifecycle/turns.js";
 import type { DaemonCaller } from "./authorization/index.js";
 import express from "express";
 import { createServer as createHTTPServer, type IncomingMessage, type ServerResponse } from "http";
@@ -2527,6 +2528,11 @@ async function assemblePaseoDaemon({
             await wsServer.initializeReceiptStores();
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
+            await emitInterruptedTurns({
+              lifecycle: pluginRuntime,
+              agentStorage,
+              isLive: (agentId) => agentManager.getAgent(agentId) !== null,
+            });
             // Scheduled runs open agents, so dispatch waits until plugins have started.
             await scheduleService.start();
             providerSnapshotManager.settlePluginProviders();

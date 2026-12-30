@@ -116,6 +116,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
+  /** The turn the agent was running when last saved; a closed record that still names one was cut by a daemon stop. */
+  activeTurn: z.object({ turnId: z.string(), startedAt: z.string() }).optional(),
   lastModeId: z.string().nullable().optional(),
   config: SERIALIZABLE_CONFIG_SCHEMA,
   launchEnv: z.record(z.string(), z.string()).optional(),
@@ -443,6 +445,19 @@ export class AgentStorage {
   async listArchivedMidTurn(): Promise<StoredAgentRecord[]> {
     const table = await this.load();
     return this.preferCached(table.readArchivedMidTurn());
+  }
+
+  /** Seatwork fork (turn.result): archived records whose turn a daemon stopped without ending. */
+  async listArchivedWithActiveTurn(): Promise<StoredAgentRecord[]> {
+    const table = await this.load();
+    const found: StoredAgentRecord[] = [];
+    let afterId: string | null = "";
+    while (afterId !== null) {
+      const page = table.readArchivedWithActiveTurn({ afterId, limit: MAX_AGENT_QUERY_LIMIT });
+      found.push(...page.records);
+      afterId = page.nextId;
+    }
+    return this.preferCached(found);
   }
 
   async countAll(): Promise<number> {

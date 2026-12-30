@@ -8,6 +8,7 @@ import type {
   AgentTimelineItem,
 } from "../agent-sdk-types.js";
 import type { DeliveryKeys } from "../timeline/index.js";
+import type { AgentNoticeSource } from "./notice-source.js";
 
 const agentIdSchema = z.string().min(1);
 const changeRequestSourceSchema = z.object({
@@ -406,6 +407,11 @@ function projectAgentMessage(
         type: "tool_call",
         callId: `${DELIVERY_CALL_PREFIX.agentMessage}${message.id}`,
         name: NOTIFICATION_TOOL_NAMES[source.event],
+        agentNotice: {
+          event: source.event,
+          agentId: source.agentId,
+          ...(source.serverId ? { serverId: source.serverId } : {}),
+        } satisfies AgentNoticeSource,
         status: "completed",
         error: null,
         detail: {

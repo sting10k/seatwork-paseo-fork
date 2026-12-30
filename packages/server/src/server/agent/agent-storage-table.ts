@@ -856,6 +856,31 @@ export class AgentStorageTable {
     );
   }
 
+  /**
+   * Seatwork fork (turn.result): archived records that still name the turn they were running, by id
+   * after `afterId`. Archiving stores a mid-turn agent as idle, so the status does not tell. `nextId`
+   * is null at the end of the table.
+   */
+  readArchivedWithActiveTurn(page: { afterId: string; limit: number }): {
+    records: StoredAgentRecord[];
+    nextId: string | null;
+  } {
+    const rows = this.database.read((sql) =>
+      sql.all<RecordRow>(
+        "SELECT id, record_json FROM agents " +
+          "WHERE archived_at IS NOT NULL AND id > ? " +
+          "AND json_type(record_json, '$.activeTurn') = 'object' " +
+          "ORDER BY id LIMIT ?",
+        page.afterId,
+        page.limit,
+      ),
+    );
+    return {
+      records: rows.flatMap((row) => this.decode(row.record_json, row.id) ?? []),
+      nextId: rows.length === page.limit ? rows.at(-1)!.id : null,
+    };
+  }
+
   readWithoutWorkspaceId(): StoredAgentRecord[] {
     return this.readRecords("SELECT id, record_json FROM agents WHERE workspace_id IS NULL");
   }

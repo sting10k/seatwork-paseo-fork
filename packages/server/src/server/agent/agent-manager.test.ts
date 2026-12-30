@@ -1,3 +1,4 @@
+import { PLUGIN_TURN_CUT_CAUSE } from "@getpaseo/plugin/server";
 import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
 import {
@@ -21,10 +22,12 @@ import {
   AgentManagerShuttingDownError,
   commandMayHaveChangedExternalState,
   type AgentManagerEvent,
+  type AgentManagerOptions,
   type ManagedAgent,
 } from "./agent-manager.js";
 import { agentStorageSchema, parseStoredAgentRecord } from "./agent-storage.js";
 import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
+import { SYSTEM_PLUGIN_CALLER } from "../authorization/index.js";
 import { openDaemonDatabase } from "../database/index.js";
 import { interceptDatabase } from "../test-utils/database.js";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
@@ -2582,6 +2585,7 @@ async function createControlledInterruptFixture(options: {
   agentId: string;
   turnId: string;
   interrupt: (session: ControlledInterruptSession) => Promise<void>;
+  pluginLifecycle?: AgentManagerOptions["pluginLifecycle"];
 }): Promise<ControlledInterruptFixture> {
   const workdir = mkdtempSync(join(tmpdir(), `agent-manager-${options.name}-`));
   const session = new ControlledInterruptSession(
@@ -2600,6 +2604,7 @@ async function createControlledInterruptFixture(options: {
     logger,
     rescueTimeouts: { interruptSessionMs: 10 },
     idFactory: () => options.agentId,
+    pluginLifecycle: options.pluginLifecycle,
   });
   const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
     workspaceId: undefined,
@@ -4384,6 +4389,47 @@ test("a canceled foreground turn asks for no attention, and the next completed t
     await fixture.cleanup();
   }
 });
+
+test("plugins get one end for each turn they saw start when a run is bound to an already finalized turn", async () => {
+  const turns: Array<{ name: string; id: string; kind?: string; result?: unknown }> = [];
+  const fixture = await createControlledInterruptFixture({
+    name: "interrupt-finalized-plugin-turns",
+    agentId: "00000000-0000-4000-8000-000000000310",
+    turnId: "finalized-plugin-turn",
+    interrupt: async () => {},
+    pluginLifecycle: {
+      before: async (_name, request) => request,
+      emit: (name, event) => {
+        if (name === "agent.turn.before") turns.push({ name, id: event.turn.id });
+        if (name === "agent.turn.after")
+          turns.push({ name, id: event.turn.id, kind: event.outcome.kind, result: event.result });
+      },
+    },
+  });
+
+  try {
+    await fixture.startForegroundRun();
+    await fixture.manager.cancelAgentRun(fixture.agentId);
+    await fixture.startForegroundRun();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.session.pushEvent({
+      type: "turn_completed",
+      provider: "codex",
+      turnId: "finalized-plugin-turn",
+    });
+
+    const ended = () => turns.filter(({ name }) => name === "agent.turn.after");
+    await expect
+      .poll(() => ended().map(({ kind }) => kind), { timeout: 5_000 })
+      .toEqual(["canceled", "completed"]);
+    const started = turns.filter(({ name }) => name === "agent.turn.before");
+    expect(started).toHaveLength(2);
+    expect(ended().map(({ id }) => id)).toEqual(started.map(({ id }) => id));
+    expect(ended()[1]!.result).toMatchObject({ items: expect.any(Array) });
+  } finally {
+    await fixture.cleanup();
+  }
+}, 10_000);
 
 test("listProviderAvailability uses registered client keys, including custom providers", async () => {
   const customClient: AgentClient = {
@@ -17517,7 +17563,7 @@ test.each([
     outcome: { kind: "canceled", reason: "Stopped" },
   },
 ])(
-  "lifecycle hooks receive no conversation for $event.type and stream dispatch never reads timeline items",
+  "lifecycle hooks carry no conversation from before the turn for $event.type and stream dispatch never reads timeline items",
   async ({ event: terminalEvent, outcome }) => {
     const workdir = mkdtempSync(join(tmpdir(), "agent-hook-payload-"));
     const client = new SessionRecordingAgentClient();
@@ -17574,6 +17620,18 @@ test.each([
             },
             turnId: "hook-turn",
             outcome,
+            turn: {
+              id: expect.any(String),
+              startedAt: expect.any(String),
+              endedAt: expect.any(String),
+            },
+            result: {
+              finalText: null,
+              prompts: [],
+              items: [],
+              omittedItems: 0,
+              rows: null,
+            },
           },
         },
       ]);
@@ -23397,4 +23455,88 @@ test("error attention first raised by a rename's state update is stored", async 
     requiresAttention: true,
     attentionReason: "error",
   });
+});
+const SWITCH_CONTEXT = { includedItems: 0, truncated: false, charCount: 0, budgetChars: 0 };
+
+
+function callerOf(id: string) {
+  return { ...SYSTEM_PLUGIN_CALLER, account: { ...SYSTEM_PLUGIN_CALLER.account, id } };
+}
+
+/** An agent on a provider that ends a turn only when told, and the account each hook of it named. */
+async function createAccountedAgent() {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-hook-accounts-"));
+  let session!: HeldTurnSession;
+  class HeldTurnSession extends TestAgentSession {
+    private turns = 0;
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `held-${++this.turns}`;
+      setTimeout(
+        () => this.pushEvent({ type: "turn_started", provider: this.provider, turnId }),
+        0,
+      );
+      return { turnId };
+    }
+    complete(): void {
+      const turnId = `held-${this.turns}`;
+      this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+    }
+  }
+  const claude = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      session = new HeldTurnSession(config);
+      return session;
+    }
+  })("claude");
+  const named: Array<[hook: string, account: string | undefined]> = [];
+  const manager = new AgentManager({
+    clients: { claude },
+    registry: new AgentStorage(join(workdir, "agents"), logger),
+    pluginLifecycle: {
+      wait: async () => {},
+      before: async (name, request, context) => {
+        named.push([name, context?.account?.id]);
+        return request;
+      },
+      emit: (name, _event, context) => {
+        named.push([name, context?.account?.id]);
+      },
+    },
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+    caller: callerOf("carol"),
+  });
+  onTestFinished(async () => {
+    await manager.closeAgent(agent.id).catch(() => undefined);
+    await manager.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  });
+  const accountsOf = (hook: string) => named.filter(([name]) => name === hook).map(([, id]) => id);
+  return {
+    manager,
+    agent,
+    accountsOf,
+    async runAs(account: string) {
+      const started = accountsOf("agent.turn.before").length;
+      await startAgentRun(manager, agent.id, "go", logger, {
+        runOptions: { caller: callerOf(account) },
+      });
+      await expect.poll(() => accountsOf("agent.turn.before").length).toBe(started + 1);
+    },
+    complete: () => session.complete(),
+  };
+}
+
+test("Seatwork fork (turn.result): a turn's hooks name the account it ran for, also when the agent's close cuts it", async () => {
+  const { manager, agent, accountsOf, runAs, complete } = await createAccountedAgent();
+  await runAs("alice");
+  complete();
+  await expect.poll(() => accountsOf("agent.turn.after")).toEqual(["alice"]);
+  await manager.waitForAgentEvent(agent.id);
+  await runAs("bob");
+  await manager.closeAgent(agent.id);
+  expect(accountsOf("agent.turn.before")).toEqual(["alice", "bob"]);
+  expect(accountsOf("agent.turn.after")).toEqual(["alice", "bob"]);
 });
