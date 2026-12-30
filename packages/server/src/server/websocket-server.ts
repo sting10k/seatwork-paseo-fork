@@ -28,6 +28,11 @@ import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { loadAgentHistory } from "./agent/agent-loading.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import type { PaseoMcpServer } from "./mcp-server/index.js";
+import {
+  createJsonPluginDeliveryStore,
+  createPluginDeliveries,
+  type PluginDeliveries,
+} from "./agent/plugin-delivery/index.js";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
 import {
@@ -997,6 +1002,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly liveHeartbeats: LiveHeartbeatsBackend;
   private readonly workspaceFileObserver: FileObserver;
   private readonly projectConfigStore: ProjectConfigStore;
+  readonly pluginDeliveries: PluginDeliveries;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
   private readonly projectIconStore: ProjectIconStore;
@@ -1306,6 +1312,12 @@ export class VoiceAssistantWebSocketServer {
       logger: this.logger.child({ module: "creation" }),
       findLegacyAgentCreation: (key) => this.messageReceipts.findLegacyAgentCreation(key),
       validateCompleted: (snapshot) => this.validateCompletedCreation(snapshot),
+    });
+    this.pluginDeliveries = createPluginDeliveries({
+      agentManager,
+      agentStorage,
+      store: createJsonPluginDeliveryStore(paseoHome),
+      logger: this.logger,
     });
     this.projectRegistry = projectRegistry ?? createNoopProjectRegistry();
     this.workspaceRegistry = workspaceRegistry ?? createNoopWorkspaceRegistry();
@@ -1866,6 +1878,7 @@ export class VoiceAssistantWebSocketServer {
     this.liveHeartbeats.close();
     this.connectedClientsNotifier.close();
     await this.agentMessages.close();
+    await this.pluginDeliveries.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -2556,6 +2569,7 @@ export class VoiceAssistantWebSocketServer {
       liveHeartbeats: this.liveHeartbeats,
       workspaceFileObserver: this.workspaceFileObserver,
       projectConfigStore: this.projectConfigStore,
+      pluginDeliveries: this.pluginDeliveries,
       creationService: this.creationService,
       projectRegistry: this.projectRegistry,
       projectIconStore: this.projectIconStore,

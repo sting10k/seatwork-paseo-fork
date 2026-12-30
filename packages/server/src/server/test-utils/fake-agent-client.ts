@@ -126,6 +126,7 @@ interface FakeAgentSessionOptions {
   sessionId?: string;
   memoryMarker?: string | null;
   closeSession?: () => Promise<void>;
+  beforeStartTurn?: (prompt: AgentPromptInput) => Promise<void>;
   onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
   beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void>;
   beforePermissionResolve?: (requestId: string, response: AgentPermissionResponse) => Promise<void>;
@@ -146,6 +147,7 @@ export interface TestAgentClientOptions {
   beforeCreateSession?: (config: AgentSessionConfig) => Promise<void>;
   beforeResumeSession?: (handle: AgentPersistenceHandle) => Promise<void>;
   closeSession?: () => Promise<void>;
+  beforeStartTurn?: (prompt: AgentPromptInput) => Promise<void>;
   onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
   beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void>;
   beforePermissionResolve?: (requestId: string, response: AgentPermissionResponse) => Promise<void>;
@@ -435,6 +437,7 @@ class FakeAgentSession implements AgentSession {
   private readonly onInterrupt: (() => void) | undefined;
   private readonly beforeSetMode: ((modeId: string) => Promise<void>) | undefined;
   private readonly closeSession: (() => Promise<void>) | undefined;
+  private readonly beforeStartTurn: TestAgentClientOptions["beforeStartTurn"];
   private readonly onStartTurn: TestAgentClientOptions["onStartTurn"];
   private readonly beforeTurnComplete: ((prompt: AgentPromptInput) => Promise<void>) | undefined;
   private readonly beforePermissionResolve:
@@ -467,6 +470,7 @@ class FakeAgentSession implements AgentSession {
     this.onInterrupt = options.onInterrupt;
     this.beforeSetMode = options.beforeSetMode;
     this.closeSession = options.closeSession;
+    this.beforeStartTurn = options.beforeStartTurn;
     this.onStartTurn = options.onStartTurn;
     this.beforeTurnComplete = options.beforeTurnComplete;
     this.beforePermissionResolve = options.beforePermissionResolve;
@@ -555,6 +559,7 @@ class FakeAgentSession implements AgentSession {
   }
 
   async startTurn(prompt: AgentPromptInput): Promise<{ turnId: string }> {
+    if (this.beforeStartTurn) await this.beforeStartTurn(prompt);
     if (this.activeForegroundTurnId) {
       throw new Error("A foreground turn is already active");
     }
@@ -1431,6 +1436,7 @@ class FakeAgentClient implements AgentClient {
       sessionId: params.sessionId,
       memoryMarker: params.memoryMarker,
       closeSession: this.options.closeSession,
+      beforeStartTurn: this.options.beforeStartTurn,
       onStartTurn: this.options.onStartTurn,
       beforeTurnComplete: this.options.beforeTurnComplete,
       beforePermissionResolve: this.options.beforePermissionResolve,

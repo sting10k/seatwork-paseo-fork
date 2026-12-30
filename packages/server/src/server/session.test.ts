@@ -4,7 +4,10 @@ import {
   createWorkspaceRuntimeStore,
   type WorkspaceRuntimeStore,
 } from "./workspace-runtime-store/index.js";
-import { createAgentMessageDeliveryStub } from "./test-utils/session-stubs.js";
+import {
+  createAgentMessageDeliveryStub,
+  createPluginDeliveriesStub,
+} from "./test-utils/session-stubs.js";
 import {
   createMessageReceiptsStub,
   createTestCreationService,
@@ -467,6 +470,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     messageReceipts: options.messageReceipts ?? createMessageReceiptsStub(),
     agentMessages: options.agentMessages ?? createAgentMessageDeliveryStub(),
     agentQueue: options.agentQueue,
+    pluginDeliveries: createPluginDeliveriesStub(),
     creationService: createTestCreationService(),
     ...createTestProjectConfigResources(),
     clientId: options.clientId ?? "test-client",

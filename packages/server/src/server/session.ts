@@ -13,6 +13,10 @@ import {
   type AgentMessageDelivery,
   type AgentMessageReceipt,
 } from "./agent/agent-messages/index.js";
+import {
+  PluginDeliveryRefusedError,
+  type PluginDeliveries,
+} from "./agent/plugin-delivery/index.js";
 import { AgentDirectory, type BackgroundVisibility } from "./agent/directory.js";
 import { ConnectedHostSession } from "./connected-hosts/index.js";
 import {
@@ -684,6 +688,7 @@ export interface SessionOptions {
   workspaceFileObserver: FileObserver;
   /** The daemon's project config store, owned by bootstrap and shared by every session. */
   projectConfigStore: ProjectConfigStore;
+  pluginDeliveries: PluginDeliveries;
   creationService: Pick<CreationService, "create" | "subscribe">;
   projectRegistry: ProjectRegistry;
   /** Daemon-scoped project icon store shared by every session. */
@@ -1133,6 +1138,7 @@ export class Session {
   private readonly liveHeartbeats: LiveHeartbeatsBackend;
   private readonly workspaceFileObserver: FileObserver;
   private readonly projectConfigStore: ProjectConfigStore;
+  private readonly pluginDeliveries: PluginDeliveries;
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
   private readonly creationService: Pick<CreationService, "create" | "subscribe">;
 
@@ -1243,6 +1249,7 @@ export class Session {
         onError: (error, resource) =>
           this.sessionLogger.error({ err: error, resource }, "Failed to emit archive head update"),
       });
+    this.pluginDeliveries = options.pluginDeliveries;
     this.liveHeartbeats = options.liveHeartbeats;
     this.creationService = options.creationService;
     this.worktreesRoot = worktreesRoot;
@@ -3636,6 +3643,7 @@ export class Session {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
       this.dispatchAgentReloadMessage(msg) ??
+      this.dispatchAgentDeliveryMessage(msg) ??
       this.dispatchAgentRelationshipMessage(msg) ??
       this.dispatchAgentTimelineMessage(msg, source)
     );
@@ -4124,6 +4132,11 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private dispatchAgentDeliveryMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    if (msg.type !== "agent.delivery.enqueue.request") return undefined;
+    return this.handleAgentDeliveryRequest(msg);
   }
 
   private dispatchAgentReloadMessage(msg: SessionInboundMessage): Promise<void> | undefined {
@@ -10104,6 +10117,29 @@ export class Session {
     this.emit({
       type: "agent.timeline.append.response",
       payload: { requestId: msg.requestId, seq, epoch: this.wireEpoch(epoch, retirementCount) },
+    });
+  }
+
+  private async handleAgentDeliveryRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.delivery.enqueue.request" }>,
+  ): Promise<void> {
+    const pluginId = this.pluginId ?? parsePluginClientId(this.clientId);
+    if (!pluginId) throw new Error("Only plugin sessions can deliver plugin messages");
+    const { agentId, text, when, messageId } = msg;
+    const payload = await this.pluginDeliveries
+      .deliver({ agentId, pluginId, text, when, messageId })
+      .then(
+        (receipt) => ({ ...receipt, code: null, error: null }),
+        (error: unknown) => ({
+          messageId: null,
+          status: null,
+          code: error instanceof PluginDeliveryRefusedError ? error.reason : null,
+          error: getErrorMessage(error),
+        }),
+      );
+    this.emit({
+      type: "agent.delivery.enqueue.response",
+      payload: { requestId: msg.requestId, ...payload },
     });
   }
 
