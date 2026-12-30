@@ -47,6 +47,8 @@ Set `PASEO_DESKTOP_BROWSER_PROFILES_ONLY=1` to run only the per-tab profile jour
 | `*.real.e2e.test.ts`  | Real-provider E2E test (CI uses `OPENROUTER_API_KEY` only)             |
 | `*.local.e2e.test.ts` | Local-only E2E test (local models, CLI logins, or non-OpenRouter APIs) |
 
+Both Vitest configs skip `*.real.e2e.test.ts` unless `PASEO_REAL_E2E=1` and `*.local.e2e.test.ts` unless `PASEO_LOCAL_E2E=1`, so running a folder (`npx vitest run src/server/plugins`) never starts a real agent. The scripts named `real`, `local`, `all` and `live` set them; `test:integration:named` does not, so run it with `PASEO_LOCAL_E2E=1` to include its OpenCode case.
+
 ## Real-provider tests and agent auth
 
 Agent providers handle their own authentication. Never add auth checks, environment gates, or conditional skips to tests.

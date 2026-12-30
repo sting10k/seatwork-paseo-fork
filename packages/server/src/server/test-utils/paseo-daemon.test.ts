@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { DaemonClient } from "./daemon-client.js";
+import { isolatedHome, usesRealHome } from "./isolated-home.js";
 import { createTestPaseoDaemon } from "./paseo-daemon.js";
 
 describe("createTestPaseoDaemon", () => {
@@ -55,6 +57,32 @@ describe("createTestPaseoDaemon", () => {
       expect(await readdir(path.join(scratchTmp, sharedSocketDir))).toEqual([]);
     }
   }, 60_000);
+
+  test.skipIf(usesRealHome)(
+    "installs orchestration skills only under the test process's throwaway home, even one in drift",
+    async () => {
+      const home = isolatedHome();
+      const staleSkill = path.join(home, ".agents", "skills", "paseo");
+      await mkdir(staleSkill, { recursive: true });
+      await writeFile(path.join(staleSkill, "SKILL.md"), "an older Paseo skill");
+
+      const daemon = await createTestPaseoDaemon({ mcpEnabled: false });
+      cleanups.push(() => daemon.close());
+      const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+      cleanups.push(() => client.close());
+      await client.connect();
+      const { installed, available } = await client.reconcileAgentSkills();
+
+      expect(installed).toEqual(available);
+      for (const dir of [".agents", ".claude"]) {
+        expect((await readdir(path.join(home, dir, "skills"))).sort()).toEqual(available);
+      }
+      expect(await readFile(path.join(staleSkill, "SKILL.md"), "utf8")).not.toBe(
+        "an older Paseo skill",
+      );
+    },
+    60_000,
+  );
 });
 
 async function occupyPort(cleanups: Array<() => Promise<void>>): Promise<number> {

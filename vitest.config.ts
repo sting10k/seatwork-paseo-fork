@@ -5,6 +5,13 @@ import { configDefaults, defineConfig } from "vitest/config";
 // React's test APIs require its development build, even in a production shell.
 process.env.NODE_ENV = "test";
 
+// Real-provider and local-resource suites start real agents and write to the user's homes, so a
+// plain `vitest run <dir>` skips them; test:integration:real / :local opt in through these vars.
+const optInSuites = [
+  ...(process.env.PASEO_REAL_E2E === "1" ? [] : ["**/*.real.e2e.test.ts"]),
+  ...(process.env.PASEO_LOCAL_E2E === "1" ? [] : ["**/*.local.e2e.test.ts"]),
+];
+
 const appDir = path.resolve(__dirname, "packages/app");
 const appNodeModules = path.resolve(appDir, "node_modules");
 const rootNodeModules = path.resolve(__dirname, "node_modules");
@@ -66,7 +73,8 @@ export default defineConfig({
     env: {
       PASEO_GIT_MAX_PROCESSES_PER_SECOND: "10000",
     },
-    exclude: [...configDefaults.exclude, "**/.claude/**", "**/.dev/**"],
+    exclude: [...configDefaults.exclude, "**/.claude/**", "**/.dev/**", ...optInSuites],
+    setupFiles: [path.resolve(__dirname, "scripts/vitest-isolated-home.mjs")],
     // The website installs its own React; bundling its router lets tests render website components
     // that use router hooks against the one React the tests use.
     server: { deps: { inline: [/packages\/website\/node_modules\/@tanstack\/(react-)?router/] } },
