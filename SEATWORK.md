@@ -34,9 +34,6 @@ plugin reads `server.seams?.includes("agent.reload")`. Each has its section belo
 - `agent.hooks`
 - `agent.backgroundHold`
 - `tools.eager`
-- `acp.systemPromptMeta`
-- `acp.declaredModes`
-- `acp.systemPromptOnLoad`
 
 ## What the fork leaves to upstream
 
@@ -263,8 +260,8 @@ only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
   starts on its own after the check ends with `turn.result`'s `agent_reloaded` cut.
 - The prompt is persisted with the agent record and survives a daemon restart.
 - What a reload changes at the model is the provider's: the new prompt reaches the model only where
-  the provider sends a system prompt when it opens the session again. Upstream's ACP provider sends
-  none; a provider's `systemPromptMeta` makes it send one (see `acp.systemPromptMeta`).
+  the provider sends a system prompt when it opens the session again. Upstream's custom ACP provider
+  (`extends: "acp"`) sends none; its bundled Antigravity provider does.
 - **On Claude**, upstream (#13170) keeps the system prompt Claude Code recorded for a conversation
   while the composed append (the agent's system prompt with what the daemon and plugins append) is
   the one a receipt in the session's persistence names (`planPromptSnapshot` in
@@ -417,19 +414,16 @@ base on); `public-docs/reference/plugins.md`. New: `plugins/lifecycle/session-en
 A turn that ends with work it started still running leaves the agent `running`, and plugins get one
 `agent.finish.after` when it is at rest. The work is Claude's background shells, Monitors,
 sub-agents or workflows; on a Codex provider whose options set `holdBackgroundCommands`, a command
-that outlived its turn, or ended in it unread by its model; on a custom ACP provider whose options
-set `holdRunningTools`, a tool call its turn left running.
+that outlived its turn, or ended in it unread by its model.
 
 The contract: `PluginHookEvents["agent.finish.after"]` (legacy name `agent.finished`) and
 `PluginFinishOutcome` in `packages/plugin/src/server/lifecycle.ts`; for a plugin's author,
 `public-docs/reference/plugins.md`, "agent.finish.after". The daemon's side: `AgentSession`'s optional
 `hasPendingBackgroundWork()` (absent: never pending) and `AgentStreamEvent`'s
-`background_work_settled`, in `packages/server/src/server/agent/agent-sdk-types.ts`. The two
-provider keys: `CodexBackgroundCommandsOptionsShape` in
+`background_work_settled`, in `packages/server/src/server/agent/agent-sdk-types.ts`. The
+provider key: `CodexBackgroundCommandsOptionsShape` in
 `packages/server/src/server/agent/providers/codex/background-commands.ts`, which Codex's strict
-options schema takes, and `ACPRunningToolsOptionsShape` in
-`packages/server/src/server/agent/providers/acp-running-tools.ts`, which the ACP options schema and
-`acp.systemPromptMeta`'s check take.
+options schema takes.
 
 - **The hold.** Where the manager would make an agent idle after a turn, it keeps it `running`
   while `hasPendingBackgroundWork()` is true (`agent/finish-hold.ts`). So everything that means done
@@ -483,9 +477,8 @@ options schema takes, and `ACPRunningToolsOptionsShape` in
   running while the session has one or upstream's `ClaudeMainSessionRuns` names an owner for what
   Claude does; a steer Claude has not reported reading is no turn, or on a CLI without
   `command_lifecycle` frames it would keep the settlement from being announced.
-- **Codex and a custom ACP provider** hold when their provider entry's options ask:
-  "agent.backgroundHold on Codex" and "agent.backgroundHold on ACP" below. Without the key, each
-  holds nothing, as upstream has it.
+- **Codex** holds when its provider entry's options ask: "agent.backgroundHold on Codex" below.
+  Without the key it holds nothing, as upstream has it.
 - **Other providers hold nothing.** A session without `hasPendingBackgroundWork` is never pending.
   Upstream from 0.16.0 keeps a background-work inventory for every provider (`agent/background-work/`,
   the `background_work` stream event) and holds nothing with it. Codex's lists one kind, a shell
@@ -715,70 +708,6 @@ schema entry. The logic is in `codex/background-commands.ts`.
 `plugins/codex-background-commands.e2e.test.ts`, on a real Codex session over the fake app-server,
 agents' messages to a held agent included.
 
-### agent.backgroundHold on ACP
-
-A custom ACP provider (`extends: "acp"`) may set `holdRunningTools: true` in its `options`, beside
-`acp.systemPromptMeta`'s key. It serves any ACP agent; whether an agent behaves as the rule below
-expects is that agent's, so an entry turns it on only for a program seen to.
-
-- **The count.** The session keeps its own set of tool calls, from live frames only: a call enters on
-  `pending` or `in_progress` after the session's first prompt, and leaves on `completed` or
-  `failed`. A history replayed at a load comes before any prompt and never counts.
-- **The hold.** A turn whose response is `end_turn` while a call is counted leaves the agent held. A
-  turn that ends any other way drops the calls it opened, which hold nothing, and keeps the calls of
-  earlier turns: a turn cut by a new prompt does not end the hold on an earlier build.
-- **Wire order.** The SDK hands the session a prompt's response and the frames after it without
-  waiting between them, so a frame sent just after the response could be read inside the turn it
-  ended. Frames that follow a prompt's response reach the session only once it has taken that
-  response.
-- **The agent's own turn.** After the session's first prompt, with no prompt open, a frame of the
-  agent's work (a reply or a thought, a plan, a tool call opened or still open, and while the agent
-  is held any tool call) or a permission request opens a turn of the session's own (`turn_started`
-  with no foreground turn, which the manager takes as it takes Claude's), held or not, so an agent
-  that wakes itself (a timer, a sub-agent) after its turn ended is in a turn again; its frames, and
-  a permission request in it, belong to it. A frame of session state (a usage update, the session's
-  title, its commands, options or mode) opens none. It ends by upstream's settle rule for a
-  deferred ACP turn, with upstream's own times (`RUNNING_TOOLS_TURN_TIMES` names them): the settle
-  delay after a usage update that follows a reply, else the quiet time after the last frame, so the
-  finish of an agent that says nothing after its work ends is that late. A usage update settles a
-  reply even while calls it opened run, and a call that ends after it takes the turn back to the
-  quiet time, as upstream's own rule does. At its end the agent is
-  held while a counted call is open, a call that turn opened included, and released otherwise.
-- **A prompt or a cancel** during that turn ends it in the session and sends the agent nothing
-  (`session/cancel` is sent only with a prompt open), so the prompt goes at once. An
-  agent's steer or a subscription's notice cuts no turn, a prompt's or the agent's own, because ACP
-  offers no steering: it waits for that turn's end and then starts one, held or not
-  (`agent.backgroundHold`, "The release").
-- **The release.** That turn's end with nothing counted; a person's Stop; the agent's exit while
-  held, which emits a turn failure with no turn open and clears the count; upstream's retirement of a
-  hung turn after its cancel, which kills the process, clears it too, before the retirement's end is
-  handled. While a counted call is
-  open, `canStopRuntime` answers no, so upstream's idle runtime release does not stop a process
-  whose work still runs after a Stop. Close clears everything.
-
-**Why upstream does not give it.** Upstream's ACP provider finishes the agent at the prompt's
-response, and what the agent sends with no prompt open reaches the timeline in no turn. Upstream's
-plugin-package ACP connection can keep a turn open past `end_turn` instead
-(`deferTurnOnRunningTools`); this shape differs on purpose: there, an interrupt of the kept turn
-retires the session, and an agent that ends its task when its session closes loses its work to a
-word meant to steer it; a held agent here is in no turn, so a word, a Stop or a prompt leaves the
-work alive. The settle rule for the agent's tail is upstream's.
-
-**Why a provider file changes.** Only the ACP provider reads the agent's frames and owns its
-stream. In `acp-agent.ts`: an import, a field built in the constructor, `hasPendingBackgroundWork()`,
-one-line calls where a prompt is sent and its response taken, where a frame and a permission request
-are read, in `interrupt` with no prompt open, in `canStopRuntime`, `close` and the process's exit,
-and the stream passed through the session's tap. In `acp-options.ts`: the schema entry; in
-`acp.systemPromptMeta`'s `acp-session-options.ts`: the key in the check by the provider's id. The
-logic is in `acp-running-tools.ts`.
-
-**Upstream files**, under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
-`agent/providers/acp-options.ts`. The fork's own: `agent/providers/acp-session-options.ts`,
-`agent/providers/test-utils/fake-acp-session-agent.mjs`. New:
-`agent/providers/acp-running-tools.ts`; tested in `plugins/acp-running-tools.e2e.test.ts`, on the
-stub agent, with the frame kinds and order an ACP agent was seen to send, and the retirement in
-`agent/providers/acp-agent.running-tools.test.ts`.
-
 ## tools.eager: an agent tool may load up front, and on Codex run without approval
 
 A plugin's agent tool may be marked to load up front and, on Codex, to run without asking. The
@@ -833,233 +762,9 @@ launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools
 `plugins/codex-offered-tools.e2e.test.ts` (both run a real Codex app-server on a stub Responses
 endpoint and skip without `codex`).
 
-## acp.systemPromptMeta: a custom ACP provider's system prompt
+## Carried fix
 
-An ACP provider may set one more key in its `options` (or the older `params`), beside upstream's
-`auto_accept`, `supportsMcpServers` and `clientCapabilities`: a custom provider that
-`extends: "acp"` (tested), and, read and not run, the built-in `copilot` and `cursor` providers and a
-provider that extends one of them, because the registry hands every provider's configured options to
-its sessions. It serves any ACP agent; Paseo's code names none.
-
-The key and what it accepts: `ACPSessionOptionsShape` in
-`packages/server/src/server/agent/providers/acp-session-options.ts`, which `acp-options.ts` takes
-into the ACP options schema. It goes under a provider entry's `options`, as upstream's keys do.
-
-- `systemPromptMeta`: the agent's system prompt goes at that path in the `_meta` of the agent's
-  `session/new` (unless `acp.systemPromptOnLoad`'s key keeps it out), `session/load` and
-  `session/resume`: the agent's `systemPrompt`, then the daemon's appended prompt, a blank line
-  between (tested on all three at the provider; that the daemon puts its appended prompt in a
-  reopened session's config is read, `prepareSessionConfig` in `agent-manager.ts`). A plugin's
-  `appendSystemPrompt` from `agent.open.before`, which upstream's `composeAgentSystemPrompt` adds
-  for the providers that take a system prompt, is left out. An agent with no system prompt gets
-  nothing at the path. No probe (the catalog's, the draft controls', the import list's, the
-  diagnostic's) carries it, nor does any other request. Whether the agent reads it there is the
-  agent's: ACP names no field for a system prompt.
-- `agent.reload` then works for such an agent as for any: an open, idle agent's session is closed
-  and loaded (or resumed) with the new prompt at the path; one that is not open takes it at its next
-  open; a running one is refused with `agent_running`. Without `systemPromptMeta` a reload still
-  answers as `agent.reload` says, but nothing the ACP agent reads changes.
-- Without `systemPromptMeta`, every request is upstream's to the byte (no `_meta`), before and after
-  a reload (tested). Upstream's ACP tests stand untouched.
-- A plugin lays such a provider through the config patch: `ProviderOverrideSchema` takes `options`
-  as a record of unknown values, so no protocol change. The key is checked where it is used, in the
-  registry, which knows the provider's id: a bad value is accepted by the patch and refused with
-  `ACP provider "<id>": option "<key>" is not valid: <the validator's message>`. The provider's
-  configured value is checked wherever it is read, so the providers snapshot shows that error and a
-  create is refused with it before any session opens; an agent's own value is checked at its create.
-  Upstream's own keys keep upstream's error.
-
-**Why upstream does not give it.** Upstream's ACP provider opens sessions with `cwd` and `mcpServers`
-alone: an agent's system prompt never reaches an ACP agent, so `agent.reload` changes nothing it
-reads.
-
-**Why a provider file changes.** What `acp.systemPromptMeta` carries lives in the ACP provider
-alone: it builds the session requests. In `acp-agent.ts`: an import and `_meta` spread into the
-agent's own three requests that open a session. In `acp-options.ts`: the schema entry. The logic is
-in `acp-session-options.ts`.
-
-**Upstream files:** under `packages/server/src/server`: `agent/providers/acp-agent.ts`,
-`agent/providers/acp-options.ts`, `agent/provider-registry.ts` (`acp.systemPromptMeta`'s option
-checked by the provider's id). New: `agent/providers/acp-session-options.ts`; tested in
-`agent/providers/acp-session-options.test.ts` and `plugins/acp-session.e2e.test.ts`, on a stub
-agent, `agent/providers/test-utils/fake-acp-session-agent.mjs`.
-
-## acp.declaredModes: a custom ACP provider may declare its modes; a plugin may list an ACP program once
-
-A provider that `extends: "acp"` may give its modes in its config, beside `models`. With both given,
-its catalogue is what the config says, and nothing of a lay, a listing, a warm-up or a refresh starts
-its program, however many folders the daemon knows. Paseo's code names no agent.
-
-The key: `modes` of `ProviderOverrideSchema`, its entries `ProviderProfileModeSchema`, in
-`packages/protocol/src/provider-config.ts`; for a provider's author, `public-docs/providers/custom.md`,
-"ACP providers".
-
-- **What upstream does.** A provider whose config gives replacement `models` skips model discovery,
-  but a provider with no static modes still has its catalogue made by the client's `fetchCatalog`
-  ("if modes are dynamic, probe for modes"), which for an ACP client starts the program, sends
-  `initialize` and `session/new`, and closes it. A custom ACP provider is built with `modes: []`
-  and its config had no way to give any, so it was always probed. Upstream's ACP client is
-  `catalogRefresh: "on_demand"` (#10992): its catalogue is kept under one key for every folder (the
-  command, its arguments and env: `getCatalogCacheKey` in `providers/acp-agent.ts`) and left out of
-  the background refresh, and it is read again when a config change lays the provider and at each
-  Refresh.
-- **With `modes` and `models`:** the provider's modes are the declared ones, `{ id, label }` plus
-  `description` when given; its default mode is the first marked `isDefault`, else none. The
-  registry takes the static-modes path it already has for providers with static modes: the
-  catalogue is the config's models (with `additionalModels` merged, as upstream) and these modes,
-  and the default mode is asked of the client's `resolveDefaultModeId`, which an ACP client does not
-  have. Nothing else on the way starts the program as an agent: the availability check runs the
-  command with `--version` (upstream's `findExecutable` probes each candidate on the PATH so) and
-  nothing more, and the ACP client gives no catalogue key. Proven by a stand-in
-  program that counts its starts as an agent, through a test daemon and the config patch a plugin sends: 0 starts
-  at the lay, the listings and models and modes of six folders, a refresh of one folder and one of
-  the settings; the same provider without `modes` is started at the lay and again at each refresh.
-- **With `modes` and no `models`:** the program is still probed, for its models, as upstream; the
-  catalogue's modes are then the probe's, as for any provider with static modes and no replacement
-  models, and the default mode shown is the declared one.
-- **With `modes: []`:** the config declares that the agent has none. With `models` too, nothing
-  starts the program, as above; the catalogue's modes are empty, and a create that names a mode is
-  refused (`Invalid mode`), as for any mode not declared. Upstream's create already reads an empty
-  list as "none" and an absent one as "unknown". Proven on the same stand-in: 0 starts, where the
-  same provider without `modes` is started.
-- **Upstream's background refresh** (every enabled provider's catalogue, at an interval) leaves out
-  every custom ACP provider, declared or not, by `catalogRefresh: "on_demand"`; `acp.declaredModes`
-  adds nothing to it. Proven at the snapshot manager with upstream's injected timers and stand-ins
-  that are the providers' commands themselves, so their `--version` counts too: no start of a custom
-  ACP provider over several intervals, at construction and after a config change lays one, while a
-  provider derived from a built-in beside them is read at each.
-- **Without `modes`:** upstream's behaviour; upstream's registry, snapshot and ACP tests stand
-  untouched.
-- **A live agent is not changed.** An agent created on such a provider starts its program once, opens
-  its own session, and takes its modes and models from that session, as upstream. A create's
-  `modeId` is checked against the catalogue, here the declared modes: a mode the agent has but the
-  config does not declare is refused (`Invalid mode`), a declared one passes and is set on the
-  session. A create's model is not checked against the catalogue (only a hub's validation does);
-  the session applies it if the agent reports it or the config lists it.
-- **What still starts the program, on a person's act alone:** the provider's diagnostic (its
-  `--version` and an ACP probe, from the app's provider settings) and the import list and the
-  onboarding's project suggestions (a probe that lists sessions). The draft controls (the app's new
-  agent form, or an agent's `inspect_provider`) start it only for a provider whose id is `cursor`,
-  whose upstream class has a config feature; the generic client answers them from data.
-- **On any other provider `modes` is ignored**: the key is read only where a custom ACP provider is
-  built. A refusal would have to sit in `ProviderOverridesSchema`'s refinement, which the patch does
-  not run and which fails the whole config file at load; a built-in's modes are its own.
-- **A daemon without `acp.declaredModes`** takes a patch with `modes` without a word: the reply and
-  `config.get` show the key until the daemon restarts, `config.json` drops it, and the registry
-  ignores it, so the provider is probed as upstream. A plugin checks `acp.declaredModes` before it
-  counts on the key.
-
-**A plugin's listing of an ACP program.** With its lists declared, a provider is never started to
-list them, so a plugin learns what an agent offers today only by asking for it. One call starts an
-ACP program once and answers what one session of it gives. The contract:
-`PaseoProviderActions.probeAcp` with `PaseoAcpProbeInput` and `PaseoAcpProbeResult` in `packages/client/src/index.ts`, from
-`ProviderAcpProbeRequestMessageSchema` and `ProviderAcpProbeResponseMessageSchema` in
-`packages/protocol/src/messages.ts` (`env` goes over the daemon's environment; `options` are checked as
-an ACP provider's are, `acp.systemPromptMeta`'s key among them, and upstream's own keys shape the
-probe's `initialize` as they do a provider's; `systemPromptMeta` reaches no agent,
-a probe having no system prompt); for a plugin's author, `public-docs/reference/sdk.md`, its
-row.
-
-- **What it does.** The ACP client's own catalogue read, as `fetchCatalog` makes it: the program
-  started once, `initialize`, one `session/new` in the folder, the session's models and modes read,
-  the session and program closed; no prompt. The program is looked up as its spawn finds it, not
-  by the client's availability check, which runs it with `--version`: a probe runs the program
-  exactly once. `defaultModeId` is the mode the agent opened the session in; a model's default is
-  its `isDefault`. The request is `provider.acp_probe.request` (permission `daemon.manage`),
-  answered by `provider.acp_probe.response`.
-- **It takes the program, not a provider id**, so it holds for an agent no provider is laid for. A
-  provider laid without its lists, to be read, is started at the lay and at each Refresh, which is
-  what `acp.declaredModes` exists to stop. What any provider's config declares does not change the
-  answer.
-- **It keeps nothing.** No catalogue of the snapshot manager is read, written or dropped, no
-  `providers_snapshot_update` is sent, the config is not touched.
-- **Bounds.** The limit is the daemon's catalogue refresh limit (`catalogRefreshTimeoutMs`; its
-  default and its environment variable are `DEFAULT_REFRESH_TIMEOUT_MS` and
-  `PROVIDER_REFRESH_DEADLINE_ENV` in `agent/provider-snapshot-manager.ts`). The program is ended on
-  every path: the answer, a refusal, the limit, the daemon's shutdown, which waits for a running
-  probe as for the catalogue's own; a probe asked after the shutdown starts nothing. One probe runs at a time in a daemon; a second call waits for the first to
-  end, then has its own limit.
-- **Failures come back in the answer**, with empty lists: `invalid_input` (no program, a folder not
-  absolute, options a create would refuse), `program_not_found` (the command not found; nothing started),
-  `timed_out` (the limit, named in `error`), `failed` (a refused `initialize` or `session/new`, with
-  the agent's own message in `error`).
-- **Nothing of Paseo's sends it**: the app, the CLI and the MCP tools never do; it runs only on a
-  client's or plugin's request. A daemon without `acp.declaredModes` leaves the request unanswered
-  (the client's call times out), so a plugin checks `acp.declaredModes` first.
-
-**Why upstream does not give it.** A custom ACP provider's config can give its models but not its
-modes, and a provider with no modes is probed for them: each lay and each Refresh of such a
-provider starts the agent's program, and an agent that signs in to a service does so at every
-start. Upstream lists an agent only through a provider's catalogue, kept by the snapshot manager and
-sent to the app; no call reads a program once on request without laying a provider and touching
-that catalogue.
-
-**Upstream files:** `packages/protocol/src/provider-config.ts` (the schema entry and its type);
-`packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, the
-declared modes and default set where a custom ACP provider is built, and the static-modes path of
-`fetchRawCatalog` and `applyCatalogConfig` reading them, and the declared modes among the
-configuration the snapshot manager compares, so an edit of `modes` alone lays the provider again); `docs/custom-providers.md` (a row of the field table) and
-`public-docs/providers/custom.md` (a paragraph under "ACP providers");
-`packages/website/public/schemas/paseo.config.v1.json` (the entry in the published config schema).
-For the listing:
-`packages/protocol/src/messages.ts` (the request and response and their types, in the session's
-unions); `packages/client/src/daemon-client-core.ts` and `packages/client/src/index.ts` (the call and
-`paseo.providers.probeAcp`); `packages/server/src/server/session.ts` (one case of the provider
-dispatch); `authorization/operation-permissions.ts` (its permission);
-`session/session-scope-guard.ts` (a scoped caller is refused: the request starts a program no scope covers);
-`agent/provider-snapshot-manager.ts` (the probe it owns, beside the catalogue limit it shares and
-the shutdown it joins);
-`agent/providers/acp-agent.ts`, a provider file, because the catalogue read the probe reuses lives
-in the ACP client alone: `fetchCatalog`'s body moves to `readCatalog`, which also gives the mode the
-session opened in, and `fetchCatalog` calls it; `public-docs/reference/sdk.md` (a row). New:
-`agent/acp-declared-modes.ts` and `agent/acp-probe.ts`; tested in
-`daemon-e2e/acp-declared-modes.e2e.test.ts` on a stand-in program,
-`agent/providers/test-utils/fake-acp-modes-agent.mjs`, and `agent/acp-declared-modes.snapshot.test.ts`
-(upstream's background refresh leaving custom ACP providers out, an edit of `modes` alone, and the
-shutdown). The scope of this request, of `agent.reload` and of `agent.deliver` is tested in
-`authorization/session-scope.test.ts`.
-
-## acp.systemPromptOnLoad: a new ACP session may get its system prompt by session/load alone
-
-Some ACP agents keep what `session/new` carried in the conversation itself and add to it what a later
-`session/load` carries, so after `agent.reload` the model reads both prompts. Such an agent,
-given its prompt by `session/load` alone, reads only the last one it was loaded with (seen on
-one agent; which one an agent is, its provider entry or its plugin must know).
-`acp.systemPromptOnLoad` is one more key beside `systemPromptMeta`, in the same
-`ACPSessionOptionsShape`; Paseo's code names no agent.
-
-- `systemPromptMetaOnLoadOnly: true`: a new session is opened without `_meta`, then loaded at once
-  with the `_meta` of `acp.systemPromptMeta`, and only then given the agent's configured mode,
-  model, effort and features, because a load may set them back (`loadNewSession` in `acp-agent.ts`).
-  What the load replays is dropped, the session being new. Of the state a load's answer leaves out,
-  what `session/new` said stands, so the configured model is still found and set.
-- An agent that does not offer `loadSession` is refused at its create, before a session is opened,
-  and its process closed: it would run without its prompt.
-- With no system prompt, or without `systemPromptMeta`, the key does nothing and no load is sent: an
-  error there would leave a stored agent that cannot be opened. `false` is as absent: every request
-  is `acp.systemPromptMeta`'s to the byte.
-- A reopened session is `acp.systemPromptMeta`'s case, unchanged: `session/load` or `session/resume`
-  carries the prompt.
-- An agent's own options go over its provider's (`mergeProviderOptions`) and are kept with the
-  agent, so a plugin may ask for the key in `agent.create.before`, for each agent it creates, and
-  knows then which agents were opened so. A daemon without `acp.systemPromptOnLoad` takes the key
-  and does nothing, so a plugin checks `acp.systemPromptOnLoad` first. A bad value is refused as
-  `acp.systemPromptMeta`'s is.
-
-**Why upstream does not give it.** Upstream sends an ACP agent no system prompt at all
-(`acp.systemPromptMeta`), and never loads a session it has just opened.
-
-**Why a provider file changes.** As `acp.systemPromptMeta`: the ACP provider alone opens the
-session. In `acp-agent.ts`, a check before `session/new`, one call after it and the method it calls;
-what the options mean is in `acp-session-options.ts`.
-
-**Upstream files:** `packages/server/src/server/agent/providers/acp-agent.ts`. Tested beside
-`acp.systemPromptMeta`, in `agent/providers/acp-session-options.test.ts` and
-`plugins/acp-session.e2e.test.ts`.
-
-## Carried fixes
-
-Not seams: no id in `server.seams`, and a plugin checks nothing for them.
+Not a seam: no id in `server.seams`, and a plugin checks nothing for it.
 
 **A push that could not connect is sent again.** Upstream posts a batch of pushes once and logs a
 failure, so a push lost to a connection that timed out never reaches the person. The fork retries
@@ -1075,15 +780,6 @@ the worker exits; and the waits come on top of each try's own time. Fork only: n
 sent upstream. Upstream files: `push/push-service.ts`, `push/push-service.test.ts`. New:
 `push/connect-retry.ts`, tested in `push/push-service.test.ts`, also through the daemon's own
 `fetch` against loopback servers.
-
-**A history-only ACP resume releases its process before the configured overrides.** Upstream
-(#14215) rejects every `session/set_model` failure, and sets a model its agent offers in a model
-select through that select first; it still applies the configured mode, model and options to a
-resume that only replays an archived session's history before it releases that session's process,
-so such a replay fails, and closes, on an override the agent refuses. The fork releases the process
-first and applies nothing to the replay. The fork's earlier fall-through on JSON-RPC `-32601`
-(`Method not found`) is gone: upstream's rejection stands. Upstream files:
-`agent/providers/acp-agent.ts`, `agent/providers/acp-agent.test.ts`.
 
 ## Tests
 

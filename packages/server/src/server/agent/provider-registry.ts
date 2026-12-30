@@ -49,9 +49,6 @@ import { CodexAppServerAgentClient } from "./providers/codex-app-server-agent.js
 import { CopilotACPAgentClient } from "./providers/copilot-acp-agent.js";
 import { CursorACPAgentClient } from "./providers/cursor-acp-agent.js";
 import { GenericACPAgentClient } from "./providers/generic-acp-agent.js";
-import { ACPAgentClient } from "./providers/acp-agent.js";
-import { checkACPSessionOptions } from "./providers/acp-session-options.js";
-import { declaredACPModes } from "./acp-declared-modes.js";
 import { KimiACPAgentClient } from "./providers/kimi-acp-agent.js";
 import { KiroACPAgentClient } from "./providers/kiro-acp-agent.js";
 import { OpenCodeRuntimeClient } from "./providers/opencode/runtime-client.js";
@@ -103,8 +100,6 @@ export interface ProviderRuntimeConfig {
   configurationError?: string;
   /** The saved instance configuration; changing it relaunches the provider. */
   instance?: ProviderInstanceOverride;
-  /** acp.declaredModes: an edit of the declared modes alone lays the provider again. */
-  declaredModes?: AgentMode[];
 }
 
 export interface ProviderDefinition extends AgentProviderDefinition {
@@ -217,11 +212,6 @@ interface ResolvedProvider {
   derivedFromProviderId: string | null;
   providerOptions?: ProviderOptions;
   configurationError?: string;
-  /**
-   * acp.declaredModes: the modes a custom ACP provider declares, `[]` for none; unset when none are
-   * declared.
-   */
-  declaredModes?: AgentMode[];
   instance?: ProviderInstanceOverride;
   instancePort?: ProviderInstancePort;
   /** `settings` are the effective launch settings: configured ones plus what the instance added. */
@@ -616,15 +606,10 @@ function wrapClientProvider(
   const archiveNativeSession = inner.archiveNativeSession?.bind(inner);
   const unarchiveNativeSession = inner.unarchiveNativeSession?.bind(inner);
   const configuredModelIds = [...profileModels, ...additionalModels].map((model) => model.id);
-  // acp.systemPromptMeta: an ACP agent's options are checked where the provider's own id is known.
-  const checkedACPOptions = (options: ProviderOptions | undefined) =>
-    inner instanceof ACPAgentClient ? checkACPSessionOptions(provider, options) : options;
   // Converted where it is used, so a malformed configured default fails the call that reads it
   // rather than the registry that holds every provider.
   const configuredDefaults = () =>
-    checkedACPOptions(
-      convertLegacyOptions({ provider: inner.provider, options: configuredOptions }),
-    );
+    convertLegacyOptions({ provider: inner.provider, options: configuredOptions });
   const withDefaults = (own: ProviderOptions | undefined) =>
     mergeProviderOptions(configuredDefaults(), own);
 
@@ -644,7 +629,7 @@ function wrapClientProvider(
           {
             ...config,
             provider: inner.provider,
-            providerOptions: checkedACPOptions(withDefaults(config.providerOptions)),
+            providerOptions: withDefaults(config.providerOptions),
           },
           launchContext,
           { ...options, configuredModelIds },
@@ -794,8 +779,7 @@ function createRegistryEntry(
       });
     });
 
-  const staticModes: AgentMode[] = resolved.declaredModes ?? resolved.definition.modes;
-  const hasStaticModes = resolved.declaredModes !== undefined || staticModes.length > 0;
+  const hasStaticModes = resolved.definition.modes.length > 0;
 
   const applyCatalogConfig = (catalog: ProviderCatalog): ProviderCatalog => {
     const useStaticModes = hasReplacementModels && hasStaticModes;
@@ -804,7 +788,7 @@ function createRegistryEntry(
       models: mergeModels(provider, modelClient, profileModels, additionalModels, catalog.models, {
         profileModelsAreAdditive: resolved.profileModelsAreAdditive,
       }),
-      modes: decorateModes(useStaticModes ? staticModes : catalog.modes),
+      modes: decorateModes(useStaticModes ? resolved.definition.modes : catalog.modes),
     };
   };
 
@@ -831,7 +815,7 @@ function createRegistryEntry(
         discovered: false,
         catalog: {
           models: [],
-          modes: staticModes,
+          modes: resolved.definition.modes,
           defaultModeId,
         },
       };
@@ -859,7 +843,6 @@ function createRegistryEntry(
     derivedFromProviderId: resolved.derivedFromProviderId,
     providerOptions: resolved.providerOptions,
     ...(resolved.instance ? { instance: resolved.instance } : {}),
-    ...(resolved.declaredModes ? { declaredModes: resolved.declaredModes } : {}),
     ...(resolved.configurationError ? { configurationError: resolved.configurationError } : {}),
   };
   return {
@@ -1152,7 +1135,6 @@ function addDerivedProviders(
       }
       // Capture command in const for closure - TypeScript can't track type refinement inside closures
       const command = override.command;
-      const declared = declaredACPModes(override);
 
       resolvedProviders.set(providerId, {
         definition: createDerivedDefinition(
@@ -1161,13 +1143,12 @@ function addDerivedProviders(
             id: providerId,
             label: override.label ?? providerId,
             description: override.description ?? "Custom ACP provider",
-            defaultModeId: declared.defaultModeId,
+            defaultModeId: null,
             modes: [],
           },
           override,
         ),
         order: override.order,
-        declaredModes: declared.modes,
         runtimeSettings: toRuntimeSettings(override),
         profileModels: override.models ?? [],
         additionalModels: override.additionalModels ?? [],

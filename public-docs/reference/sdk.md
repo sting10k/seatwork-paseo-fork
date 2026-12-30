@@ -579,7 +579,6 @@ Schedules stored by older clients can report a `{ type: "every", everyMs }` cade
 | `listControls(draftConfig, options?)` | `PaseoProviderControlsResult` | Returns the controls a draft agent would show and the options it would run with, resolved from `config.json` defaults and the draft's `providerOptions`. |
 | `listFeatures(draftConfig, options?)` | `PaseoProviderFeaturesResult` | Deprecated; use `listControls`.                                                                                                                          |
 | `diagnostic(provider)`                | Diagnostic result             | Returns human-readable setup diagnostics.                                                                                                                |
-| `probeAcp(input)`                     | `PaseoAcpProbeResult`         | Starts an ACP program once (`command`, `env`, `cwd`, `options`), reads one session's models and modes, and closes it. Fails with `code` and `error`.     |
 | `listUsage(options?)`                 | `PaseoProviderUsageResult`    | Deprecated; use [`client.usage.list()`](#clientusage).                                                                                                   |
 | `subscribe(handler)`                  | Unsubscribe function          | Requests future catalog updates; unsubscribe releases demand.                                                                                            |
 

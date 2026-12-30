@@ -77,7 +77,6 @@ A provider that extends `codex` with `OPENAI_BASE_URL` in `env` routes to that e
 | `options`          | See [Provider options](#provider-options).                            |
 | `models`           | Replaces the discovered model list.                                   |
 | `additionalModels` | Adds models, or updates the fields you set on one with the same `id`. |
-| `modes`            | ACP only. `[]` for none. With `models`, no probe lists the provider.  |
 | `disallowedTools`  | Tool names, such as `WebSearch` for a third-party Claude endpoint.    |
 | `paseoTools`       | See [Limit Paseo tools](../public-docs/mcp.md).                       |
 | `enabled`          | `false` hides the provider.                                           |

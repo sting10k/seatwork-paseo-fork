@@ -172,8 +172,6 @@ import type {
   MutableDaemonConfig,
   MutableDaemonConfigPatch,
   ProviderDiagnosticResponseMessage,
-  ProviderAcpProbeRequestMessage,
-  ProviderAcpProbeResponseMessage,
   ProviderUsageListResponseMessage,
   ProjectPlacementPayload,
   RefreshProvidersSnapshotResponseMessage,
@@ -1109,8 +1107,6 @@ export type PaseoProviderSnapshotUpdate = Extract<
 >["payload"];
 export type PaseoProviderRefreshResult = RefreshProvidersSnapshotResponseMessage["payload"];
 export type PaseoProviderDiagnosticResult = ProviderDiagnosticResponseMessage["payload"];
-export type PaseoAcpProbeInput = Omit<ProviderAcpProbeRequestMessage, "type" | "requestId">;
-export type PaseoAcpProbeResult = ProviderAcpProbeResponseMessage["payload"];
 export type PaseoProviderUsageResult = ProviderUsageListResponseMessage["payload"];
 export interface PaseoProviderUsageOptions {
   requestId?: string;
@@ -1165,16 +1161,6 @@ export interface PaseoProviderActions {
   /** @deprecated Use `paseo.usage.list()`. */
   listUsage(options?: PaseoProviderUsageOptions): Promise<PaseoProviderUsageResult>;
   subscribe(handler: (update: PaseoProviderSnapshotUpdate) => void): () => void;
-  /**
-   * acp.declaredModes: one listing of an ACP program, whatever any provider declares: the daemon
-   * starts the command once, opens one session in `cwd` (the home folder when absent) and closes
-   * it, and answers the models and modes that session gives. Nothing is kept. A failure is `code`
-   * with `error`, and empty lists.
-   */
-  probeAcp(
-    input: PaseoAcpProbeInput,
-    options?: { requestId?: string },
-  ): Promise<PaseoAcpProbeResult>;
 }
 
 export interface PaseoConfigActions {
@@ -1608,7 +1594,6 @@ export function createPaseoApi(
         ),
       refresh: (options) => daemonClient.refreshProvidersSnapshot(options),
       diagnostic: (provider, options) => daemonClient.getProviderDiagnostic(provider, options),
-      probeAcp: (input, options) => daemonClient.probeAcpProgram(input, options?.requestId),
       listUsage: (options) => listProviderUsage(daemonClient, options),
       subscribe: (handler) => {
         return subscribeEvent("providers_snapshot_update", (message) => {
