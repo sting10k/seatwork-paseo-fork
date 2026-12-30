@@ -80,6 +80,13 @@ export interface AcpOptions {
   /** Select agents that finish replay before returning the session/load response. */
   loadReplayEndsAtResponse?: (agentInfo: InitializeResponse["agentInfo"]) => boolean;
   /**
+   * For an agent that keeps what `session/new` metadata carried beside what a later `session/load`
+   * carries: open a new session without extension metadata, then load it at once with that
+   * metadata, so each later reload replaces the prompt instead of adding a second one. Applies only
+   * when a transformer supplies metadata; the open fails if the agent cannot load sessions.
+   */
+  systemPromptOnLoadOnly?: boolean;
+  /**
    * Predicate deciding whether a tool call belongs in the session's timeline, asked once per call
    * on its first update. An excluded call still backs permission requests, but adds no timeline
    * row, does not end the streamed message, does not clear `lastAssistantMessage`, and does not

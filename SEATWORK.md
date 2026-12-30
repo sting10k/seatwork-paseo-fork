@@ -34,6 +34,7 @@ plugin reads `server.seams?.includes("agent.reload")`. Each has its section belo
 - `agent.hooks`
 - `agent.backgroundHold`
 - `tools.eager`
+- `acp.pluginSystemPromptOnLoad`
 
 ## What the fork leaves to upstream
 
@@ -261,7 +262,8 @@ only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
 - The prompt is persisted with the agent record and survives a daemon restart.
 - What a reload changes at the model is the provider's: the new prompt reaches the model only where
   the provider sends a system prompt when it opens the session again. Upstream's custom ACP provider
-  (`extends: "acp"`) sends none; its bundled Antigravity provider does.
+  (`extends: "acp"`) sends none; its bundled Antigravity provider does (see
+  `acp.pluginSystemPromptOnLoad`).
 - **On Claude**, upstream (#13170) keeps the system prompt Claude Code recorded for a conversation
   while the composed append (the agent's system prompt with what the daemon and plugins append) is
   the one a receipt in the session's persistence names (`planPromptSnapshot` in
@@ -761,6 +763,46 @@ launch context), `agent/agent-sdk-types.ts`, `agent/mcp-server.ts`, `agent/tools
 `agent/tools/preapproved-tools.ts`, `agent/tools/codex-paseo-server.ts`, `plugins/agent-tool-approval.e2e.test.ts` and
 `plugins/codex-offered-tools.e2e.test.ts` (both run a real Codex app-server on a stub Responses
 endpoint and skip without `codex`).
+
+## acp.pluginSystemPromptOnLoad: a plugin's ACP provider gives a new session its system prompt by session/load alone
+
+Some ACP agents keep what `session/new` metadata carried in the conversation itself and add to it
+what a later `session/load` carries, so after `agent.reload` the model reads both prompts. Such an
+agent, given its prompt by `session/load` alone, reads only the last one it was loaded with (seen on
+`agy` 1.6.4). A provider that a plugin registers with `runAcpProvider` asks for that with one option.
+The contract: `systemPromptOnLoadOnly` on `AcpOptions` in `packages/plugin/src/server/acp.ts`; for a
+plugin's author, `public-docs/plugins/providers.md`, "Adapt an ACP agent".
+
+- **A new session** is opened by `session/new` without `_meta`, loaded at once with the metadata the
+  provider's transformers supply in `sessionOpen`, and only then given the agent's configured model,
+  mode, thinking option and settings, because a load may set them back. What the load replays is
+  dropped, the session being new. Of the modes and options a load's answer leaves out, or gives
+  empty, what `session/new` said stands. The metadata goes whole: the option does not look for a
+  system prompt in it.
+- **An agent that does not offer `loadSession`** is refused before a session is created: it would run
+  without its prompt. A load that fails after `session/new` fails the open too, and leaves the agent
+  an empty session of its own that nothing in Paseo names.
+- **No metadata**, or the option absent or `false`: every request is upstream's, and no load is sent.
+- **A reopened session**, `agent.reload`'s included, is upstream's: one `session/load` with the
+  metadata of now.
+- The bundled Antigravity provider sets the option, so `antigravity` and every provider that
+  `extends: "antigravity"` have it, on an `agy` that says it takes a system prompt. A custom provider
+  that `extends: "acp"` runs on another adapter and has neither the option nor a system prompt.
+
+**Why upstream does not give it.** Upstream's adapter sends the metadata in `session/new` and in each
+`session/load`, and never loads a session it has just opened.
+
+**Why a provider file changes.** `plugins/antigravity-provider/server/provider.ts` gets the option
+alone: which agent keeps its first prompt is that agent's provider's to know. In
+`acp-internal/connection.ts`, one call in `open()` and the method it calls (`openNewSession`), which
+uses the connection's own requests and replay state.
+
+**Upstream files:** `packages/plugin/src/server/acp.ts`,
+`packages/plugin/src/server/acp-internal/connection.ts`,
+`plugins/antigravity-provider/server/provider.ts`, `public-docs/plugins/providers.md` and its
+`.zh-CN.md`. Tested in `packages/plugin/src/server/acp.system-prompt-on-load.test.ts`, and in
+`packages/server/src/server/plugins/plugin-acp-system-prompt.e2e.test.ts` on a daemon, with a
+stand-in `agy` that keeps its prompts as the real one was seen to.
 
 ## Carried fix
 

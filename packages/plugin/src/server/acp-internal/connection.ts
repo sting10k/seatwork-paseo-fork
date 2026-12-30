@@ -966,7 +966,7 @@ class AcpRuntime {
     const isLoadedReplay = nativeSessionId !== null && input.history === "replay";
     const response = nativeSessionId
       ? await this.loadExistingSession(nativeSessionId, input, mcpServers, meta)
-      : await this.createNewSession(input.config.cwd, mcpServers, meta);
+      : await this.openNewSession(input, mcpServers, meta);
     this.modes = response.modes ?? null;
     this.configOptions = response.configOptions ?? [];
     await this.applyInitialConfig(input.config);
@@ -1060,6 +1060,33 @@ class AcpRuntime {
       if (!this.options.options.acpOptions?.loadReplayQuietPeriodMs) this.replayWindow = null;
     }
     return response;
+  }
+
+  private async openNewSession(
+    input: Extract<ProviderInput, { type: "session.open" }>,
+    mcpServers: ReturnType<typeof toAcpMcpServers>,
+    meta: Record<string, unknown> | undefined,
+  ): Promise<Pick<NewSessionResponse, "modes" | "configOptions">> {
+    if (!meta || !this.options.options.acpOptions?.systemPromptOnLoadOnly) {
+      return this.createNewSession(input.config.cwd, mcpServers, meta);
+    }
+    if (this.agentCapabilities.loadSession !== true) {
+      throw new Error(
+        `ACP provider ${this.options.options.id} cannot deliver the session's metadata: its agent does not support session/load`,
+      );
+    }
+    const created = await this.createNewSession(input.config.cwd, mcpServers, undefined);
+    const loaded = await this.loadExistingSession(
+      this.nativeSessionId,
+      { ...input, history: "skip" },
+      mcpServers,
+      meta,
+    );
+    // What the load's answer leaves out stands as session/new said it.
+    return {
+      modes: loaded.modes ?? created.modes,
+      configOptions: loaded.configOptions?.length ? loaded.configOptions : created.configOptions,
+    };
   }
 
   private async createNewSession(
