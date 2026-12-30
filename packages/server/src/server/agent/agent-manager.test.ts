@@ -23540,3 +23540,64 @@ test("Seatwork fork (turn.result): a turn's hooks name the account it ran for, a
   expect(accountsOf("agent.turn.before")).toEqual(["alice", "bob"]);
   expect(accountsOf("agent.turn.after")).toEqual(["alice", "bob"]);
 });
+
+test("Seatwork fork (agent.hooks): the create hook names the account the agent is created for", async () => {
+  const { accountsOf } = await createAccountedAgent();
+  expect(accountsOf("agent.create.before")).toEqual(["carol"]);
+});
+
+test("Seatwork fork (agent.hooks): an agent opened again from its record with no provider session runs no create hook and gets back the env its creation kept", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-reopened-hooks-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const agentId = randomUUID();
+  await storage.upsert(
+    parseStoredAgentRecord({
+      id: agentId,
+      provider: "codex",
+      cwd: workdir,
+      createdAt: "2026-06-01T12:00:00.000Z",
+      updatedAt: "2026-06-01T12:00:00.000Z",
+      lastStatus: "closed",
+      config: {},
+      persistence: null,
+      launchEnv: { SEAT_ROLE: "lead" },
+      persistedEnv: { SEAT_HOME: "/seats/lead" },
+    }),
+  );
+  const befores: string[] = [];
+  const opens: Array<{ env: Record<string, string>; persistEnv?: readonly string[] }> = [];
+  const { sessions } = stalePluginSessions();
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    pluginLifecycle: {
+      wait: async () => {},
+      emit: () => {},
+      before: async (name, request) => {
+        befores.push(name);
+        return request;
+      },
+    },
+    pluginSessions: {
+      ...sessions,
+      openSession: async (request) => {
+        opens.push({ env: { ...request.env }, persistEnv: request.persistEnv });
+        return { ...request, tools: [], mcpServerOwners: {} };
+      },
+    },
+    logger,
+  });
+  onTestFinished(async () => {
+    await manager.closeAgent(agentId);
+    await manager.flush();
+  });
+
+  await ensureAgentLoaded(agentId, { agentManager: manager, agentStorage: storage, logger });
+  expect(befores).not.toContain("agent.create.before");
+  expect(opens).toEqual([
+    { env: { SEAT_ROLE: "lead", SEAT_HOME: "/seats/lead" }, persistEnv: ["SEAT_HOME"] },
+  ]);
+  await manager.flush();
+  expect((await storage.get(agentId))?.persistedEnv).toEqual({ SEAT_HOME: "/seats/lead" });
+});
