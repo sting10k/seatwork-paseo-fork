@@ -1068,6 +1068,15 @@ sent upstream. Upstream files: `push/push-service.ts`, `push/push-service.test.t
 `push/connect-retry.ts`, tested in `push/push-service.test.ts`, also through the daemon's own
 `fetch` against loopback servers.
 
+**A history-only ACP resume releases its process before the configured overrides.** Upstream
+(#14215) rejects every `session/set_model` failure, and sets a model its agent offers in a model
+select through that select first; it still applies the configured mode, model and options to a
+resume that only replays an archived session's history before it releases that session's process,
+so such a replay fails, and closes, on an override the agent refuses. The fork releases the process
+first and applies nothing to the replay. The fork's earlier fall-through on JSON-RPC `-32601`
+(`Method not found`) is gone: upstream's rejection stands. Upstream files:
+`agent/providers/acp-agent.ts`, `agent/providers/acp-agent.test.ts`.
+
 ## Tests
 
 Every seam's tests prove an outcome at the boundary that owns it, as a plugin sees it, and are
