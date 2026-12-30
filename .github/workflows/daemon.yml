@@ -7,7 +7,7 @@ on:
       ref:
         description: "Branch to build and test"
         required: true
-        default: seatwork-022
+        default: seatwork-023
         type: string
       os:
         description: "Runners to include"
@@ -31,8 +31,8 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
-  # The seam ids of the stack on 0.22.3 (its seams.ts), exactly: one missing or one more fails the step.
-  SEAMS: turn.result agent.reload agent.deliver plugin.paseo agent.hooks agent.backgroundHold tools.eager acp.systemPromptMeta acp.declaredModes acp.systemPromptOnLoad
+  # The seam ids of the stack on 0.23.2 (its seams.ts), exactly: one missing or one more fails the step.
+  SEAMS: turn.result agent.reload agent.deliver agent.hooks agent.backgroundHold tools.eager acp.systemPromptMeta acp.declaredModes acp.systemPromptOnLoad
   # The two halves of the server's test:integration, run as two steps; "Check the copied test scripts" fails when the script changes.
   INTEGRATION_FIRST_FILES: >-
     src/server/daemon-e2e/daemon-shutdown.e2e.test.ts
@@ -68,6 +68,7 @@ env:
     src/server/plugins/worktree-manager.e2e.test.ts
     src/server/connected-hosts/hosts.e2e.test.ts
     src/server/daemon-e2e/mcp-server.e2e.test.ts
+    src/server/daemon-e2e/relay-controls.e2e.test.ts
     src/server/owned-subscriptions.e2e.test.ts
   INTEGRATION_SECOND_FILES: >-
     src/server/agent/providers/omp/history.e2e.test.ts
@@ -247,7 +248,9 @@ jobs:
             ["packages/relay", "test", "vitest run"],
             ["packages/plugin", "test", "vitest run"],
             ["packages/server", "test:unit", 'vitest run --fileParallelism --exclude "**/*.e2e.test.ts"'],
-            ["packages/server", "test:integration", `${half}${env.INTEGRATION_FIRST_FILES} && cross-env PASEO_LOCAL_E2E=1 ${half}${env.INTEGRATION_SECOND_FILES} -t "${env.INTEGRATION_SECOND_FILTER}"`],
+            ["packages/server", "test:integration", "npm run test:integration:files && npm run test:integration:named"],
+            ["packages/server", "test:integration:files", `${half}${env.INTEGRATION_FIRST_FILES}`],
+            ["packages/server", "test:integration:named", `${half}${env.INTEGRATION_SECOND_FILES} -t "${env.INTEGRATION_SECOND_FILTER}"`],
             ["plugins", "test", "vitest run"],
             ["packages/cli", "test:unit", "vitest run src"],
           ];
