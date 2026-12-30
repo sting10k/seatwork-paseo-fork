@@ -71,6 +71,7 @@ import { createPluginClientId } from "./plugin-session-identity.js";
 import { PluginSettingsStore } from "./settings/index.js";
 import { readPluginProviderIcon } from "./provider-icon.js";
 import { initializeEnvironmentProxy } from "../network/index.js";
+import { PLUGIN_SEAMS } from "./seams.js";
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -810,6 +811,7 @@ export function createPluginWorker(options: {
       host: message.host,
       dataDir: message.dataDir,
       paseo,
+      seams: PLUGIN_SEAMS,
       handle,
       registerProvider,
       registerUsageSource,

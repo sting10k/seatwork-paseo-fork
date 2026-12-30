@@ -72,6 +72,8 @@ export interface PluginServerContext extends PluginLifecycleRegistration {
    * so requests run with the calling account's identity and permissions.
    */
   readonly paseo: PaseoApi;
+  /** Ids of the fork seams this daemon build carries; absent on upstream Paseo. */
+  readonly seams: readonly string[];
   registerAuthenticationSource<
     T extends import("@getpaseo/protocol/agent-types").JsonValue = never,
   >(
