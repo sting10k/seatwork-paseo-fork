@@ -231,6 +231,7 @@ import {
   resolveStoredAgentUpdatedAt,
   toAgentPersistenceHandle,
 } from "../persistence-hooks.js";
+import { AgentRunningError, type AgentReloadOptions } from "./agent-reload.js";
 
 const RELOAD_SESSION_CLOSE_TIMEOUT_MS = 3_000;
 const INTERRUPT_SESSION_TIMEOUT_MS = 30_000;
@@ -3518,14 +3519,13 @@ export class AgentManager {
   reloadAgentSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: {
-      rehydrateFromDisk?: boolean;
-      requireVoiceSpeak?: boolean;
-      caller?: DaemonCaller;
-    },
+    options?: AgentReloadOptions,
   ): Promise<ManagedAgent> {
     return this.trackAgentRegistrationOperation(
       this.runLifecycleMutation(agentId, async () => {
+        if (options?.refuseInFlightRun && this.hasInFlightRun(agentId)) {
+          throw new AgentRunningError(agentId);
+        }
         await this.reconcilePendingProviderSwitchUnlocked(agentId);
         return (await this.reloadSession(agentId, overrides, options)).agent;
       }),
@@ -4029,11 +4029,7 @@ export class AgentManager {
   private reloadSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: {
-      rehydrateFromDisk?: boolean;
-      requireVoiceSpeak?: boolean;
-      caller?: DaemonCaller;
-    },
+    options?: AgentReloadOptions,
   ): Promise<{ agent: ManagedAgent; rewind: RewindSettlement }> {
     return this.launchAgent(agentId, () => this.reopenAgentSession(agentId, overrides, options));
   }
@@ -4061,11 +4057,7 @@ export class AgentManager {
   private async reopenAgentSession(
     agentId: string,
     overrides?: Partial<AgentSessionConfig>,
-    options?: {
-      rehydrateFromDisk?: boolean;
-      requireVoiceSpeak?: boolean;
-      caller?: DaemonCaller;
-    },
+    options?: AgentReloadOptions,
   ): Promise<{ agent: ManagedAgent; rewind: RewindSettlement }> {
     this.assertAcceptingAgentRegistrations();
     let existing = this.requireSessionAgent(agentId);

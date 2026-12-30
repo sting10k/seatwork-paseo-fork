@@ -29,6 +29,7 @@ holds the type, `plugins/plugin-process.ts` hands it over). Upstream Paseo has n
 plugin reads `server.seams?.includes("agent.reload")`. Each has its section below:
 
 - `turn.result`
+- `agent.reload`
 
 ## What the fork leaves to upstream
 
@@ -237,6 +238,47 @@ has no end.
 `agent/agent-messages/envelope.ts` (the notice's source on its item), `agent/agent-messages/envelope.test.ts`;
 `public-docs/reference/plugins.md`. New: `plugins/lifecycle/turns.ts`, `plugins/lifecycle/turns.test.ts`, `agent/agent-messages/notice-source.ts`, `plugins/turns.e2e.test.ts`,
 and with `agent.deliver` `plugins/turn-deliveries.e2e.test.ts`.
+
+## agent.reload: reload an agent's system prompt
+
+A plugin gives an agent a new system prompt, which it keeps, and learns whether a live session or
+only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
+`PaseoAgentReloadOptions`, `PaseoAgentReloadResult` and `PaseoAgentReloadError`, in
+`packages/client/src/index.ts`.
+
+- An open, idle agent: its session is closed and resumed with the new prompt. Agent id, provider
+  session and timeline stay. Answers `live_session`.
+- An agent that is not open: the stored record's `config.systemPrompt` is replaced, and the next
+  open resumes with it. Answers `stored_agent`.
+- A running agent, a pending permission included, is refused with `code: "agent_running"`: a reload
+  never cancels a turn. The check runs inside the agent's lifecycle mutation. A turn the provider
+  starts on its own after the check ends with `turn.result`'s `agent_reloaded` cut.
+- The prompt is persisted with the agent record and survives a daemon restart.
+- What a reload changes at the model is the provider's: the new prompt reaches the model only where
+  the provider sends a system prompt when it opens the session again. Upstream's ACP provider sends
+  none; a provider's `systemPromptMeta` makes it send one (see `acp.systemPromptMeta`).
+- **On Claude**, upstream (#13170) keeps the system prompt Claude Code recorded for a conversation
+  while the composed append (the agent's system prompt with what the daemon and plugins append) is
+  the one a receipt in the session's persistence names (`planPromptSnapshot` in
+  `agent/providers/claude/agent.ts`); a resume without a matching receipt sends
+  `systemPrompt.snapshot: false`, and that conversation sends it at every later launch. So: a live
+  reload with a changed prompt resumes with `snapshot: false` and the new prompt; a live reload with
+  the same prompt keeps the record; a stored reload sends nothing and the next open does the same
+  by the same rule, as the record keeps its persistence. A conversation whose persistence holds no
+  receipt, and one already detached, sends `snapshot: false` at every launch, whatever the text.
+
+Wire: `agent.reload.request` → `agent.reload.response` (`AgentReloadRequestMessageSchema`,
+`AgentReloadResponseMessageSchema` in `packages/protocol/src/messages.ts`), permission
+`workspace.write`.
+
+**Why upstream does not give it.** Upstream's `reload({ requestId })` refreshes a session with the
+config it has and cancels a running turn; nothing changes a live agent's system prompt.
+
+**Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
+`packages/client/src/index.ts`, and under `packages/server/src/server`: `agent/agent-manager.ts`
+(`refuseInFlightRun`), `session.ts`, `authorization/operation-permissions.ts`,
+`session/session-scope-guard.ts` (the request is held to the caller's scope). New:
+`agent/agent-reload.ts`, `agent/agent-reload.test.ts`; tested in `plugins/plugin-sdk-seams.e2e.test.ts`.
 
 ## Tests
 
