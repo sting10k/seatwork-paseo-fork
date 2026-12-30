@@ -834,6 +834,12 @@ response. Paseo publishes the session as ready once that interval passes without
 Non-history state and metadata updates (such as commands, configuration, mode, usage, and session
 info) do not extend the wait.
 
+Fork only (SEATWORK.md `acp.pluginSystemPromptOnLoad`): set `acpOptions.systemPromptOnLoadOnly` for
+an agent that keeps the metadata of `session/new` beside that of a later `session/load`. When a
+transformer's `sessionOpen` supplies metadata, Paseo opens a new session without it and loads the
+session at once with it, so a later reload replaces the prompt instead of adding a second one. The
+agent must support `session/load`; otherwise the session does not open.
+
 Set `acpOptions.autoAcceptMode` to offer an unattended mode backed by a specific native mode.
 The adapter selects an unambiguous ACP `allow_once` action without opening a Paseo approval.
 Set `default: true` to make this the default for new sessions. The adapter requires an idle

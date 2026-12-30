@@ -666,6 +666,8 @@ export const vendorFailures: AcpTransformer = {
 
 如果 Agent 会在 `session/load` 响应之后继续流式发送历史记录，请设置 `acpOptions.loadReplayQuietPeriodMs`。在该时间间隔内没有新的历史更新后，Paseo 会将会话发布为就绪状态。非历史的状态与元数据更新（例如命令、配置、模式、用量和会话信息）不会延长等待。
 
+仅限 Fork（SEATWORK.md `acp.pluginSystemPromptOnLoad`）：如果 Agent 会把 `session/new` 的元数据与之后 `session/load` 的元数据一并保留，请设置 `acpOptions.systemPromptOnLoadOnly`。当转换器的 `sessionOpen` 提供元数据时，Paseo 会先不带元数据创建新会话，再立即带上元数据加载它，这样之后的重新加载会替换提示词，而不是再添加一份。Agent 必须支持 `session/load`，否则会话无法打开。
+
 设置 `acpOptions.autoAcceptMode`，即可提供一个由特定原生模式支持的无人值守模式。适配器会选择无歧义的 ACP `allow_once` 操作，而不在 Paseo 中弹出审批。设置 `default: true` 可将其设为新会话的默认模式。适配器要求会话处于空闲且没有待处理审批，才会切换进入或退出该模式。
 
 如果 Agent 在会话的流上发送不属于该会话自己的工具调用，例如为请求批准而转发的子 Agent 调用，请设置 `acpOptions.includeToolCall`。Paseo 对每个调用只询问一次这个判断函数，时机是它的第一次更新。被排除的调用仍会显示批准请求，并带有较早更新中的输入，但不会添加时间线行，不会拆分正在流式输出的回复，也不会让轮次保持打开。

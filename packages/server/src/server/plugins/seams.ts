@@ -7,4 +7,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "agent.deliver", // agents.ref(id).deliver(text, { when: "idle" | "now", messageId })
   "agent.hooks", // agent.create.before sees agentId, parentAgentId and labels; agent.open.before persistEnv keeps named env across resume
   "tools.eager", // agent tool alwaysLoad lists a tool eagerly, on Codex too; on Codex, preapproved runs it without an approval prompt
+  "acp.pluginSystemPromptOnLoad", // runAcpProvider's acpOptions.systemPromptOnLoadOnly gives a new session its metadata by session/load alone; the bundled antigravity provider sets it
 ];
