@@ -4,4 +4,5 @@
 export const PLUGIN_SEAMS: readonly string[] = [
   "turn.result", // agent.turn.before/after carry a stable turn id; turn.after carries the turn's result; cut turns end canceled
   "agent.reload", // agents.ref(id).reload({ systemPrompt })
+  "agent.deliver", // agents.ref(id).deliver(text, { when: "idle" | "now", messageId })
 ];

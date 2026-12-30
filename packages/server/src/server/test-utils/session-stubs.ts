@@ -527,3 +527,15 @@ export function createAgentMessageDeliveryStub(): SessionOptions["agentMessages"
     },
   });
 }
+
+export function createPluginDeliveriesStub(): SessionOptions["pluginDeliveries"] {
+  const unexpected = async (): Promise<never> => {
+    throw new Error("Unexpected plugin delivery in session fixture");
+  };
+  return {
+    deliver: unexpected,
+    clearAgent: async () => {},
+    start: async () => {},
+    close: async () => {},
+  };
+}

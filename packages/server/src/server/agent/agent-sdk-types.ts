@@ -140,6 +140,7 @@ export interface AgentCapabilityFlags extends ProtocolAgentCapabilityFlags {
 }
 
 export interface AgentRunOptions extends ProtocolAgentRunOptions {
+  promptSource?: "plugin-delivery";
   clientMessageId?: string;
 }
 

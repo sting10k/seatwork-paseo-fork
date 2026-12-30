@@ -30,6 +30,7 @@ plugin reads `server.seams?.includes("agent.reload")`. Each has its section belo
 
 - `turn.result`
 - `agent.reload`
+- `agent.deliver`
 
 ## What the fork leaves to upstream
 
@@ -313,6 +314,94 @@ keeps, and nothing it hands on carries them. Its edit is a set, what fills and e
 `authorization/operation-permissions.ts`, `session/session-scope-guard.ts` (the request is held to
 the caller's scope). New:
 `agent/agent-reload.ts`, `agent/agent-reload.test.ts`; tested in `plugins/plugin-sdk-seams.e2e.test.ts`.
+
+## agent.deliver: plugin delivery to an agent, by when it should land
+
+A plugin hands the daemon a text for an agent and says when it lands. The daemon keeps it until
+then, so the plugin neither polls the agent's state nor steers a running turn.
+
+The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDeliveryError` in
+`packages/client/src/index.ts`, `AgentDeliveryOptions` and `AgentDeliveryReceipt` in
+`packages/client/src/daemon-client-core.ts`, and the refusal codes, `AgentDeliveryRefusal`, in
+`packages/protocol/src/agent-delivery.ts`.
+
+- `idle` starts a turn when the agent is at rest; while a turn runs, or a prompt is about to replace
+  one, it waits for the turn to end and then starts its own. It never steers. Several waiting `idle`
+  texts of one plugin go in one turn, joined by a blank line, with the first one's `messageId`.
+  - A turn the provider starts by itself is such a turn. Background work with no turn open is not:
+    the text starts its turn at once.
+  - Behind a replacing prompt it waits whoever started the replaced turn, a prompt or the provider,
+    also when that turn fails before its interrupt settles (`isReplacingRun` in
+    `agent/agent-manager.ts`).
+  - A prompt whose turn never starts, because its start failed or was canceled, lets the text go at
+    once (`onStartGivenUp`): the last state event comes while that prompt still holds the agent.
+- `now` interrupts the running turn (a stop order) and starts a turn with the text. It goes around
+  upstream's queue of agent messages (`agent-messages/delivery.ts`): the agent reads the plugin's text
+  alone, never joined with a message waiting there, and the queue delivers those in turns of their
+  own after it, unless a Stop holds them.
+- A text whose own turn is cut before it starts (by a Stop, an archive, a reload, a rewind or a close
+  while the provider starts it, by the provider's own cancel of the start, or by a later prompt once
+  the start outlasts the manager's rescue timeout, `replaceRunWhenAdmitted` in
+  `agent/agent-manager.ts`) is not counted dispatched: a `now` is answered with an error, and its
+  repeat under the same id sends it again (tested); an `idle` batch stays waiting and is tried again
+  (tested across a restart; in a running daemon, after its retry wait, read).
+- From 0.23.3 (#15431) a Claude whose process could not be made ready refuses the start, as other
+  providers do, so a text it was given is not counted dispatched either; `agent.turn.after` tells of it
+  as a failed turn with no `result`. Before, it was a turn that started and failed, and the text was
+  counted.
+- A `now` whose interrupt the provider does not settle in the manager's bound (a Claude stop that
+  stays uncertain) is answered with an error: the turn runs on, the text is not counted dispatched,
+  and its repeat under the same id tries the interrupt again (tested).
+- A turn it starts, `now` or `idle`, runs on the daemon's system account: a waiting text may outlive the
+  session and the daemon that took it, so its caller is not kept. The turn's hooks name that account
+  (`DaemonCaller`), and `turn.result` names the plugin by the prompt's source instead.
+- The agent reads the text verbatim, as upstream's plugin `send` gives it. A text that itself holds
+  `<paseo-message` or `<paseo-system` is the one exception: it reaches the agent with upstream's
+  trailing marker after it (#11175) and without its leading whitespace. The sender is the
+  plugin: the daemon takes its id from the plugin's session, never from the request.
+- Codex interprets skill mentions in composer input. Plugin deliveries carry their source to the
+  provider so that quoting a slash-prefixed skill name in mail leaves it literal, including when
+  an idle batch is restored from disk.
+- Bounds: waiting texts per agent and characters per text, `PLUGIN_DELIVERY_LIMITS` in
+  `agent/plugin-delivery/index.ts`. A text for an archived or missing agent is refused, and
+  archiving an agent drops its queue and remembered ids (via `setAgentArchivedCallback`, and
+  `flush` waits for any in-flight lifecycle close/archive before checking `archivedAt`, so a cancel
+  inside `archiveAgentForClient` never dispatches onto an archiving agent). An agent archived while
+  the daemon starts, before the file is read, has its texts dropped by the first `flush`, and the
+  other agents' stay (tested). A plugin reads a refusal by its `code`.
+  The bound of characters per text also caps the waiting texts one turn joins (`fitted`, not
+  counting the blank lines between them); the text that would pass it waits for the turn after.
+- A repeated `messageId` starts no turn and gets the first delivery's status back; the last
+  dispatched ids per agent (`PLUGIN_DELIVERY_LIMITS.dispatchedPerAgent`) are kept beside the waiting
+  texts.
+- Waiting texts are kept in `$PASEO_HOME/plugin-deliveries.json` and survive a restart; a text
+  leaves the file when a turn carrying it has started. No expiry and no withdrawal.
+
+**Why upstream does not give it.** Upstream's `send` with `activeTurnBehavior: "queue"` (#11169,
+persisted in SQLite by #11424 and left unswept by direct sends in #11915) lets a sender that is no
+agent, a plugin among them, wait behind a running turn instead of steering it, through its queue of
+agent messages. Upstream's queue still does not give this seam's contract (`agent.deliver` and typed
+`AgentDeliveryRefusal` codes read by `code`), its per-text and per-turn character cap
+(`PLUGIN_DELIVERY_LIMITS.textChars`) with same-plugin batching on idle, its remembered dispatched
+ids returning the original delivery status across restarts, its refusal without unarchiving an
+archived recipient, its Stop-independent idle flushing (upstream's Stop holds its queue until a
+person sends), or a `now` delivery that goes around upstream's queue and any queued provider
+switches. `agent.deliver` keeps those guarantees on its own store (`plugin-deliveries.json`).
+
+**Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
+`packages/client/src/index.ts`, and under `packages/server/src/server`: `agent/agent-manager.ts`
+(`isReplacingRun`, `onStartGivenUp`), `agent/agent-sdk-types.ts` and
+`agent/providers/codex-app-server-agent.ts` (`promptSource`, which leaves a skill mention literal),
+`session.ts`, `websocket-server.ts`, `bootstrap.ts`, `authorization/operation-permissions.ts`,
+`session/session-scope-guard.ts`, `authorization/session-scope.test.ts` (with `agent.reload`), and the session
+test stubs (`test-utils/session-stubs.ts`, `session.test.ts`, `session.workspace-git-watch.test.ts`,
+`session.workspace-resolution-invariants.test.ts`, `session.workspaces.test.ts`,
+`snapshot-mutation-ownership.test.ts`, `wire-compat.test.ts`), and the fake provider's
+`beforeStartTurn` (`test-utils/fake-agent-client.ts`), for a turn cut while it starts. New:
+`packages/protocol/src/agent-delivery.ts`, `agent/plugin-delivery/index.ts`,
+`agent/plugin-delivery/index.test.ts`, `agent/plugin-delivery/store.ts`,
+`plugins/delivery.e2e.test.ts` and, with `turn.result`,
+`plugins/turn-deliveries.e2e.test.ts`.
 
 ## Tests
 
