@@ -88,3 +88,39 @@ test("turn.result: archived agents past the storage's one read are ended too", a
   await emitInterruptedTurns({ lifecycle, agentStorage: storage, isLive: () => false });
   expect(emitted).toHaveLength(ids.length);
 });
+
+test("turn.result: an archive, a rename or a new turn written while interrupted turns are ended is kept", async () => {
+  const storage = await recoveredStorage([
+    { id: "first", lastStatus: "running", ...turn("turn-1") },
+    { id: "changed", lastStatus: "running", title: "Before", ...turn("turn-2") },
+    { id: "reopened", lastStatus: "running", ...turn("turn-3") },
+  ]);
+  const { emitted, lifecycle } = recordingLifecycle();
+  const changed = await storage.get("changed");
+  const reopened = await storage.get("reopened");
+  const writes: Array<Promise<void>> = [];
+  await emitInterruptedTurns({
+    lifecycle: {
+      ...lifecycle,
+      emit: (...hook) => {
+        // What a plugin's or client's request does to the other agents meanwhile.
+        if (emitted.length === 0) {
+          writes.push(
+            storage.upsert({ ...changed!, title: "After", archivedAt: STARTED }),
+            storage.upsert({ ...reopened!, ...turn("turn-4") }),
+          );
+        }
+        lifecycle.emit(...hook);
+      },
+    },
+    agentStorage: storage,
+    isLive: () => false,
+  });
+  await Promise.all(writes);
+
+  expect(emitted).toHaveLength(3);
+  const kept = await storage.get("changed");
+  expect(kept).toMatchObject({ title: "After", archivedAt: STARTED });
+  expect(kept?.activeTurn).toBeUndefined();
+  expect(await storage.get("reopened")).toMatchObject(turn("turn-4"));
+});

@@ -103,6 +103,8 @@ export interface ProviderRuntimeConfig {
   configurationError?: string;
   /** The saved instance configuration; changing it relaunches the provider. */
   instance?: ProviderInstanceOverride;
+  /** acp.declaredModes: an edit of the declared modes alone lays the provider again. */
+  declaredModes?: AgentMode[];
 }
 
 export interface ProviderDefinition extends AgentProviderDefinition {
@@ -857,6 +859,7 @@ function createRegistryEntry(
     derivedFromProviderId: resolved.derivedFromProviderId,
     providerOptions: resolved.providerOptions,
     ...(resolved.instance ? { instance: resolved.instance } : {}),
+    ...(resolved.declaredModes ? { declaredModes: resolved.declaredModes } : {}),
     ...(resolved.configurationError ? { configurationError: resolved.configurationError } : {}),
   };
   return {

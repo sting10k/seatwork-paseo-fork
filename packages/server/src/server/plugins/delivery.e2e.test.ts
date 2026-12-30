@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { AgentTurnStartCanceledError, type AgentPromptInput } from "../agent/agent-sdk-types.js";
@@ -67,7 +67,12 @@ function promptText(prompt: AgentPromptInput): string {
 
 /** A daemon whose fake provider records every prompt that starts a turn; "HOLD" turns wait for release, and a "SLOW" turn starts only at its release, or never when it is interrupted first; `slowStartBegins` resolves when the first "SLOW" start begins. */
 async function startRoom(
-  options: { paseoHomeRoot?: string; steers?: string[]; refusesInterrupt?: () => boolean } = {},
+  options: {
+    paseoHomeRoot?: string;
+    plugins?: NonNullable<Parameters<typeof createTestPaseoDaemon>[0]>["plugins"];
+    steers?: string[];
+    refusesInterrupt?: () => boolean;
+  } = {},
 ) {
   const prompts: string[] = [];
   let release = () => {};
@@ -84,6 +89,7 @@ async function startRoom(
   let cutSlowStart: ((error: AgentTurnStartCanceledError) => void) | null = null;
   const daemon = await createTestPaseoDaemon({
     ...(options.paseoHomeRoot ? { paseoHomeRoot: options.paseoHomeRoot, cleanup: false } : {}),
+    ...(options.plugins ? { pluginsEnabled: true, plugins: options.plugins } : {}),
     agentClients: createTestAgentClients({
       beforeStartTurn: async (prompt) => {
         if (!promptText(prompt).includes("SLOW")) return;
@@ -559,6 +565,59 @@ test("an idle delivery queued before a daemon restart reaches the agent after it
   try {
     await expect.poll(() => second.prompts.length, { timeout: 15_000 }).toBe(1);
     expect(second.prompts).toEqual(["Survives"]);
+  } finally {
+    await second.close();
+  }
+}, 90_000);
+
+test("an agent archived while the daemon starts keeps another agent's waiting delivery, and its own is dropped", async () => {
+  const paseoHomeRoot = await temporaryDirectory("paseo-delivery-startup-archive-");
+  const first = await startRoom({ paseoHomeRoot });
+  let kept: string;
+  let retired: string;
+  try {
+    await installPlugin(first.client);
+    kept = await createIdleAgent(first.daemon, first.client);
+    retired = await createIdleAgent(first.daemon, first.client);
+    for (const agentId of [kept, retired]) {
+      await first.client.sendMessage(agentId, "HOLD this turn");
+      await expect
+        .poll(() => lifecycleOf(first.daemon, agentId), { timeout: 10_000 })
+        .toBe("running");
+      await expect(
+        first.deliver({ agentId, text: `Waits for ${agentId}`, when: "idle" }),
+      ).resolves.toMatchObject({ status: "queued" });
+    }
+  } finally {
+    await first.close();
+    first.releaseHeldTurn();
+  }
+
+  // A plugin archives the agent as it starts, before the daemon restores its deliveries.
+  const archiver = await temporaryDirectory("paseo-startup-archiver-");
+  await writeFile(
+    path.join(archiver, "paseo-plugin.json"),
+    JSON.stringify({ id: "startup-archiver", requirements: { paseo: ">=0.8.0" } }),
+  );
+  await writeFile(
+    path.join(archiver, "index.server.ts"),
+    `export default async function contribute(server) {
+  await server.paseo.agents.ref("${retired}").archive();
+  return () => undefined;
+}`,
+  );
+  const second = await startRoom({
+    paseoHomeRoot,
+    plugins: { "startup-archiver": { source: "directory", path: archiver, enabled: true } },
+  });
+  try {
+    expect((await second.daemon.daemon.agentStorage.get(retired))?.archivedAt).toBeTruthy();
+    await expect.poll(() => second.prompts, { timeout: 15_000 }).toEqual([`Waits for ${kept}`]);
+    await expect
+      .poll(() => readFile(path.join(paseoHomeRoot, ".paseo", "plugin-deliveries.json"), "utf8"), {
+        timeout: 15_000,
+      })
+      .not.toContain(retired);
   } finally {
     await second.close();
   }

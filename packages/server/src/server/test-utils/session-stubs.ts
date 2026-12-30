@@ -535,7 +535,6 @@ export function createPluginDeliveriesStub(): SessionOptions["pluginDeliveries"]
   return {
     deliver: unexpected,
     clearAgent: async () => {},
-    withdraw: unexpected,
     start: async () => {},
     close: async () => {},
   };

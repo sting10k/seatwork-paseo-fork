@@ -691,6 +691,20 @@ export class AgentStorage {
     );
   }
 
+  /** Drops the turn a stopped daemon left open, and nothing else written since; a turn opened later stays. */
+  async clearActiveTurn(
+    agentId: string,
+    turn: NonNullable<StoredAgentRecord["activeTurn"]>,
+  ): Promise<void> {
+    await this.load();
+    await this.queueRecordMutation(agentId, (existing) => {
+      if (!existing?.activeTurn) return null;
+      const { activeTurn, ...record } = existing;
+      const same = activeTurn.turnId === turn.turnId && activeTurn.startedAt === turn.startedAt;
+      return same ? record : null;
+    });
+  }
+
   async setTitle(agentId: string, title: string): Promise<void> {
     await this.load();
     await this.queueRecordMutation(agentId, (existing) => {

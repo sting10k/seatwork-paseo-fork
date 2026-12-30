@@ -486,6 +486,6 @@ export async function emitInterruptedTurns(params: {
       // Who the turn ran for went with the daemon that ran it.
       SYSTEM_PLUGIN_CALLER,
     );
-    await params.agentStorage.upsert(record);
+    await params.agentStorage.clearActiveTurn(record.id, activeTurn);
   }
 }

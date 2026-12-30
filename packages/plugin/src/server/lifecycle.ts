@@ -240,7 +240,7 @@ export interface PluginSessionOpenRequest {
    */
   wrap?: PluginLaunchWrap;
   /**
-   * Keys of `env` Paseo keeps with the agent, in its record under `$PASEO_HOME/agents`, and
+   * Keys of `env` Paseo keeps with the agent, in its record in `$PASEO_HOME/paseo.db`, and
    * gives back to every later opening. Of an opening's env only the keys named here are kept:
    * list no secret, add secrets here on each opening instead. Omitted from a result, it stays
    * as it came.

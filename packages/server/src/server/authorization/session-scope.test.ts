@@ -292,6 +292,55 @@ describe("usage reports for one agent", () => {
   });
 });
 
+describe("plugin requests that act on an agent or start a program", () => {
+  const root = path.resolve("/srv/plugin-requests");
+  const allowed = path.join(root, "allowed");
+  const agents = new Map([
+    ["agent-inside", { cwd: allowed }],
+    ["agent-outside", { cwd: path.join(root, "other") }],
+  ]);
+  const reload = (agentId: string) =>
+    ({ type: "agent.reload.request", requestId: "r", agentId, systemPrompt: "New" }) as const;
+  const deliver = (agentId: string) =>
+    ({
+      type: "agent.delivery.enqueue.request",
+      requestId: "d",
+      agentId,
+      text: "Mail",
+      when: "idle",
+    }) as const;
+  const probe = {
+    type: "provider.acp_probe.request",
+    requestId: "p",
+    command: ["program"],
+    cwd: allowed,
+  } as const;
+
+  test.each([
+    { request: reload("agent-inside"), scoped: true },
+    { request: reload("agent-outside"), scoped: false },
+    { request: deliver("agent-inside"), scoped: true },
+    { request: deliver("agent-outside"), scoped: false },
+    // The program is no agent or folder a grant covers, so the folder it names does not help.
+    { request: probe, scoped: false },
+  ])(
+    "$request.type for $request.agentId: a session scoped to a folder is allowed $scoped, an unscoped one always",
+    async ({ request, scoped }) => {
+      const allows = async (scope?: { pathPrefixes: string[] }) => {
+        const resolver = makeTestResolver(
+          new SessionAuthorization(["agent.write", "daemon.manage"], scope),
+          { getAgent: async (id) => agents.get(id) },
+        );
+        await resolver.refresh();
+        return (await checkInboundScope(request, resolver)).allowed;
+      };
+
+      expect(await allows({ pathPrefixes: [allowed] })).toBe(scoped);
+      expect(await allows()).toBe(true);
+    },
+  );
+});
+
 describe("ownership of a directory saved twice", () => {
   const cwd = path.resolve("/srv/twice");
   const createdAt = "2026-03-01T00:00:00.000Z";

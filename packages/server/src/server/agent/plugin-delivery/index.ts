@@ -331,6 +331,8 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
     },
 
     async clearAgent(agentId) {
+      // Before the start the file is not read, so a write would empty it; the start's flush drops the agent's texts.
+      if (state !== "started") return;
       await drop(agentId);
     },
 

@@ -211,6 +211,37 @@ describe.skipIf(process.platform === "win32")("acp.declaredModes at the snapshot
     expect(await startsOf(Object.values(acp))).toEqual(read);
   });
 
+  test("a config change to the declared modes alone reaches the snapshot, down to none declared, and starts no agent", async () => {
+    const root = await tempRoot();
+    const program = await standIn(root, "edited-acp");
+    const declaring = (modes: typeof MODES): Record<string, ProviderOverride> => ({
+      "edited-acp": {
+        extends: "acp",
+        label: "Edited",
+        command: [program.command],
+        models: MODELS,
+        modes,
+      },
+    });
+    const isEdited = (record: { entry: { provider: string } }) =>
+      record.entry.provider === "edited-acp";
+    const manager = startManager({ providers: declaring(MODES) });
+    const entry = () => manager.getSnapshot().records.find(isEdited)?.entry;
+    const shows = (modes: typeof MODES) =>
+      vi.waitFor(() => expect(entry()).toMatchObject({ status: "ready", modes }), {
+        timeout: 15_000,
+        interval: 50,
+      });
+    await shows(MODES);
+
+    for (const modes of [[{ id: "bold", label: "Bold (declared)" }], []]) {
+      manager.applyMutableProviderConfig(declaring(modes));
+      await shows(modes);
+    }
+
+    expect((await program.starts()).filter((start) => !start.version)).toEqual([]);
+  });
+
   test("a shutdown during a plugin's probe of an ACP program ends the program before the shutdown resolves", async () => {
     const root = await tempRoot();
     const silent = await standIn(root, "silent-acp", { silent: true });

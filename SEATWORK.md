@@ -194,7 +194,8 @@ The contract: `PluginHookEvents["agent.turn.before"]` and `["agent.turn.after"]`
   end for the last), or `daemon_restarted`. A provider or person cancel has no `cause`.
   `daemon_restarted` is emitted once at startup, after plugins start and before schedules start and
   connections are accepted, for each agent record that still names a running turn, archived or not
-  (an archive is stored before its runtime closes); the record then drops it. The turn a record names
+  (an archive is stored before its runtime closes); the record then drops it, and keeps what else was
+  written to it meanwhile (`clearActiveTurn` in `agent/agent-storage.ts`). The turn a record names
   tells, never its status, which startup recovery has set by then.
 - Each hook names the account its turn ran for, as upstream's do (`DaemonCaller`): a turn superseded
   or cut by a close names its own, and one cut by a restart names the daemon's system account, since
@@ -313,6 +314,9 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
 - A `now` whose interrupt the provider does not settle in the manager's bound (a Claude stop that
   stays uncertain) is answered with an error: the turn runs on, the text is not counted dispatched,
   and its repeat under the same id tries the interrupt again (tested).
+- A turn it starts, `now` or `idle`, runs on the daemon's system account: a waiting text may outlive the
+  session and the daemon that took it, so its caller is not kept. The turn's hooks name that account
+  (`DaemonCaller`), and `turn.result` names the plugin by the prompt's source instead.
 - The agent reads the text verbatim, as upstream's plugin `send` gives it. A text that itself holds
   `<paseo-message` or `<paseo-system` is the one exception: it reaches the agent with upstream's
   trailing marker after it (#11175) and without its leading whitespace. The sender is the
@@ -324,8 +328,9 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
   `agent/plugin-delivery/index.ts`. A text for an archived or missing agent is refused, and
   archiving an agent drops its queue and remembered ids (via `setAgentArchivedCallback`, and
   `flush` waits for any in-flight lifecycle close/archive before checking `archivedAt`, so a cancel
-  inside `archiveAgentForClient` never dispatches onto an archiving agent). A plugin reads a refusal
-  by its `code`.
+  inside `archiveAgentForClient` never dispatches onto an archiving agent). An agent archived while
+  the daemon starts, before the file is read, has its texts dropped by the first `flush`, and the
+  other agents' stay (tested). A plugin reads a refusal by its `code`.
   The bound of characters per text also caps the waiting texts one turn joins (`fitted`, not
   counting the blank lines between them); the text that would pass it waits for the turn after.
 - A repeated `messageId` starts no turn and gets the first delivery's status back; the last
@@ -992,7 +997,8 @@ that catalogue.
 **Upstream files:** `packages/protocol/src/provider-config.ts` (the schema entry and its type);
 `packages/server/src/server/agent/provider-registry.ts` (a field on the resolved provider, the
 declared modes and default set where a custom ACP provider is built, and the static-modes path of
-`fetchRawCatalog` and `applyCatalogConfig` reading them); `docs/custom-providers.md` (a row of the field table) and
+`fetchRawCatalog` and `applyCatalogConfig` reading them, and the declared modes among the
+configuration the snapshot manager compares, so an edit of `modes` alone lays the provider again); `docs/custom-providers.md` (a row of the field table) and
 `public-docs/providers/custom.md` (a paragraph under "ACP providers");
 `packages/website/public/schemas/paseo.config.v1.json` (the entry in the published config schema).
 For the listing:
@@ -1009,7 +1015,9 @@ session opened in, and `fetchCatalog` calls it; `public-docs/reference/sdk.md` (
 `agent/acp-declared-modes.ts` and `agent/acp-probe.ts`; tested in
 `daemon-e2e/acp-declared-modes.e2e.test.ts` on a stand-in program,
 `agent/providers/test-utils/fake-acp-modes-agent.mjs`, and `agent/acp-declared-modes.snapshot.test.ts`
-(upstream's background refresh leaving custom ACP providers out, and the shutdown).
+(upstream's background refresh leaving custom ACP providers out, an edit of `modes` alone, and the
+shutdown). The scope of this request, of `agent.reload` and of `agent.deliver` is tested in
+`authorization/session-scope.test.ts`.
 
 ## acp.systemPromptOnLoad: a new ACP session may get its system prompt by session/load alone
 
