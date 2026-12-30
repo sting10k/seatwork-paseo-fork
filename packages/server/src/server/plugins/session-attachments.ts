@@ -5,6 +5,7 @@ import type {
   PluginSessionOpenResult,
   PluginSessionRefreshOptions,
   SessionOpenAgentFacts,
+  SessionReopenBase,
   SessionOpenWireRequest,
 } from "./agent-tools.js";
 import type { DaemonCaller } from "../authorization/index.js";
@@ -141,11 +142,22 @@ export class SessionAttachments {
     return this.serialize(agentId, () => this.reconcile(agentId, options));
   }
 
-  /** The provider session launched with the last open's result and now runs it. */
-  launched(agentId: string): void {
+  /**
+   * The provider session launched with the last open's result and now runs it. A refresh replays the plugins from
+   * `reopenBase`, the env and kept keys a reopen would hand them, the env the open kept included.
+   */
+  launched(agentId: string, reopenBase?: SessionReopenBase): void {
     const opened = this.pending.get(agentId);
     if (!opened) return;
     this.pending.delete(agentId);
+    if (reopenBase) {
+      const { persistEnv: _opened, ...rest } = opened.base;
+      opened.base = {
+        ...rest,
+        env: { ...reopenBase.env },
+        ...(reopenBase.persistEnv ? { persistEnv: [...reopenBase.persistEnv] } : {}),
+      };
+    }
     this.attachments.set(agentId, opened);
   }
 
@@ -369,6 +381,7 @@ function isReusable(
 function chainedFields(request: SessionOpenWireRequest) {
   return {
     env: request.env,
+    persistEnv: request.persistEnv ?? [],
     appendSystemPrompt: request.appendSystemPrompt ?? [],
     wrap: request.wrap ?? null,
   };

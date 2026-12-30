@@ -1561,6 +1561,8 @@ A result with an unknown field, or a `message` longer than 400 characters, is in
 | `access.policy.change.after`     | no    | `{ previousMode, mode, previousRelayRequiresAuth, relayRequiresAuth, enrolledCredentialId }`                                                                                          |                                                                              |
 | `access.denied.after`            | no    | `{ operation, requirement, reason }`                                                                                                                                                  |                                                                              |
 
+On the Seatwork fork of Paseo, `agent.create.before` also reads `agentId`, `parentAgentId` and `labels`, `agent.open.before` takes `persistEnv`, and `agent.turn.before` and `agent.turn.after` carry a `turn` with a stable id and `agent.turn.after` a `result`. See the sections below and the fork's `SEATWORK.md`.
+
 ### Shared payloads
 
 ```ts
@@ -1939,6 +1941,7 @@ server.addHook("agent.open.before", async ({ request }, { paseo }) => {
 | `purpose`      | `interactive`, `history`                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `env`          | Launch override map; excludes the daemon's inherited environment. Replace the map to add, replace, or remove overrides.                                                                                                                                                                                                                                                                                                                               |
 | `wrap`         | Optional [launch wrap](#launch-wraps) to start the harness behind. See [Run the harness behind a launch wrap](#run-the-harness-behind-a-launch-wrap).                                                                                                                                                                                                                                                                                                 |
+| `persistEnv`   | Fork only (SEATWORK.md `agent.hooks`). Keys of `env` Paseo keeps with the agent and gives back to every later opening. List no secret; add secrets on each opening instead.                                                                                                                                                                                                                                                                           |
 
 #### Run the harness behind a launch wrap
 

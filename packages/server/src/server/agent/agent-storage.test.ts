@@ -1441,4 +1441,58 @@ describe("AgentStorage", () => {
     database.close();
     expect(peekStorage.peekSync("archived-1")).toBeUndefined();
   });
+
+  test("Seatwork fork (turn.result/agent.hooks): activeTurn and persistedEnv of a record file from before the database survive its import and later writes", async () => {
+    const activeTurn = { turnId: "turn-7", startedAt: "2026-06-01T12:00:00.000Z" };
+    const persistedEnv = { SEAT_HOME: "/seats/lead", SEAT_ROLE: "lead" };
+    await writeRecordFile("agent-imported.json", {
+      id: "agent-imported",
+      lastStatus: "running",
+      activeTurn,
+      persistedEnv,
+    });
+
+    const imported = openStorage();
+    const record = await imported.get("agent-imported");
+    expect(record).toMatchObject({ activeTurn, persistedEnv });
+
+    await imported.upsert({ ...record!, title: "Lead" });
+    const reopened = await openStorage().get("agent-imported");
+    expect(reopened).toMatchObject({ title: "Lead", activeTurn, persistedEnv });
+  });
+
+  test("Seatwork fork (turn.result/agent.hooks): activeTurn and persistedEnv survive write and disk reload, and drop once cleared", async () => {
+    const startedAt = new Date("2026-06-01T12:00:00.000Z");
+    await storage.applySnapshot(
+      createManagedAgent({
+        id: "agent-fork-fields",
+        lifecycle: "running",
+        activeTurnId: "turn-42",
+        activeTurnStartedAt: startedAt,
+        persistedEnv: { SEAT_HOME: "/seats/lead", SEAT_ROLE: "lead" },
+      }),
+    );
+
+    const reloaded = new AgentStorage(storagePath, createTestLogger());
+    const persisted = await reloaded.get("agent-fork-fields");
+    expect(persisted?.activeTurn).toEqual({
+      turnId: "turn-42",
+      startedAt: startedAt.toISOString(),
+    });
+    expect(persisted?.persistedEnv).toEqual({
+      SEAT_HOME: "/seats/lead",
+      SEAT_ROLE: "lead",
+    });
+
+    await reloaded.applySnapshot(
+      createManagedAgent({
+        id: "agent-fork-fields",
+        lifecycle: "idle",
+      }),
+    );
+    const cleared = new AgentStorage(storagePath, createTestLogger());
+    const afterClear = await cleared.get("agent-fork-fields");
+    expect(afterClear?.activeTurn).toBeUndefined();
+    expect(afterClear?.persistedEnv).toBeUndefined();
+  });
 });

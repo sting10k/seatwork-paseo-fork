@@ -23736,6 +23736,174 @@ test("Seatwork fork (turn.result): closeLiveSessionForSwitch cuts an in-flight t
   }
 });
 
+test("Seatwork fork (agent.hooks): switchAgentProvider replaces or clears persistedEnv across switch, preserves it on failed switch, and clears it on crash reconcile", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-switch-s5-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const agentsDir = join(workdir, "agents");
+  const storage = new AgentStorage(agentsDir, logger);
+  const timeline = new AgentTimeline(new DeferredTimelineBackend());
+  const opens: Array<{
+    provider: string;
+    reason: string;
+    env: Record<string, string>;
+    persistEnv?: string[];
+  }> = [];
+  const launchedEnvs: Array<{ provider: string; env?: Record<string, string> }> = [];
+  let failNextCodexCreate = true;
+  let claudeKeepsEnv = true;
+  const makeClient = (provider: "claude" | "codex") =>
+    new (class extends TestAgentClient {
+      override async createSession(
+        config: AgentSessionConfig,
+        context?: AgentLaunchContext,
+      ): Promise<AgentSession> {
+        if (provider === "codex" && failNextCodexCreate) {
+          failNextCodexCreate = false;
+          throw new Error("codex launch failed");
+        }
+        launchedEnvs.push({ provider, env: context?.env ? { ...context.env } : undefined });
+        return super.createSession(config);
+      }
+    })(provider);
+  const sessions: PluginSessionsRuntime = {
+    openSession: async (request) => {
+      opens.push({
+        provider: request.provider,
+        reason: request.reason,
+        env: { ...request.env },
+        persistEnv: request.persistEnv ? [...request.persistEnv] : undefined,
+      });
+      if (request.provider === "claude") {
+        if (!claudeKeepsEnv) {
+          return {
+            ...request,
+            tools: [],
+            mcpServerOwners: {},
+          };
+        }
+        return {
+          ...request,
+          env: { ...request.env, FROM_CLAUDE: "1" },
+          persistEnv: ["FROM_CLAUDE"],
+          tools: [],
+          mcpServerOwners: {},
+        };
+      }
+      return {
+        ...request,
+        env: { ...request.env, FROM_CODEX: "2" },
+        persistEnv: ["FROM_CODEX"],
+        tools: [],
+        mcpServerOwners: {},
+      };
+    },
+    sessionLaunched: () => {},
+    sessionLaunchFailed: () => {},
+    refreshSession: async () => ({ stale: false }),
+    sessionTools: () => [],
+    closeSession: () => {},
+    callTool: async () => ({ isError: true, text: "No plugin tools" }),
+  };
+  const manager = new AgentManager({
+    clients: { claude: makeClient("claude"), codex: makeClient("codex") },
+    registry: storage,
+    timeline,
+    pluginSessions: sessions,
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "claude", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+    env: { BASE_ENV: "keep" },
+  });
+  await manager.flush();
+  expect((await new AgentStorage(agentsDir, logger).get(agent.id))?.persistedEnv).toEqual({
+    FROM_CLAUDE: "1",
+  });
+
+  await expect(
+    manager.switchAgentProvider(agent.id, {
+      toProvider: "codex",
+    }),
+  ).rejects.toThrow("codex launch failed");
+  expect(manager.getAgent(agent.id)?.provider).toBe("claude");
+  expect((await new AgentStorage(agentsDir, logger).get(agent.id))?.persistedEnv).toEqual({
+    FROM_CLAUDE: "1",
+  });
+
+  await manager.switchAgentProvider(agent.id, {
+    toProvider: "codex",
+  });
+  await manager.flush();
+  const codexOpen = opens.findLast((open) => open.provider === "codex");
+  expect(codexOpen).toEqual({
+    provider: "codex",
+    reason: "create",
+    env: { BASE_ENV: "keep" },
+    persistEnv: undefined,
+  });
+  const codexLaunch = launchedEnvs.find((entry) => entry.provider === "codex");
+  expect(codexLaunch?.env).toMatchObject({ BASE_ENV: "keep", FROM_CODEX: "2" });
+  expect(codexLaunch?.env).not.toHaveProperty("FROM_CLAUDE");
+  expect((await new AgentStorage(agentsDir, logger).get(agent.id))?.persistedEnv).toEqual({
+    FROM_CODEX: "2",
+  });
+
+  // Switching to a target that sets no persistEnv clears persistedEnv on disk.
+  claudeKeepsEnv = false;
+  await manager.switchAgentProvider(agent.id, {
+    toProvider: "claude",
+  });
+  await manager.flush();
+  const clearedDisk = await new AgentStorage(agentsDir, logger).get(agent.id);
+  expect(clearedDisk?.provider).toBe("claude");
+  expect(clearedDisk?.persistedEnv).toBeUndefined();
+
+  // Re-establish persistedEnv on codex, then verify crash reconcile clears it on disk.
+  await manager.switchAgentProvider(agent.id, {
+    toProvider: "codex",
+  });
+  await manager.flush();
+  expect((await new AgentStorage(agentsDir, logger).get(agent.id))?.persistedEnv).toEqual({
+    FROM_CODEX: "2",
+  });
+
+  await manager.closeAgent(agent.id);
+  const stored = (await storage.get(agent.id))!;
+  const intent = await timeline.beginProviderSwitch(
+    { agentId: agent.id },
+    {
+      fromProvider: "codex",
+      fromPersistence: stored.persistence ?? null,
+      fromModel: null,
+      toProvider: "claude",
+      toConfig: {},
+      targetPersistence: { provider: "claude", sessionId: "claude-target-2" },
+      context: SWITCH_CONTEXT,
+    },
+  );
+  await timeline.commitProviderSwitch({ agentId: agent.id }, intent.id, {
+    markerEntry: {
+      provider: "claude",
+      item: {
+        type: "provider_switch",
+        fromProvider: "codex",
+        toProvider: "claude",
+        fromModel: null,
+        toModel: null,
+        fromSessionId: stored.persistence?.sessionId ?? null,
+        toSessionId: "claude-target-2",
+        context: SWITCH_CONTEXT,
+      },
+    },
+    targetPersistence: { provider: "claude", sessionId: "claude-target-2" },
+  });
+
+  await manager.reconcilePendingProviderSwitch(agent.id);
+  const repairedDisk = await new AgentStorage(agentsDir, logger).get(agent.id);
+  expect(repairedDisk?.provider).toBe("claude");
+  expect(repairedDisk?.persistedEnv).toBeUndefined();
+});
+
 function callerOf(id: string) {
   return { ...SYSTEM_PLUGIN_CALLER, account: { ...SYSTEM_PLUGIN_CALLER.account, id } };
 }
@@ -23816,4 +23984,65 @@ test("Seatwork fork (turn.result): a turn's hooks name the account it ran for, a
   await manager.closeAgent(agent.id);
   expect(accountsOf("agent.turn.before")).toEqual(["alice", "bob"]);
   expect(accountsOf("agent.turn.after")).toEqual(["alice", "bob"]);
+});
+
+test("Seatwork fork (agent.hooks): the create hook names the account the agent is created for", async () => {
+  const { accountsOf } = await createAccountedAgent();
+  expect(accountsOf("agent.create.before")).toEqual(["carol"]);
+});
+
+test("Seatwork fork (agent.hooks): an agent opened again from its record with no provider session runs no create hook and gets back the env its creation kept", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-reopened-hooks-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const agentId = randomUUID();
+  await storage.upsert(
+    parseStoredAgentRecord({
+      id: agentId,
+      provider: "codex",
+      cwd: workdir,
+      createdAt: "2026-06-01T12:00:00.000Z",
+      updatedAt: "2026-06-01T12:00:00.000Z",
+      lastStatus: "closed",
+      config: {},
+      persistence: null,
+      launchEnv: { SEAT_ROLE: "lead" },
+      persistedEnv: { SEAT_HOME: "/seats/lead" },
+    }),
+  );
+  const befores: string[] = [];
+  const opens: Array<{ env: Record<string, string>; persistEnv?: readonly string[] }> = [];
+  const { sessions } = stalePluginSessions();
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    pluginLifecycle: {
+      wait: async () => {},
+      emit: () => {},
+      before: async (name, request) => {
+        befores.push(name);
+        return request;
+      },
+    },
+    pluginSessions: {
+      ...sessions,
+      openSession: async (request) => {
+        opens.push({ env: { ...request.env }, persistEnv: request.persistEnv });
+        return { ...request, tools: [], mcpServerOwners: {} };
+      },
+    },
+    logger,
+  });
+  onTestFinished(async () => {
+    await manager.closeAgent(agentId);
+    await manager.flush();
+  });
+
+  await ensureAgentLoaded(agentId, { agentManager: manager, agentStorage: storage, logger });
+  expect(befores).not.toContain("agent.create.before");
+  expect(opens).toEqual([
+    { env: { SEAT_ROLE: "lead", SEAT_HOME: "/seats/lead" }, persistEnv: ["SEAT_HOME"] },
+  ]);
+  await manager.flush();
+  expect((await storage.get(agentId))?.persistedEnv).toEqual({ SEAT_HOME: "/seats/lead" });
 });
