@@ -9,4 +9,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "agent.backgroundHold", // an agent stays running while its background work runs; agent.finish.after reports each finish once
   "tools.eager", // agent tool alwaysLoad lists a tool eagerly, on Codex too; on Codex, preapproved runs it without an approval prompt
   "acp.systemPromptMeta", // a custom ACP provider's options: systemPromptMeta
+  "acp.declaredModes", // a custom ACP provider may declare its modes; with its models too, nothing starts its program to list it; providers.probeAcp lists a program once
 ];

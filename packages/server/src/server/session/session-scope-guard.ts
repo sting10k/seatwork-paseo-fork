@@ -630,6 +630,8 @@ export const INBOUND_SCOPE_CHECKERS: {
   list_available_providers_request: "unrestricted",
   list_commands_request: "unrestricted",
   list_provider_features_request: "unrestricted",
+  // Starts a program the message names, which no scope covers.
+  "provider.acp_probe.request": "deny_scoped",
   "provider.controls.list.request": "unrestricted",
   list_provider_models_request: "unrestricted",
   list_provider_modes_request: "unrestricted",
@@ -1216,6 +1218,7 @@ const OUTBOUND_FILTERS: {
     return allowed ? msg : null;
   },
   project_icon_response: "unrestricted",
+  "provider.acp_probe.response": "unrestricted",
   "provider.controls.list.response": "unrestricted",
   "provider.installation.check_updates.response": "unrestricted",
   "provider.installation.inspect.response": "unrestricted",

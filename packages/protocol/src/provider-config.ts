@@ -198,6 +198,15 @@ export const ProviderInstanceSettingsSnapshotSchema = z.object({
   secretStatus: z.record(z.string(), z.boolean()),
 });
 
+// acp.declaredModes: modes a provider that extends "acp" declares, so its catalogue needs no probe
+// of its program.
+export const ProviderProfileModeSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().optional(),
+  isDefault: z.boolean().optional(),
+});
+
 export const ProviderOverrideSchema = z.object({
   extends: z.string().optional(),
   label: z.string().optional(),
@@ -210,6 +219,7 @@ export const ProviderOverrideSchema = z.object({
   models: z.array(ProviderProfileModelSchema).optional(),
   additionalModels: z.array(ProviderProfileModelSchema).optional(),
   shownModels: z.array(z.string()).optional(),
+  modes: z.array(ProviderProfileModeSchema).optional(),
   disallowedTools: z.array(z.string()).optional(),
   paseoTools: ProviderPaseoToolsPolicySchema.optional(),
   enabled: z.boolean().optional(),
@@ -281,6 +291,7 @@ export type ProviderConfigField = z.infer<typeof ProviderConfigFieldSchema>;
 export type ProviderInstanceSettingsSnapshot = z.infer<
   typeof ProviderInstanceSettingsSnapshotSchema
 >;
+export type ProviderProfileMode = z.infer<typeof ProviderProfileModeSchema>;
 export type ProviderOverride = z.infer<typeof ProviderOverrideSchema>;
 export type ProviderOverrides = z.infer<typeof ProviderOverridesSchema>;
 export type AgentProviderRuntimeSettingsMap = Partial<
