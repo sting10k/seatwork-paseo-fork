@@ -6,4 +6,5 @@ export const PLUGIN_SEAMS: readonly string[] = [
   "agent.reload", // agents.ref(id).reload({ systemPrompt })
   "agent.deliver", // agents.ref(id).deliver(text, { when: "idle" | "now", messageId })
   "agent.hooks", // agent.create.before sees agentId, parentAgentId and labels; agent.open.before persistEnv keeps named env across resume
+  "tools.eager", // agent tool alwaysLoad lists a tool eagerly, on Codex too; on Codex, preapproved runs it without an approval prompt
 ];
