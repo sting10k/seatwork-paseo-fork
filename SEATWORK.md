@@ -777,8 +777,22 @@ plugin's author, `public-docs/plugins/providers.md`, "Adapt an ACP agent".
   provider's transformers supply in `sessionOpen`, and only then given the agent's configured model,
   mode, thinking option and settings, because a load may set them back. What the load replays is
   dropped, the session being new. Of the modes and options a load's answer leaves out, or gives
-  empty, what `session/new` said stands. The metadata goes whole: the option does not look for a
-  system prompt in it.
+  empty, what `session/new` said stands, with what the agent sent during the load over it. The
+  metadata goes whole: the option does not look for a system prompt in it.
+- **State sent right behind a load's answer** (options, mode, commands, usage) applies over that
+  answer and before the agent's configuration, on a new session and a reopened one. Upstream holds
+  it with the replies until the session is open, so on an agent whose replay ends at its answer it
+  lands on the configured model and mode, and turns off auto-accept.
+- **The MCP servers** go in both requests. ACP requires the field in both and does not say that a load
+  of a session already open connects the servers it names, so a `session/new` without them could leave
+  the agent without Paseo's tools. Whether an agent starts a stdio server twice for the two requests is
+  the agent's; it is not tested on `agy`.
+- **On `agy` before 1.5.15**, whose replay may come after its answer, what the agent sends on its own
+  between the opening and the first prompt is dropped on a new session too, as upstream drops it on a
+  reopened one. Turns are not affected.
+- **`agy` was seen to load a session it has just opened, one with no turn, on 1.6.4 only.** The
+  provider takes 1.5.1 and later and sets the option for all; on a version that says it takes a system
+  prompt and refuses such a load, every new session with a prompt would fail to open.
 - **An agent that does not offer `loadSession`** is refused before a session is created: it would run
   without its prompt. A load that fails after `session/new` fails the open too, and leaves the agent
   an empty session of its own that nothing in Paseo names.
@@ -794,8 +808,9 @@ plugin's author, `public-docs/plugins/providers.md`, "Adapt an ACP agent".
 
 **Why a provider file changes.** `plugins/antigravity-provider/server/provider.ts` gets the option
 alone: which agent keeps its first prompt is that agent's provider's to know. In
-`acp-internal/connection.ts`, one call in `open()` and the method it calls (`openNewSession`), which
-uses the connection's own requests and replay state.
+`acp-internal/connection.ts`, two calls in `open()` and the methods they call (`openNewSession`,
+`applyStateBehindLoad`), and in the gate that holds what follows a load's answer, a lane of its own
+for state (`stateLane`): they use the connection's own requests and replay state.
 
 **Upstream files:** `packages/plugin/src/server/acp.ts`,
 `packages/plugin/src/server/acp-internal/connection.ts`,

@@ -665,6 +665,9 @@ interface OrderedLoad {
   requestId?: string | number;
   responseSequence?: number;
   historyLane: Promise<void>;
+  /** State updates sent after the answer; they apply once the answer's own state has been taken. */
+  stateLane: Promise<void>;
+  releaseState(): void;
   liveReady: Promise<boolean>;
   releaseLive(ready: boolean): void;
 }
@@ -674,7 +677,11 @@ function beginOrderedLoad(historyLane: Promise<void>): OrderedLoad {
   const liveReady = new Promise<boolean>((resolve) => {
     releaseLive = resolve;
   });
-  return { historyLane, liveReady, releaseLive };
+  let releaseState!: OrderedLoad["releaseState"];
+  const stateLane = new Promise<void>((resolve) => {
+    releaseState = resolve;
+  });
+  return { historyLane, stateLane, releaseState, liveReady, releaseLive };
 }
 
 class AcpRuntime {
@@ -863,6 +870,12 @@ class AcpRuntime {
         const wireSeq = this.sessionUpdateWireSeqs.shift() ?? ++this.incomingWireSeq;
         const load = this.orderedLoad;
         if (load?.responseSequence !== undefined && wireSeq > load.responseSequence) {
+          // State held with the live updates would land on the configured model and mode.
+          if (isSessionStateUpdate(notification.update)) {
+            const applied = load.stateLane.then(() => this.sessionUpdate(notification, wireSeq));
+            load.stateLane = applied.catch(() => undefined);
+            return applied;
+          }
           return this.enqueueNotification(async () => {
             if (await load.liveReady) this.sessionUpdate(notification, wireSeq);
           });
@@ -969,6 +982,7 @@ class AcpRuntime {
       : await this.openNewSession(input, mcpServers, meta);
     this.modes = response.modes ?? null;
     this.configOptions = response.configOptions ?? [];
+    if (this.orderedLoad) await this.applyStateBehindLoad(this.orderedLoad);
     await this.applyInitialConfig(input.config);
     const sessionCapabilities = connectionCapabilities.filter(
       (capability) =>
@@ -1062,6 +1076,13 @@ class AcpRuntime {
     return response;
   }
 
+  /** Applies the state updates that came right behind the load's answer, over that answer. */
+  private async applyStateBehindLoad(load: OrderedLoad): Promise<void> {
+    load.releaseState();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await load.stateLane;
+  }
+
   private async openNewSession(
     input: Extract<ProviderInput, { type: "session.open" }>,
     mcpServers: ReturnType<typeof toAcpMcpServers>,
@@ -1076,16 +1097,18 @@ class AcpRuntime {
       );
     }
     const created = await this.createNewSession(input.config.cwd, mcpServers, undefined);
+    // Updates sent during the load change this state, so it stands where the answer is silent.
+    this.modes = created.modes ?? null;
+    this.configOptions = created.configOptions ?? [];
     const loaded = await this.loadExistingSession(
       this.nativeSessionId,
       { ...input, history: "skip" },
       mcpServers,
       meta,
     );
-    // What the load's answer leaves out stands as session/new said it.
     return {
-      modes: loaded.modes ?? created.modes,
-      configOptions: loaded.configOptions?.length ? loaded.configOptions : created.configOptions,
+      modes: loaded.modes ?? this.modes,
+      configOptions: loaded.configOptions?.length ? loaded.configOptions : this.configOptions,
     };
   }
 

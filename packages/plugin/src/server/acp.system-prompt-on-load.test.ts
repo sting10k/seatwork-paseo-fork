@@ -30,13 +30,23 @@ function reply(text: string) {
   return { sessionUpdate: "agent_message_chunk", content: { type: "text", text } };
 }
 
+function modeUpdate(currentModeId: string) {
+  return { sessionUpdate: "current_mode_update", currentModeId };
+}
+
+function optionUpdate(models: readonly string[]) {
+  return { sessionUpdate: "config_option_update", configOptions: modelOptions(models) };
+}
+
 interface FakeAgent {
   loadSession?: boolean;
   /** What session/load answers. */
   loaded?: Record<string, unknown>;
-  /** Text the agent streams before and right after its session/load response. */
-  replayed?: string;
-  afterLoad?: string;
+  /** The mode a session/load leaves the session in. */
+  loadedMode?: string;
+  /** Updates the agent sends before its session/load answer, and right behind it. */
+  duringLoad?: readonly unknown[];
+  afterLoad?: readonly unknown[];
 }
 
 /**
@@ -45,8 +55,11 @@ interface FakeAgent {
  */
 async function connectAgent(agent: FakeAgent, acpOptions: AcpOptions) {
   const requests: Array<{ method: string; meta: unknown }> = [];
+  const servers: Array<{ method: string; names: string[] }> = [];
+  const permissionAnswers: unknown[] = [];
   const selected = { model: "small", mode: "ask" };
-  let notify: (text: string) => void = () => undefined;
+  let notify: (update: unknown) => void = () => undefined;
+  let askPermission: () => void = () => undefined;
   const connector = () => {
     let output!: ReadableStreamDefaultController<AcpStreamMessage>;
     const readable = new ReadableStream<AcpStreamMessage>({
@@ -54,14 +67,29 @@ async function connectAgent(agent: FakeAgent, acpOptions: AcpOptions) {
         output = controller;
       },
     });
-    const update = (text: string) =>
+    const update = (body: unknown) =>
       output.enqueue({
         jsonrpc: "2.0",
         method: "session/update",
-        params: { sessionId: SESSION_ID, update: reply(text) },
+        params: { sessionId: SESSION_ID, update: body },
+      });
+    const permission = () =>
+      output.enqueue({
+        jsonrpc: "2.0",
+        id: "permission",
+        method: "session/request_permission",
+        params: {
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "tool", title: "Run a command", kind: "execute" },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+        },
       });
     const writable = new WritableStream<AcpStreamMessage>({
       write(message) {
+        if ("result" in message) permissionAnswers.push(message.result);
         if (!("method" in message) || !("id" in message)) return;
         const { id, method } = message;
         const params = message.params as Record<string, unknown>;
@@ -74,8 +102,12 @@ async function connectAgent(agent: FakeAgent, acpOptions: AcpOptions) {
           return;
         }
         requests.push({ method, meta: params._meta });
+        if (Array.isArray(params.mcpServers)) {
+          servers.push({ method, names: params.mcpServers.map(({ name }) => name) });
+        }
         if (method === "session/new") {
           notify = update;
+          askPermission = permission;
           respond({
             sessionId: SESSION_ID,
             modes: MODES,
@@ -83,10 +115,11 @@ async function connectAgent(agent: FakeAgent, acpOptions: AcpOptions) {
           });
         } else if (method === "session/load") {
           notify = update;
-          Object.assign(selected, { model: "small", mode: "ask" });
-          if (agent.replayed) update(agent.replayed);
+          askPermission = permission;
+          Object.assign(selected, { model: "small", mode: agent.loadedMode ?? "ask" });
+          agent.duringLoad?.forEach(update);
           respond(agent.loaded ?? {});
-          if (agent.afterLoad) update(agent.afterLoad);
+          agent.afterLoad?.forEach(update);
         } else if (method === "session/set_config_option") {
           selected.model = params.value as string;
           respond({ configOptions: modelOptions(["small", "large"], selected.model) });
@@ -94,7 +127,7 @@ async function connectAgent(agent: FakeAgent, acpOptions: AcpOptions) {
           selected.mode = params.modeId as string;
           respond({});
         } else if (method === "session/prompt") {
-          update("Answer");
+          update(reply("Answer"));
           respond({ stopReason: "end_turn" });
         } else respond({});
       },
@@ -126,7 +159,10 @@ async function connectAgent(agent: FakeAgent, acpOptions: AcpOptions) {
     events,
     requests,
     selected,
-    notify: (text: string) => notify(text),
+    servers,
+    permissionAnswers,
+    notify: (update: unknown) => notify(update),
+    askPermission: () => askPermission(),
     replies: () =>
       events.flatMap((event) =>
         event.type === "timeline.item" && event.item.type === "assistant_message"
@@ -136,9 +172,14 @@ async function connectAgent(agent: FakeAgent, acpOptions: AcpOptions) {
     config: () => events.findLast((event) => event.type === "session.config")?.config,
     /** Opens a session and answers how the open ended. */
     async open(
-      input: Partial<OpenInput> & { systemPrompt?: string; model?: string; mode?: string },
+      input: Partial<OpenInput> & {
+        systemPrompt?: string;
+        model?: string;
+        mode?: string;
+        mcpServers?: OpenInput["config"]["mcpServers"];
+      },
     ) {
-      const { systemPrompt, model, mode, ...rest } = input;
+      const { systemPrompt, model, mode, mcpServers = {}, ...rest } = input;
       await connection.send({
         type: "session.open",
         requestId: "open",
@@ -147,7 +188,7 @@ async function connectAgent(agent: FakeAgent, acpOptions: AcpOptions) {
         config: {
           cwd: process.cwd(),
           env: {},
-          mcpServers: {},
+          mcpServers,
           settings: {},
           persist: true,
           systemPrompt,
@@ -204,6 +245,17 @@ it("sets the configured model on the session the load left", async () => {
   expect(agent.config()).toMatchObject({ model: "large" });
 });
 
+it("names the session's MCP servers in both requests that open a new session", async () => {
+  const agent = await connectAgent({}, { systemPromptOnLoadOnly: true });
+
+  const mcpServers = { tools: { type: "stdio" as const, command: "tools" } };
+  expect(await agent.open({ systemPrompt: "Role", mcpServers })).toBe("session.ready");
+  expect(agent.servers).toEqual([
+    { method: "session/new", names: ["tools"] },
+    { method: "session/load", names: ["tools"] },
+  ]);
+});
+
 it("refuses an agent that cannot load sessions before it creates one", async () => {
   const agent = await connectAgent({ loadSession: false }, { systemPromptOnLoadOnly: true });
 
@@ -244,7 +296,10 @@ it.each([
 );
 
 it("reopens a session by one session/load with the new metadata, its history replayed", async () => {
-  const agent = await connectAgent({ replayed: "Earlier" }, { systemPromptOnLoadOnly: true });
+  const agent = await connectAgent(
+    { duringLoad: [reply("Earlier")] },
+    { systemPromptOnLoadOnly: true },
+  );
 
   const persistence = { version: 1, data: { sessionId: SESSION_ID } };
   expect(await agent.open({ systemPrompt: "New role", persistence, history: "replay" })).toBe(
@@ -266,19 +321,19 @@ it.each([
   "drops what the load of a new session replays and shows what the agent sends once open, with $name",
   async ({ acpOptions }) => {
     const agent = await connectAgent(
-      { replayed: "Earlier" },
+      { duringLoad: [reply("Earlier")] },
       { ...acpOptions, systemPromptOnLoadOnly: true },
     );
 
     expect(await agent.open({ systemPrompt: "Role", history: "replay" })).toBe("session.ready");
-    agent.notify("Live");
+    agent.notify(reply("Live"));
     await expect.poll(agent.replies).toEqual(["Live"]);
   },
 );
 
 it("shows what the agent sends right behind its load response, after the session opened", async () => {
   const agent = await connectAgent(
-    { afterLoad: "Live" },
+    { afterLoad: [reply("Live")] },
     { systemPromptOnLoadOnly: true, loadReplayEndsAtResponse: () => true },
   );
 
@@ -290,7 +345,7 @@ it("shows what the agent sends right behind its load response, after the session
 
 it("runs a turn on a new session whose load may replay late", async () => {
   const agent = await connectAgent(
-    { afterLoad: "Late replay" },
+    { afterLoad: [reply("Late replay")] },
     { systemPromptOnLoadOnly: true, loadReplayQuietPeriodMs: 50 },
   );
 
@@ -309,3 +364,81 @@ it("runs a turn on a new session whose load may replay late", async () => {
     .toMatchObject({ state: "completed" });
   expect(agent.replies()).toEqual(["Answer"]);
 });
+
+const FULL_ACCESS: AcpOptions = {
+  systemPromptOnLoadOnly: true,
+  autoAcceptMode: { mode: { id: "full-access", label: "Full access" }, nativeMode: "ask" },
+};
+const ORDERED = { loadReplayEndsAtResponse: () => true };
+const OWN_STATE = { modes: MODES, configOptions: modelOptions(["small", "large"]) };
+const PERSISTENCE = { version: 1, data: { sessionId: SESSION_ID } };
+
+it.each([
+  { behind: "its options", model: "large", afterLoad: [optionUpdate(["small", "large"])] },
+  { behind: "its mode", model: "large", loadedMode: "edit", afterLoad: [modeUpdate("edit")] },
+  // With no model to set first, full access is decided at once on the mode known by then.
+  {
+    behind: "its mode, and no model is configured,",
+    model: undefined,
+    loadedMode: "edit",
+    afterLoad: [modeUpdate("edit")],
+  },
+  {
+    behind: "a reply, its options and its mode",
+    model: "large",
+    loadedMode: "edit",
+    afterLoad: [reply("Live"), optionUpdate(["small", "large"]), modeUpdate("edit")],
+  },
+])(
+  "keeps the configuration and full access when the agent sends $behind right behind its load answer",
+  async ({ model, loadedMode, afterLoad }) => {
+    for (const opened of [
+      { session: "new", loaded: {}, persistence: undefined },
+      { session: "new, the answer older", loaded: OWN_STATE, persistence: undefined },
+      { session: "reopened", loaded: OWN_STATE, persistence: PERSISTENCE },
+    ]) {
+      const { session, loaded, persistence } = opened;
+      const agent = await connectAgent(
+        { loaded, loadedMode, afterLoad },
+        { ...FULL_ACCESS, ...ORDERED },
+      );
+
+      expect(
+        await agent.open({
+          systemPrompt: "Role",
+          model,
+          mode: "full-access",
+          persistence,
+        }),
+        session,
+      ).toBe("session.ready");
+      agent.askPermission();
+      await expect.poll(() => agent.permissionAnswers.length, { message: session }).toBe(1);
+      expect(agent.permissionAnswers, session).toEqual([
+        { outcome: { outcome: "selected", optionId: "allow" } },
+      ]);
+      const expected = { model: model ?? "small" };
+      expect(agent.config(), session).toMatchObject({ ...expected, mode: "full-access" });
+      expect(agent.selected, session).toEqual({ ...expected, mode: "ask" });
+    }
+  },
+);
+
+it.each([
+  { name: "no replay options", acpOptions: {} },
+  { name: "an agent whose replay ends at its response", acpOptions: ORDERED },
+])(
+  "keeps the state sent during the load of a new session when the answer leaves it out, with $name",
+  async ({ acpOptions }) => {
+    const agent = await connectAgent(
+      { duringLoad: [modeUpdate("edit"), optionUpdate(["small", "large", "pushed"])] },
+      { ...acpOptions, systemPromptOnLoadOnly: true },
+    );
+
+    expect(await agent.open({ systemPrompt: "Role" })).toBe("session.ready");
+    expect(agent.config()).toMatchObject({
+      mode: "edit",
+      models: [{ id: "small" }, { id: "large" }, { id: "pushed" }],
+    });
+  },
+);
