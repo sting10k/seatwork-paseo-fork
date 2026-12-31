@@ -259,18 +259,31 @@ only the stored agent took it. The contract: `PaseoAgentHandle.reload` with
   `turn.result`'s `agent_reloaded` cut.
 - **An agent at rest whose background work runs** is refused with the same code, because the reload
   would end that work with the provider's process. Upstream makes such an agent `idle`, so the check
-  reads upstream's own signals: the background work inventory and the running provider subagents, as
-  upstream's reopen for a changed plugin does (`isPluginSessionIdle`), and what will start a turn by
-  itself (`hasPendingWakeup`: on Claude a live task, an end its model has yet to be told, a one-shot
-  `ScheduleWakeup`). A provider without `hasPendingWakeup` is asked `canStopRuntime()` where it has
-  one, because its inventory can lag a turn's end: Codex reads it by a request that end starts.
-  - Claude is not asked `canStopRuntime()`: it also answers no for a recurring cron, which never
-    settles, and for a CLI that sends no list of tasks, and such an agent would never reload. A reload
-    ends a session's recurring cron, as upstream's own does.
-  - On Claude, a task a person stops leaves the wake-up mark until the agent's next message
-    (`notificationTurnId`), so a reload is refused until then (read, not run).
-  - A provider asked `canStopRuntime()` that does not answer, or answers no because a request of its
-    own is still open, is refused too; the caller asks again.
+  reads upstream's own signals. Every agent is refused while a provider subagent of it runs. Beyond
+  that:
+  - **A provider with `hasPendingWakeup` (Claude)** is refused while it says a turn will start by
+    itself: a live task, an end its model has yet to be told, a one-shot `ScheduleWakeup`.
+    - A task Claude marks `ambient` (no activity, such as a watcher) or `awaited` refuses no reload,
+      while listed or after: it may run as long as the agent, or leave the list without a
+      `task_notification`. A reload ends it. The fork leaves such tasks out of `hasPendingWakeup`
+      itself (`isQuietTask` in `agent/providers/claude/runtime-safety.ts`), so upstream's agent
+      subscriptions no longer wait on one that left the list so; the inventory they also read, and
+      `canStopRuntime()`, still count them.
+    - Any other task that leaves the list without a `task_notification` keeps the agent refused until
+      its Claude process ends. Claude's SDK says a task can, "as when its process ends".
+    - The inventory is not asked, because it lists the marked tasks too; nor is `canStopRuntime()`,
+      which also says no for a recurring cron, which never settles, and for a CLI that sends no list
+      of tasks: such an agent would never reload. A reload ends a session's recurring cron.
+    - After a person stops a task the agent is refused until its next turn has ended
+      (`notificationTurnId`).
+  - **Any other provider** is refused while its background work inventory lists work, as upstream's
+    reopen for a changed plugin has it (`isPluginSessionIdle`), or while `canStopRuntime()`, where it
+    has one, does not say yes within its bound. The inventory can lag a turn's end: Codex reads it by
+    a request that end starts.
+    - A no that comes from such an open request passes, and the caller asks again. One from a provider
+      that cannot answer does not: a probe that fails or hangs each time, a Codex app server without
+      `thread/backgroundTerminals/list`, an exited provider process. Asking again does not help there:
+      the agent keeps its prompt until its session is closed, and a reload asked then is stored.
 - The prompt is persisted with the agent record and survives a daemon restart.
 - What a reload changes at the model is the provider's: the new prompt reaches the model only where
   the provider sends a system prompt when it opens the session again. Upstream's custom ACP provider
@@ -293,10 +306,14 @@ Wire: `agent.reload.request` → `agent.reload.response` (`AgentReloadRequestMes
 **Why upstream does not give it.** Upstream's `reload({ requestId })` refreshes a session with the
 config it has and cancels a running turn; nothing changes a live agent's system prompt.
 
+**Why a provider file changes.** The marks are on Claude's list of tasks, which `runtime-safety.ts`
+keeps, and nothing it hands on carries them. Its edit is a set, what fills and empties it, and the test of a mark.
+
 **Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
 `packages/client/src/index.ts`, and under `packages/server/src/server`: `agent/agent-manager.ts`
-(`refuseBusyReload`), `session.ts`, `authorization/operation-permissions.ts`,
-`session/session-scope-guard.ts` (the request is held to the caller's scope). New:
+(`refuseBusyReload`), `agent/providers/claude/runtime-safety.ts`, `session.ts`,
+`authorization/operation-permissions.ts`, `session/session-scope-guard.ts` (the request is held to
+the caller's scope). New:
 `agent/agent-reload.ts`, `agent/agent-reload.test.ts`; tested in `plugins/plugin-sdk-seams.e2e.test.ts`.
 
 ## agent.deliver: plugin delivery to an agent, by when it should land
@@ -310,10 +327,15 @@ The contract: `PaseoAgentHandle.deliver` (on `agents.ref(id)`) and `PaseoAgentDe
 `packages/protocol/src/agent-delivery.ts`.
 
 - `idle` starts a turn when the agent is at rest; while a turn runs, or a prompt is about to replace
-  one, it waits for the turn to end and then starts its own. A turn the provider starts by itself is
-  such a turn; background work with no turn open is not, and the text starts its turn at once. It
-  never steers. Several waiting `idle` texts of one plugin go in one turn,
-  joined by a blank line, with the first one's `messageId`.
+  one, it waits for the turn to end and then starts its own. It never steers. Several waiting `idle`
+  texts of one plugin go in one turn, joined by a blank line, with the first one's `messageId`.
+  - A turn the provider starts by itself is such a turn. Background work with no turn open is not:
+    the text starts its turn at once.
+  - Behind a replacing prompt it waits whoever started the replaced turn, a prompt or the provider,
+    also when that turn fails before its interrupt settles (`isReplacingRun` in
+    `agent/agent-manager.ts`).
+  - A prompt whose turn never starts, because its start failed or was canceled, lets the text go at
+    once (`onStartGivenUp`): the last state event comes while that prompt still holds the agent.
 - `now` interrupts the running turn (a stop order) and starts a turn with the text. It goes around
   upstream's queue of agent messages (`agent-messages/delivery.ts`): the agent reads the plugin's text
   alone, never joined with a message waiting there, and the queue delivers those in turns of their
@@ -364,8 +386,8 @@ person sends), or a `now` delivery that goes around upstream's queue and any que
 switches. `agent.deliver` keeps those guarantees on its own store (`plugin-deliveries.json`).
 
 **Upstream files:** `packages/protocol/src/messages.ts`, `packages/client/src/daemon-client-core.ts`,
-`packages/client/src/index.ts`, and under `packages/server/src/server`: `session.ts`,
-`websocket-server.ts`, `bootstrap.ts`, `authorization/operation-permissions.ts`,
+`packages/client/src/index.ts`, and under `packages/server/src/server`: `agent/agent-manager.ts`
+(`isReplacingRun`, `onStartGivenUp`), `session.ts`, `websocket-server.ts`, `bootstrap.ts`, `authorization/operation-permissions.ts`,
 `session/session-scope-guard.ts`, and the session
 test stubs (`test-utils/session-stubs.ts`, `session.test.ts`, `session.workspace-git-watch.test.ts`,
 `session.workspace-resolution-invariants.test.ts`, `session.workspaces.test.ts`,

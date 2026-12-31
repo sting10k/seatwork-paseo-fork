@@ -1661,6 +1661,9 @@ export class AgentManager {
   private readonly runs = new AgentRunState();
   private readonly subscribers = new Set<SubscriptionRecord>();
   private readonly stopListeners = new Set<(agentId: string) => void>();
+  private readonly startGivenUpListeners = new Set<(agentId: string) => void>();
+  /** Agents whose turn is being cut for the prompt that replaces it. */
+  private readonly replacingRuns = new Set<string>();
   private pendingResumes: PendingResumes | null = null;
   private queuedFollowUpHook: {
     hasReadyFollowUp: (agentId: string) => boolean;
@@ -2012,16 +2015,18 @@ export class AgentManager {
   }
 
   /**
-   * Refuses a reload that would cut a turn, or the background work whose process it would close. Claude says what will
-   * wake it; a provider that does not is asked whether its process may stop, as its inventory can lag a turn's end.
+   * Refuses a reload that would cut a turn, or the background work whose process it would close. A provider that says
+   * what will wake it (Claude) is taken at its word: its inventory also lists tasks that are no activity. One that does
+   * not is asked whether its process may stop too, as its inventory can lag a turn's end.
    */
   private async refuseBusyReload(agentId: string): Promise<void> {
     if (this.hasInFlightRun(agentId)) throw new AgentRunningError(agentId, "turn");
     const session = this.getAgent(agentId)?.session;
     if (!session) return;
-    const canStop =
-      session.hasPendingWakeup !== undefined || (await this.canStopPluginSession(agentId, session));
-    if (!canStop || this.hasPendingWakeup(agentId) || !this.isPluginSessionIdle(agentId)) {
+    const isWorking = session.hasPendingWakeup
+      ? session.hasPendingWakeup() || this.runningProviderSubagents.has(agentId)
+      : !(await this.canStopPluginSession(agentId, session)) || !this.isPluginSessionIdle(agentId);
+    if (isWorking) {
       throw new AgentRunningError(
         agentId,
         this.hasInFlightRun(agentId) ? "turn" : "background_work",
@@ -2319,6 +2324,20 @@ export class AgentManager {
   onStop(listener: (agentId: string) => void): () => void {
     this.stopListeners.add(listener);
     return () => this.stopListeners.delete(listener);
+  }
+
+  /**
+   * Notify once a prompt whose turn never started (its start failed or was canceled) has let go of the agent. The last
+   * state event comes before that, so a listener of states alone still finds the agent busy.
+   */
+  onStartGivenUp(listener: (agentId: string) => void): () => void {
+    this.startGivenUpListeners.add(listener);
+    return () => this.startGivenUpListeners.delete(listener);
+  }
+
+  /** A prompt is cutting the agent's turn to take its place, also once that turn has ended in error. */
+  isReplacingRun(agentId: string): boolean {
+    return this.replacingRuns.has(agentId);
   }
 
   /**
@@ -6085,6 +6104,10 @@ export class AgentManager {
     }
   }
 
+  private announceStartGivenUp(agentId: string): void {
+    for (const listener of this.startGivenUpListeners) listener(agentId);
+  }
+
   private async startPendingForegroundTurn(params: {
     agent: ActiveManagedAgent;
     agentId: string;
@@ -6323,8 +6346,12 @@ export class AgentManager {
         prompt,
         options,
         promptStart,
+      }).catch((error: unknown) => {
+        this.announceStartGivenUp(agentId);
+        throw error;
       });
       if (startedTurn === null) {
+        this.announceStartGivenUp(agentId);
         const canceledEvent: AgentStreamEvent = {
           type: "turn_canceled",
           provider: agent.provider,
@@ -6877,6 +6904,7 @@ export class AgentManager {
           };
         }
         agent.pendingTurnClaim = "replacement";
+        this.replacingRuns.add(agent.id);
         agent.lifecycle = "running";
         this.touchUpdatedAt(agent);
         this.emitState(agent);
@@ -6892,6 +6920,8 @@ export class AgentManager {
         } catch (error) {
           agent.pendingTurnClaim = null;
           throw error;
+        } finally {
+          this.replacingRuns.delete(agent.id);
         }
       });
       if (admission.status === "reserved") {

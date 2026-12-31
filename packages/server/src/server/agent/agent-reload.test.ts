@@ -253,6 +253,58 @@ test("agent.reload: a Claude agent at rest is refused while its background shell
   expect(await agent.reload()).toEqual(RELOADED);
 });
 
+const roster = (...tasks: Array<Record<string, unknown>>) => ({
+  type: "system",
+  subtype: "background_tasks_changed",
+  tasks,
+});
+
+const WATCHER = { task_id: "watch-1", task_type: "local_bash", description: "watch files" };
+
+test.each(
+  ["ambient", "awaited"].flatMap((mark) => {
+    const marked = roster({ ...WATCHER, [mark]: true });
+    return [
+      { mark, when: "while it is listed", inFirstTurn: [marked], leaves: false, turns: 0 },
+      {
+        mark,
+        when: "once it left the list without a notification",
+        inFirstTurn: [marked],
+        leaves: true,
+        turns: 0,
+      },
+      {
+        mark,
+        when: "one more turn after it left so",
+        inFirstTurn: [marked],
+        leaves: true,
+        turns: 1,
+      },
+      {
+        mark,
+        when: "once it left so, marked only after it was first listed",
+        inFirstTurn: [roster(WATCHER), marked],
+        leaves: true,
+        turns: 0,
+      },
+    ];
+  }),
+)(
+  "agent.reload: a Claude task marked $mark refuses no reload $when",
+  async ({ inFirstTurn, leaves, turns }) => {
+    const { client, send } = createClaudeClient(inFirstTurn);
+    const { manager, agentId, reload } = await createAgentAtRest(client);
+    const listed = () => manager.listAgentBackgroundWork(agentId).length;
+    expect(listed()).toBe(1);
+    if (leaves) {
+      send(roster());
+      await expect.poll(listed, { timeout: 10_000 }).toBe(0);
+    }
+    for (let turn = 0; turn < turns; turn += 1) await manager.runAgent(agentId, "one more turn");
+    expect(await reload()).toEqual(RELOADED);
+  },
+);
+
 /** The real Codex session over fake app-servers, one for each opening; `terminals` answers what still runs. */
 function createCodexClient(terminals: () => unknown) {
   const appServers: FakeCodexAppServer[] = [];
@@ -320,8 +372,19 @@ const subagent = (status: "running" | "completed"): AgentStreamEvent => ({
   event: { type: "upsert", id: "child-1", title: "Child", status },
 });
 
-test.each<{ work: string; started: AgentStreamEvent; ended: AgentStreamEvent }>([
+test.each<{
+  work: string;
+  started: AgentStreamEvent;
+  ended: AgentStreamEvent;
+  tellsWakeups?: boolean;
+}>([
   { work: "subagent", started: subagent("running"), ended: subagent("completed") },
+  {
+    work: "subagent, and says nothing will wake it,",
+    started: subagent("running"),
+    ended: subagent("completed"),
+    tellsWakeups: true,
+  },
   {
     work: "background shell",
     started: {
@@ -333,7 +396,7 @@ test.each<{ work: string; started: AgentStreamEvent; ended: AgentStreamEvent }>(
   },
 ])(
   "agent.reload: an agent whose provider only reports a running $work is refused until the report says it ended",
-  async ({ started, ended }) => {
+  async ({ started, ended, tellsWakeups }) => {
     const client = createTestAgentClient("codex");
     const createSession = client.createSession.bind(client);
     let push!: (event: AgentStreamEvent) => void;
@@ -344,6 +407,7 @@ test.each<{ work: string; started: AgentStreamEvent; ended: AgentStreamEvent }>(
         push = listener;
         return subscribe(listener);
       };
+      if (tellsWakeups) session.hasPendingWakeup = () => false;
       return session;
     };
     const agent = await createAgentAtRest(client);
@@ -358,5 +422,31 @@ test.each<{ work: string; started: AgentStreamEvent; ended: AgentStreamEvent }>(
     push(ended);
     await expect.poll(isWorking, { timeout: 10_000 }).toBe(false);
     expect(await agent.reload()).toEqual(RELOADED);
+  },
+);
+
+test.each<{ probe: string; canStopRuntime: () => Promise<boolean> }>([
+  { probe: "fails", canStopRuntime: () => Promise.reject(new Error("The process is gone")) },
+  { probe: "never answers", canStopRuntime: () => new Promise(() => undefined) },
+])(
+  "agent.reload: an agent whose provider's word on stopping its process $probe is refused, and still takes a prompt",
+  async ({ canStopRuntime }) => {
+    const client = createTestAgentClient("codex");
+    const createSession = client.createSession.bind(client);
+    client.createSession = async (...args) =>
+      Object.assign(await createSession(...args), { canStopRuntime });
+    const agent = await createAgentAtRest(client);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const answer = agent.reload();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await answer).toEqual(REFUSED);
+    vi.useRealTimers();
+
+    await agent.manager.runAgent(agent.agentId, "after the refusal");
+    expect(agent.lifecycle()).toBe("idle");
   },
 );

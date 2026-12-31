@@ -101,10 +101,10 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
     return write;
   }
 
-  /** A turn runs, or a prompt is about to replace one: a turn that fails meanwhile leaves the agent in error, not at rest. */
+  /** A turn runs, or a prompt is cutting one to take its place: a turn that fails meanwhile leaves the agent in error, not at rest. */
   function isBusy(agent: ManagedAgent): boolean {
     return (
-      agent.pendingTurnClaim === "replacement" ||
+      agentManager.isReplacingRun(agent.id) ||
       agent.lifecycle === "running" ||
       agent.lifecycle === "initializing" ||
       agentManager.hasInFlightRun(agent.id)
@@ -331,7 +331,11 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
         if ("dispatchedAt" in record) remember([record]);
         else queues.set(record.agentId, [...(queues.get(record.agentId) ?? []), record]);
       }
-      unsubscribe = agentManager.subscribe(
+      const unsubscribeStarts = agentManager.onStartGivenUp((agentId) => {
+        const agent = agentManager.getAgent(agentId);
+        if (agent && !isBusy(agent) && queues.has(agentId)) void flush(agentId);
+      });
+      const unsubscribeStates = agentManager.subscribe(
         (event) => {
           if (event.type !== "agent_state" || isBusy(event.agent)) return;
           const { id, lifecycle } = event.agent;
@@ -340,6 +344,10 @@ export function createPluginDeliveries(dependencies: Dependencies): PluginDelive
         },
         { replayState: false },
       );
+      unsubscribe = () => {
+        unsubscribeStarts();
+        unsubscribeStates();
+      };
       state = "started";
       for (const agentId of new Set([...queues.keys(), ...dispatched.keys()])) void flush(agentId);
     },
