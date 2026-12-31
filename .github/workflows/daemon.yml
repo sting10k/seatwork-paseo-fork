@@ -32,7 +32,7 @@ env:
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
   # The seam ids of the stack on 0.23.2 (its seams.ts), exactly: one missing or one more fails the step.
-  SEAMS: turn.result agent.reload agent.deliver agent.hooks agent.backgroundHold tools.eager acp.systemPromptMeta acp.declaredModes acp.systemPromptOnLoad
+  SEAMS: turn.result agent.reload agent.deliver agent.hooks agent.backgroundHold tools.eager acp.pluginSystemPromptOnLoad
   # The two halves of the server's test:integration, run as two steps; "Check the copied test scripts" fails when the script changes.
   INTEGRATION_FIRST_FILES: >-
     src/server/daemon-e2e/daemon-shutdown.e2e.test.ts
@@ -81,15 +81,13 @@ env:
   INTEGRATION_SECOND_FILTER: 'agent MCP protocol negotiation|merges into|creates a worktree and auto-archives both|versioned runtime|oversized attachments|connected hosts|password-protected daemon refuses|replays selected OMP history|changes the launch wrap|negotiates protected endpoint security'
   # The stack's own e2e files, which upstream's test:integration does not name; "Check every stack e2e file is run" fails when the stack adds or changes one that no step names.
   SEAM_E2E_FILES: >-
-    src/server/daemon-e2e/acp-declared-modes.e2e.test.ts
-    src/server/plugins/acp-running-tools.e2e.test.ts
-    src/server/plugins/acp-session.e2e.test.ts
     src/server/plugins/agent-create-hook.e2e.test.ts
     src/server/plugins/agent-finished.e2e.test.ts
     src/server/plugins/agent-tool-approval.e2e.test.ts
     src/server/plugins/codex-background-commands.e2e.test.ts
     src/server/plugins/codex-offered-tools.e2e.test.ts
     src/server/plugins/delivery.e2e.test.ts
+    src/server/plugins/plugin-acp-system-prompt.e2e.test.ts
     src/server/plugins/plugin-sdk-seams.e2e.test.ts
     src/server/plugins/turn-deliveries.e2e.test.ts
     src/server/plugins/turns.e2e.test.ts
