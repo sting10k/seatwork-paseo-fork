@@ -11,7 +11,6 @@ import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../../provider-options.js";
-import { ClaudePendingWork } from "./pending-work.js";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -2865,12 +2864,6 @@ class ClaudeAgentSession implements AgentSession {
    * a turn in itself. See observeNotificationTurn.
    */
   private notificationTurnId: string | null = null;
-  private readonly pendingWork = new ClaudePendingWork({
-    // Not runs.isIdle: a steer Claude never announced as read waits there with no turn running.
-    isTurnActive: () => Boolean(this.currentTurnId) || this.runs.owner.kind !== "none",
-    onSettled: () =>
-      this.notifySubscribers({ type: "background_work_settled", provider: "claude" }),
-  });
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
   private readonly timelineAssembler = new TimelineAssembler();
   private readonly taskState = new ClaudeTaskState();
@@ -3752,10 +3745,6 @@ class ClaudeAgentSession implements AgentSession {
     );
   }
 
-  hasPendingBackgroundWork(): boolean {
-    return this.pendingWork.isPending();
-  }
-
   async close(): Promise<void> {
     this.logger.trace(
       {
@@ -3784,7 +3773,6 @@ class ClaudeAgentSession implements AgentSession {
     this.sidechainTracker.clear();
     this.settledSubagentToolCalls.clear();
     this.taskProtocolSource.reset();
-    this.pendingWork.reset();
     this.input?.end();
     this.query?.close?.();
     // close() already terminates the SDK query. Its control plane is no longer
@@ -4499,7 +4487,6 @@ class ClaudeAgentSession implements AgentSession {
       this.input = input;
       this.runtimeSafety.reset();
       this.dispatchEvents([{ type: "background_work", provider: "claude", items: null }]);
-      this.pendingWork.reset();
       this.clearRecentStderr();
       this.resultMeter.queryStarted();
       query = claudeQuery(
@@ -5345,14 +5332,12 @@ class ClaudeAgentSession implements AgentSession {
     ) {
       this.detachQuery();
       this.failRunningRuntimeTasks();
-      this.pendingWork.exited();
       this.logger.info(
         { agentId: this.agentId, pid: child.pid },
         "Claude runtime exited cleanly while idle",
       );
       return;
     }
-    this.pendingWork.reset();
     this.logger.warn(
       { agentId: this.agentId, pid: child.pid, code, signal },
       "Claude runtime exited unexpectedly",
@@ -5413,7 +5398,6 @@ class ClaudeAgentSession implements AgentSession {
         const backgroundWork = this.runtimeSafety.observe(message);
         if (message.type === "system" && message.subtype === "task_notification")
           this.backgroundStops.get(message.task_id)?.(message.status);
-        this.pendingWork.observe(message);
         logRawMessage(message);
         consecutiveInterruptAbortRecoveries = 0;
         if (await this.handleMissingResumedConversation(message, activeQuery)) return true;

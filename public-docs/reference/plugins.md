@@ -1546,8 +1546,7 @@ A result with an unknown field, or a `message` longer than 400 characters, is in
 | `agent.archive.after`            | no    | `{ agent, archivedAt }`                                                                                                                                                               |                                                                              |
 | `agent.message.before`           | yes   | `{ request }`                                                                                                                                                                         | Nothing; return a [decision](#agentmessagebefore)                            |
 | `agent.turn.before`              | no    | `{ agent, turnId }`                                                                                                                                                                   |                                                                              |
-| `agent.turn.after`               | no    | `{ agent, turnId, outcome, turn, result }`                                                                                                                                            |                                                                              |
-| `agent.finish.after`             | no    | `{ agent, outcome }`                                                                                                                                                                  |                                                                              |
+| `agent.turn.after`               | no    | `{ agent, turnId, outcome }`                                                                                                                                                          |                                                                              |
 | `agent.permission.before`        | yes   | `{ agent, request }`                                                                                                                                                                  | Nothing; return a [decision](#agentpermissionbefore)                         |
 | `agent.permission.after`         | no    | `{ agent, requestId, resolution }`                                                                                                                                                    |                                                                              |
 | `terminal.create.before`         | yes   | `{ request }`                                                                                                                                                                         | `env`, `wrap`; throw to refuse                                               |
@@ -1561,8 +1560,6 @@ A result with an unknown field, or a `message` longer than 400 characters, is in
 | `access.invitation.change.after` | no    | `{ action: "created" \| "redeemed" \| "revoked", invitationId, targetAccountId }`                                                                                                     |                                                                              |
 | `access.policy.change.after`     | no    | `{ previousMode, mode, previousRelayRequiresAuth, relayRequiresAuth, enrolledCredentialId }`                                                                                          |                                                                              |
 | `access.denied.after`            | no    | `{ operation, requirement, reason }`                                                                                                                                                  |                                                                              |
-
-On the Seatwork fork of Paseo, `agent.create.before` also reads `agentId`, `parentAgentId` and `labels`, `agent.open.before` takes `persistEnv`, `agent.turn.before` and `agent.turn.after` carry a `turn` with a stable id and `agent.turn.after` a `result`, and `agent.finish.after` exists only there. See the sections below and the fork's `SEATWORK.md`.
 
 ### Shared payloads
 
@@ -2257,7 +2254,7 @@ server.addHook("agent.turn.before", async ({ agent, turnId }) => {
 
 ### agent.turn.after
 
-A live turn completes, fails, or is canceled. Receives `{ agent, turnId, outcome }`, and on the Seatwork fork `turn` and `result`. `outcome.kind` is `completed`, `failed`, or `canceled`. The payload carries no earlier history. On the Seatwork fork, `result` is the turn itself: see [Turns and finishes on the Seatwork fork](#turns-and-finishes-on-the-seatwork-fork). Without it, read the timeline. The example below reads the latest output with `refetch({ direction: "tail", limit: 1, wholeTurns: true })`. Each timeline page is bounded (up to 200 rows and 512 KiB), so a large turn can span multiple pages; if you need the entire turn, walk `agent.timeline.pages({ wholeTurns: true })` or follow `startCursor` with `before` requests until you reach its start or exhaust the history. Keep the entries whose `turnId` equals `event.turnId`, because a turn that starts before your read, such as a follow-up another plugin sent, replaces this one as the latest. The filtered list is empty in that case, and when `event.turnId` is `null`. Plugins built against an older SDK that read `event.timeline` get an empty array.
+A live turn completes, fails, or is canceled. Receives `{ agent, turnId, outcome }`, and on the Seatwork fork `turn` and `result`. `outcome.kind` is `completed`, `failed`, or `canceled`. The payload carries no earlier history. On the Seatwork fork, `result` is the turn itself: see [Turns on the Seatwork fork](#turns-on-the-seatwork-fork). Without it, read the timeline. The example below reads the latest output with `refetch({ direction: "tail", limit: 1, wholeTurns: true })`. Each timeline page is bounded (up to 200 rows and 512 KiB), so a large turn can span multiple pages; if you need the entire turn, walk `agent.timeline.pages({ wholeTurns: true })` or follow `startCursor` with `before` requests until you reach its start or exhaust the history. Keep the entries whose `turnId` equals `event.turnId`, because a turn that starts before your read, such as a follow-up another plugin sent, replaces this one as the latest. The filtered list is empty in that case, and when `event.turnId` is `null`. Plugins built against an older SDK that read `event.timeline` get an empty array.
 
 #### Send a follow-up when a turn ends
 
@@ -2298,7 +2295,7 @@ Turn ends: "out of credits"
 This sends a new message with the existing SDK. Persistent matches keep sending follow-ups;
 add limits or delays in your plugin when needed. Attachments and tool effects are not replayed.
 
-### Turns and finishes on the Seatwork fork
+### Turns on the Seatwork fork
 
 `turnId` is the provider's id and repeats across the sessions of one agent. `turn.id` is unique for
 the agent's whole life; key your records by it.
@@ -2321,18 +2318,6 @@ has no `cause`.
 
 `result` is `null` when the daemon no longer holds the turn: a `daemon_restarted` cut, or a turn that
 ended before it started.
-
-### agent.finish.after
-
-The agent is at rest, once per stretch of work: after the `agent.turn.after` that left it idle or in
-error, never while background work a turn started still runs. A turn that ends with a background
-shell, Monitor or sub-agent still running leaves the agent `running`; so does, on a Codex provider
-whose options set `holdBackgroundCommands: true`, a command that outlived its turn. Other
-providers hold nothing. The finish comes after the turn that work wakes, or when the work ends with
-no turn after it. `outcome` is `{ kind: "idle" }`,
-`{ kind: "stopped" }` after a person's Stop, which ends the wait for background work at once, or
-`{ kind: "error", error: { message } }`. Build one report per finish; keep per-turn bookkeeping on
-`agent.turn.after`.
 
 ### agent.permission.before {#agentpermissionbefore}
 
@@ -2527,7 +2512,6 @@ The old registration methods are deprecated for removal after 2027-04-30. Existi
 | `server.on("agent.archived", handler)`             | `server.addHook("agent.archive.after", asyncHandler)`     |
 | `server.on("agent.turn_started", handler)`         | `server.addHook("agent.turn.before", asyncHandler)`       |
 | `server.on("agent.turn_ended", handler)`           | `server.addHook("agent.turn.after", asyncHandler)`        |
-| `server.on("agent.finished", handler)` (fork)      | `server.addHook("agent.finish.after", asyncHandler)`      |
 | `server.on("agent.permission_requested", handler)` | `server.addHook("agent.permission.before", asyncHandler)` |
 | `server.on("agent.permission_resolved", handler)`  | `server.addHook("agent.permission.after", asyncHandler)`  |
 

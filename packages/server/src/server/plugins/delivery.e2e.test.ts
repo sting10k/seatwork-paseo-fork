@@ -697,6 +697,69 @@ test("Codex loads a skill from chat but reads the same mention literally in rest
   }
 }, 90_000);
 
+test("an idle delivery starts its turn while a command of the agent's own runs on, and waits out a turn Codex starts by itself", async () => {
+  const paseoHomeRoot = await temporaryDirectory("paseo-delivery-work-");
+  const app = createFakeCodexAppServer({
+    "thread/backgroundTerminals/list": () => ({
+      data: [{ itemId: "exec-1", processId: "123", command: "npm test" }],
+      nextCursor: null,
+    }),
+  });
+  const codex = createTestAgentClient("codex");
+  codex.createSession = async (config) => {
+    const session = new CodexAppServerAgentSession(
+      config,
+      null,
+      createTestLogger(),
+      async () => app.child,
+    );
+    await session.connect();
+    return session;
+  };
+  const daemon = await createTestPaseoDaemon({
+    paseoHomeRoot,
+    agentClients: { ...createTestAgentClients(), codex },
+  });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  const deliver = (agentId: string, text: string) =>
+    client.invokePluginRpc(PLUGIN_ID, "deliver", { agentId, text, when: "idle" });
+  const inputs = () =>
+    app
+      .requests()
+      .filter(({ method }) => method === "turn/start")
+      .map(({ params }) => (params as { input: Array<{ text: string }> }).input[0]?.text);
+  try {
+    await client.connect();
+    await installPlugin(client);
+    const { id } = await client.createAgent({ provider: "codex", cwd: paseoHomeRoot });
+    await client.sendMessage(id, "Start the tests and leave them running");
+    await expect.poll(inputs, { timeout: 10_000 }).toHaveLength(1);
+    app.startsTurn({ threadId: "thread-1", turnId: "fake-turn-1" });
+    app.completeTurn({ threadId: "thread-1" });
+    await expect
+      .poll(() => daemon.daemon.agentManager.listAgentBackgroundWork(id), { timeout: 10_000 })
+      .toMatchObject([{ command: "npm test" }]);
+    expect(lifecycleOf(daemon, id)).toBe("idle");
+
+    await expect(deliver(id, "Read the diff too")).resolves.toMatchObject({ status: "dispatched" });
+    expect(inputs()).toEqual(["Start the tests and leave them running", "Read the diff too"]);
+    app.startsTurn({ threadId: "thread-1", turnId: "fake-turn-2" });
+    app.completeTurn({ threadId: "thread-1" });
+    await expect.poll(() => lifecycleOf(daemon, id), { timeout: 10_000 }).toBe("idle");
+
+    app.startsTurn({ threadId: "thread-1", turnId: "its-own-turn" });
+    await expect.poll(() => lifecycleOf(daemon, id), { timeout: 10_000 }).toBe("running");
+    await expect(deliver(id, "Then report")).resolves.toMatchObject({ status: "queued" });
+    expect(inputs()).toHaveLength(2);
+    app.completeTurn({ threadId: "thread-1" });
+    await expect.poll(inputs, { timeout: 10_000 }).toHaveLength(3);
+    expect(inputs()[2]).toBe("Then report");
+  } finally {
+    await client.close();
+    await daemon.close();
+  }
+}, 60_000);
+
 test("a delivery already dispatched is never dispatched again when the plugin repeats its id, before or after a restart", async () => {
   const paseoHomeRoot = await temporaryDirectory("paseo-delivery-home-");
   const first = await startRoom({ paseoHomeRoot });

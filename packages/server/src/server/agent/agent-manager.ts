@@ -29,7 +29,6 @@ import {
 } from "../authorization/index.js";
 import { applyRecordPatch } from "../record-patch.js";
 import { AGENT_IDENTITY_ENV } from "../paseo-env.js";
-import { FinishHold } from "./finish-hold.js";
 import {
   describeAgentCreate,
   keptSessionEnv,
@@ -1671,9 +1670,6 @@ export class AgentManager {
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
-  private readonly finishHold = new FinishHold<ManagedAgent>((agent, outcome) => {
-    if (!agent.internal) this.pluginTurns?.finished(agent, outcome);
-  });
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
@@ -2015,6 +2011,24 @@ export class AgentManager {
     return (await this.refreshPluginTools(agentId)).stale && this.isPluginSessionIdle(agentId);
   }
 
+  /**
+   * Refuses a reload that would cut a turn, or the background work whose process it would close. Claude says what will
+   * wake it; a provider that does not is asked whether its process may stop, as its inventory can lag a turn's end.
+   */
+  private async refuseBusyReload(agentId: string): Promise<void> {
+    if (this.hasInFlightRun(agentId)) throw new AgentRunningError(agentId, "turn");
+    const session = this.getAgent(agentId)?.session;
+    if (!session) return;
+    const canStop =
+      session.hasPendingWakeup !== undefined || (await this.canStopPluginSession(agentId, session));
+    if (!canStop || this.hasPendingWakeup(agentId) || !this.isPluginSessionIdle(agentId)) {
+      throw new AgentRunningError(
+        agentId,
+        this.hasInFlightRun(agentId) ? "turn" : "background_work",
+      );
+    }
+  }
+
   private isPluginSessionIdle(agentId: string): boolean {
     const agent = this.getAgent(agentId);
     if (!agent || agent.lifecycle === "closed" || this.hasInFlightRun(agentId)) return false;
@@ -2022,14 +2036,11 @@ export class AgentManager {
       .list(agentId)
       .filter((item) => !isDaemonBackgroundWorkItem(item)).length;
     const runningSubagentCount = this.runningProviderSubagents.get(agentId)?.size ?? 0;
-    const pendingBackgroundWork = agent.session.hasPendingBackgroundWork?.() === true;
-    if (backgroundWorkItemCount === 0 && runningSubagentCount === 0 && !pendingBackgroundWork) {
-      return true;
-    }
+    if (backgroundWorkItemCount === 0 && runningSubagentCount === 0) return true;
     // Reopening closes the provider process, and its shells, monitors and subagents with it. The session stays stale,
     // so the first idle prompt after that work ends reopens it. Daemon-owned items (heartbeats) outlive the session.
     this.logger.info(
-      { agentId, backgroundWorkItemCount, runningSubagentCount, pendingBackgroundWork },
+      { agentId, backgroundWorkItemCount, runningSubagentCount },
       "Deferring stale plugin session reopen while background work is active",
     );
     return false;
@@ -2207,17 +2218,6 @@ export class AgentManager {
    */
   canSteer(agentId: string): boolean {
     return Boolean(this.agents.get(agentId)?.session?.steerActiveTurn);
-  }
-
-  /** Only background work keeps the agent running: no turn runs, starts or is about to replace one. */
-  isHeldByBackgroundWork(agentId: string): boolean {
-    const agent = this.agents.get(agentId);
-    return (
-      !!agent &&
-      agent.pendingTurnClaim !== "replacement" &&
-      !this.providerSwitchReservations.has(agentId) &&
-      this.finishHold.isHeld(agent, this.runs.hasRun(agentId))
-    );
   }
 
   private hasActiveProviderSwitch(agentId: string): boolean {
@@ -3565,9 +3565,7 @@ export class AgentManager {
   ): Promise<ManagedAgent> {
     return this.trackAgentRegistrationOperation(
       this.runLifecycleMutation(agentId, async () => {
-        if (options?.refuseInFlightRun && this.hasInFlightRun(agentId)) {
-          throw new AgentRunningError(agentId);
-        }
+        if (options?.refuseBusy) await this.refuseBusyReload(agentId);
         await this.reconcilePendingProviderSwitchUnlocked(agentId);
         return (await this.reloadSession(agentId, overrides, options)).agent;
       }),
@@ -6529,10 +6527,8 @@ export class AgentManager {
     this.applyActiveTurnTerminal(mutableAgent, turnId);
     const terminalError = mutableAgent.lastError;
     const hasReplacementClaim = mutableAgent.pendingTurnClaim === "replacement" && !terminalError;
-    const held = this.holdsTurnEnd(mutableAgent, hasReplacementClaim);
     const hasQueuedFollowUpClaim =
       !hasReplacementClaim &&
-      !held &&
       !terminalError &&
       Boolean(this.queuedFollowUpHook?.hasReadyFollowUp(agent.id));
     if (hasReplacementClaim) {
@@ -6550,8 +6546,6 @@ export class AgentManager {
       nextLifecycle = "running";
     } else if (terminalError) {
       nextLifecycle = "error";
-    } else if (held) {
-      nextLifecycle = "running";
     } else {
       nextLifecycle = "idle";
     }
@@ -6585,11 +6579,6 @@ export class AgentManager {
       return false;
     }
     return hasQueuedFollowUpClaim;
-  }
-
-  /** Whether background work keeps the agent running past this turn end; such an end claims no follow-up, the hold's release does. */
-  private holdsTurnEnd(agent: ActiveManagedAgent, hasReplacementClaim: boolean): boolean {
-    return !hasReplacementClaim && !agent.lastError && this.finishHold.holds(agent);
   }
 
   private openActiveTurn(
@@ -7231,9 +7220,6 @@ export class AgentManager {
     stopEntry?: ActiveStopCancellation;
   }): Promise<AgentRunCancellationResult> {
     const agent = this.requireSessionAgent(agentId);
-    if (this.finishHold.isHeld(agent, this.runs.hasRun(agentId))) {
-      return this.cancelHeldAgent(agent, cause);
-    }
     const run =
       this.runs.getRun(agentId) ??
       (agent.lifecycle === "running" ? this.runs.trackAutonomousRun(agentId, null) : null);
@@ -7254,7 +7240,6 @@ export class AgentManager {
         }
       }
     }
-    if (cause !== "replace") this.finishHold.stop(agentId);
 
     const interruptAcknowledged = await this.interruptSession({
       session: agent.session,
@@ -7270,9 +7255,7 @@ export class AgentManager {
       if (settlement === "timed_out" && cause === "stop") {
         this.timedOutStopRuns.add(run);
       }
-      if (settlement === "completed") return { status: "settled" };
-      this.finishHold.stopRefused(agentId);
-      return { status: "refused" };
+      return { status: settlement === "completed" ? "settled" : "refused" };
     }
 
     if (settlement === "timed_out") {
@@ -7328,48 +7311,6 @@ export class AgentManager {
       provider: agent.provider,
       reason: "interrupted",
     });
-  }
-
-  /** No turn runs to interrupt in a held agent: a cancel stops it as it would a turn, a replacing turn takes the hold over. */
-  private cancelHeldAgent(
-    agent: ActiveManagedAgent,
-    cause: RunCancellationCause,
-  ): AgentRunCancellationResult {
-    if (cause !== "replace") {
-      if (cause === "stop") {
-        for (const listener of this.stopListeners) listener(agent.id);
-      }
-      this.finishHold.stop(agent.id);
-      this.releaseHeldAgent(agent, { type: "turn_canceled" });
-    }
-    return { status: "settled" };
-  }
-
-  /**
-   * Lets an agent that only its background work kept running go idle, or claim a ready queued follow-up as a turn's end does.
-   * Subscriptions take an idle agent's settling from a background work frame, as when work ends after an idle turn end.
-   */
-  private releaseHeldAgent(agent: ActiveManagedAgent, outcome?: TurnOutcome): void {
-    if (
-      agent.pendingTurnClaim === "replacement" ||
-      !this.finishHold.isHeld(agent, this.runs.hasRun(agent.id))
-    ) {
-      return;
-    }
-    agent.lifecycle = "idle";
-    if (this.queuedFollowUpHook?.hasReadyFollowUp(agent.id)) {
-      agent.pendingTurnClaim = "queued_follow_up";
-      this.queuedFollowUpHook.onForegroundTurnFinalized(agent.id);
-      return;
-    }
-    this.touchUpdatedAt(agent);
-    this.publishBackgroundWork(agent.id, this.backgroundWork.list(agent.id));
-    this.emitState(agent, { outcome });
-  }
-
-  /** A background work frame said work ended: release the agent once its session holds none. */
-  private releaseSettledAgent(agent: ActiveManagedAgent): void {
-    if (!agent.session.hasPendingBackgroundWork?.()) this.releaseHeldAgent(agent);
   }
 
   private async cancelAgentRunBefore(
@@ -8441,7 +8382,6 @@ export class AgentManager {
     this.agents.delete(agent.id);
     this.timeline.forgetResidentSizes(agent.id);
     this.previousStatuses.delete(agent.id);
-    this.finishHold.forget(agent.id);
     if (agent.unsubscribeSession) {
       agent.unsubscribeSession();
       agent.unsubscribeSession = null;
@@ -8631,10 +8571,6 @@ export class AgentManager {
       },
       "agent.manager.dequeue",
     );
-    if (event.type === "background_work_settled") {
-      this.releaseSettledAgent(current);
-      return;
-    }
     await this.dispatchSessionEvent(current, event, delivery);
   }
 
@@ -8973,7 +8909,6 @@ export class AgentManager {
     }
 
     const flags: StreamEventFlags = { shouldDispatchEvent: true, shouldNotifyWaiters: true };
-    const publishFinish = this.holdFinishUntilPublished(agent, event, options);
 
     event = await this.recordStreamEvent({
       agent,
@@ -8995,7 +8930,6 @@ export class AgentManager {
       flags,
       streamCaller,
     });
-    publishFinish();
 
     this.traceHandleStreamEventEnd(agent, event, eventTurnId, flags);
 
@@ -9071,8 +9005,7 @@ export class AgentManager {
       !isForegroundEvent &&
       !agent.activeForegroundTurnId &&
       agent.lifecycle !== "idle" &&
-      agent.pendingTurnClaim !== "replacement" &&
-      (agent.historySaveError || !this.finishHold.holds(agent))
+      agent.pendingTurnClaim !== "replacement"
     ) {
       (agent as ActiveManagedAgent).lifecycle = agent.historySaveError ? "error" : "idle";
     }
@@ -9093,17 +9026,6 @@ export class AgentManager {
       this.emitState(agent, { outcome });
     }
     return false;
-  }
-
-  /** A live turn end defers the finish it causes until the end itself is published; returns what publishes it. */
-  private holdFinishUntilPublished(
-    agent: ActiveManagedAgent,
-    event: AgentStreamEvent,
-    options?: HandleStreamEventOptions,
-  ): () => void {
-    if (!isTurnTerminalEvent(event) || options?.fromHistory) return () => {};
-    this.finishHold.turnEnding(agent.id);
-    return () => this.finishHold.turnEnded(agent.id);
   }
 
   private traceHandleStreamEventStart(
@@ -9424,11 +9346,7 @@ export class AgentManager {
       "handleStreamEvent: turn_failed",
     );
     if (terminalDisposition === "stale") return;
-    if (
-      !isForegroundEvent &&
-      !agent.activeForegroundTurnId &&
-      agent.pendingTurnClaim !== "replacement"
-    ) {
+    if (!isForegroundEvent && !agent.activeForegroundTurnId) {
       agent.lifecycle = "error";
     }
     agent.lastError = event.error;
@@ -10087,9 +10005,6 @@ export class AgentManager {
 
     // Track the new status
     this.previousStatuses.set(agent.id, currentStatus);
-    if (previousStatus === "running" && (currentStatus === "idle" || currentStatus === "error")) {
-      this.finishHold.finished(agent);
-    }
 
     if (!raisesAttention(agent)) {
       return false;

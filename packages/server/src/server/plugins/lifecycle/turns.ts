@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { PLUGIN_TURN_CUT_CAUSE } from "@getpaseo/plugin/server";
 import type {
-  PluginFinishOutcome,
   PluginHookAgent,
   PluginPromptSource,
   PluginTurn,
@@ -167,8 +166,6 @@ export class PluginTurns {
   private readonly active = new Map<string, ActiveTurn>();
   private readonly pluginPrompts = new Map<string, string>();
   private readonly early = new Map<string, EarlyRows>();
-  /** Who each live agent's last ended turn ran for. */
-  private readonly lastCallers = new Map<string, PluginLifecycleEmitContext | undefined>();
 
   constructor(private readonly lifecycle: PluginLifecycle) {}
 
@@ -225,16 +222,6 @@ export class PluginTurns {
     this.early.delete(agent.id);
     const turn = this.active.get(agent.id);
     if (turn) this.finish(agent, turn, { kind: "canceled", reason, cause }, caller);
-    this.lastCallers.delete(agent.id);
-  }
-
-  /** Reports that an agent came to rest, for whoever its last turn ran for. */
-  finished(agent: PluginTurnAgent, outcome: PluginFinishOutcome): void {
-    this.lifecycle.emit(
-      "agent.finish.after",
-      { agent: describeTurnAgent(agent), outcome },
-      this.lastCallers.get(agent.id),
-    );
   }
 
   private start(
@@ -397,7 +384,6 @@ export class PluginTurns {
     outcome: PluginTurnOutcome,
     caller: PluginLifecycleEmitContext | undefined,
   ): void {
-    this.lastCallers.set(agent.id, caller);
     const turn = this.active.get(agent.id);
     if (turn && (providerTurnId === undefined || providerTurnId === turn.providerTurnId)) {
       this.finish(agent, turn, outcome, caller);

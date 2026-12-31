@@ -152,8 +152,6 @@ interface Admitted extends QueuedContent {
   urgency: QueuedMessageUrgency | null;
   /** A Stop found it in the queue. It waits for a prompt admitted after that Stop. */
   held: boolean;
-  /** A steer that lost its urgency to a running turn. It gets it back once `betweenTurns`. Not saved. */
-  steersWhenHeld: boolean;
   /** True when explicitly released by Send now (`promote`) and allowed to replace a non-steering turn. */
   promoted: boolean;
   /** True when an urgent non-replacing steer was refused with AgentTurnBusyError. */
@@ -274,11 +272,6 @@ interface Dependencies {
   isRunning?: (recipientId: string) => boolean;
   /** The recipient's provider can take a message into a running turn. */
   canSteer?: (recipientId: string) => boolean;
-  /**
-   * The recipient counts as running, but only for background work: no turn runs or starts, so a
-   * steer or an interrupt starts one at once. Absent: never.
-   */
-  betweenTurns?: (recipientId: string) => boolean;
   hasPendingPermission?: (recipientId: string) => boolean;
   /** Notify when recipient state changes; admission still checks whether it is idle. */
   subscribe?: (listener: (recipientId: string) => void) => () => void;
@@ -600,11 +593,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     Boolean(dependencies.isRunning?.(recipientId));
   const canSteer = (recipientId: string): boolean =>
     dependencies.canSteer ? dependencies.canSteer(recipientId) : true;
-  const betweenTurns = (recipientId: string): boolean =>
-    dependencies.betweenTurns?.(recipientId) ?? false;
-  /** A turn is there to steer or interrupt; background work alone is none. */
-  const runsTurn = (recipientId: string): boolean =>
-    isRunning(recipientId) && !betweenTurns(recipientId);
   const isHeld = (recipientId: string): boolean => inboxes.get(recipientId)?.phase === "held";
 
   function noteUnclearedIds(recipientId: string, ids: Iterable<string>): void {
@@ -859,16 +847,14 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     source: AgentPromptSource | null,
     options: { reason: QueuedMessageReason; activeTurnBehavior: AgentMessageBehavior },
   ): Pick<AgentMessageReceipt, "activeTurnBehavior" | "guidance"> {
-    // Only a queued message waits for background work to end.
-    const waitsForRest = options.activeTurnBehavior === "queue";
     return {
       activeTurnBehavior: options.activeTurnBehavior,
       guidance: describeAgentMessage({
         status: "queued",
         reason: options.reason,
         activeTurnBehavior: options.activeTurnBehavior,
-        running: waitsForRest ? isRunning(recipientId) : runsTurn(recipientId),
-        canSteer: canSteer(recipientId) || betweenTurns(recipientId),
+        running: isRunning(recipientId),
+        canSteer: canSteer(recipientId),
         immediateWhenIdle: !source,
       }),
     };
@@ -878,7 +864,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     recipientId: string,
     requestedBehavior: AgentMessageBehavior,
   ): AgentMessageBehavior {
-    if (requestedBehavior === "steer" && runsTurn(recipientId) && !canSteer(recipientId)) {
+    if (requestedBehavior === "steer" && isRunning(recipientId) && !canSteer(recipientId)) {
       return "queue";
     }
     return requestedBehavior;
@@ -1044,7 +1030,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   async function clearUrgency(recipientId: string, messages: Admitted[]): Promise<void> {
     if (!messages.length) return;
     for (const message of messages) {
-      if (message.urgency === "steer") message.steersWhenHeld = true;
       message.urgency = null;
       message.promoted = false;
     }
@@ -1132,7 +1117,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       }
       const request = requestFor(recipientId, dispatching, stopped, options);
       try {
-        const runningAtDispatch = runsTurn(recipientId);
+        const runningAtDispatch = isRunning(recipientId);
         for (const message of messages) {
           message.beforeDispatch?.();
         }
@@ -1196,7 +1181,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         if (accepted) {
           await complete(recipientId, [message], "out_of_band", {
             activeTurnBehavior: request.activeTurnBehavior,
-            interruptedRunningTurn: runsTurn(recipientId),
+            interruptedRunningTurn: isRunning(recipientId),
           });
           onDispatched?.([message.id]);
         } else if (!acceptedByProvider) {
@@ -1250,12 +1235,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const now = head.providerSwitch ? [head] : (modeGroups(released)[0] ?? []);
     // A non-steering provider keeps agent/finish steer messages queued until turn end rather
     // than interrupting it. Human promotions ("Send now") and interrupts still replace it.
-    if (
-      runsTurn(recipientId) &&
-      behavior === "steer" &&
-      !replaceActiveTurn &&
-      !canSteer(recipientId)
-    ) {
+    if (running && behavior === "steer" && !replaceActiveTurn && !canSteer(recipientId)) {
       await clearUrgency(recipientId, released);
       return false;
     }
@@ -1342,20 +1322,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     });
   }
 
-  /** The turn that took these steers' urgency is over, and background work keeps the recipient running. */
-  function rearmSteers(inbox: Inbox): void {
-    for (const message of inbox.messages) {
-      if (!isQueued(message) || !message.steersWhenHeld) continue;
-      message.urgency = "steer";
-      message.steersWhenHeld = false;
-      message.steerRefused = false;
-      message.receipt = queuedReceiptFor(message, {
-        reason: "queued",
-        activeTurnBehavior: "steer",
-      });
-    }
-  }
-
   /** The quiet window closed, a retry came due, or the recipient settled. */
   function attempt(recipientId: string): void {
     const inbox = inboxes.get(recipientId);
@@ -1365,13 +1331,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.phase = "waiting";
     const running = isRunning(recipientId);
     if (running) inbox.cancelTimer = schedule(QUIET_MS, () => attempt(recipientId), "quiet");
-    const startsTurnNow = betweenTurns(recipientId);
-    // A dispatch still starting takes the slot: what it left behind waits for the turn it becomes.
-    if (startsTurnNow && !releasing.has(recipientId)) rearmSteers(inbox);
     const hasSteerableUrgent = inbox.messages.some(
       (message) =>
-        canInterruptOrDirectSteer(message) ||
-        (isUrgent(message) && (startsTurnNow || canSteer(recipientId))),
+        canInterruptOrDirectSteer(message) || (isUrgent(message) && canSteer(recipientId)),
     );
     const hasOfferable = Boolean(dependencies.tryRunOutOfBand) && inbox.messages.some(isOfferable);
     if (running && !hasOfferable && !hasSteerableUrgent) return;
@@ -1450,7 +1412,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       resolve,
       reject,
       state: "queued",
-      steersWhenHeld: false,
       promoted: false,
       steerRefused: false,
       outOfBandDeclined: false,
@@ -1537,7 +1498,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.stops++;
     for (const message of inbox.messages) {
       message.urgency = null;
-      message.steersWhenHeld = false;
       message.promoted = false;
       message.held = true;
     }
@@ -1821,7 +1781,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       { urgency, held: false, requestedBehavior },
       receiptFor(message.recipientId, activeTurnBehavior, source),
     );
-    item.steersWhenHeld = requestedBehavior === "steer" && activeTurnBehavior === "queue";
     item.beforeDispatch = message.beforeDispatch;
     item.onDispatch = message.onDispatch;
     return item;
@@ -2020,7 +1979,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       for (const message of inbox.messages) {
         if (!promoted.has(message.id)) continue;
         message.urgency = urgency;
-        message.steersWhenHeld = false;
         message.held = false;
         message.promoted = true;
       }

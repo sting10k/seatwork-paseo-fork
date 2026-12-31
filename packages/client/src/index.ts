@@ -775,7 +775,7 @@ export interface PaseoAgentReloadResult {
 
 type PaseoAgentReloadErrorCode = "agent_running";
 
-/** A reload the daemon refused; `code` is "agent_running" while the agent is mid-turn. */
+/** A reload the daemon refused; `code` is "agent_running" while a turn or background work of the agent runs. */
 export class PaseoAgentReloadError extends Error {
   constructor(
     readonly agentId: string,
@@ -984,8 +984,8 @@ export interface PaseoAgentHandle {
   current(): PaseoAgent | null;
   refresh(requestId?: string): Promise<PaseoAgentRefetchResult | null>;
   /**
-   * Gives the agent a new system prompt, keeping its id and conversation. Never cancels a
-   * turn: a running agent is refused with code "agent_running"; reload it after the turn ends.
+   * Gives the agent a new system prompt, keeping its id and conversation. Never cancels a turn or
+   * ends background work: meanwhile it is refused with code "agent_running"; reload it once both end.
    */
   reload(options: PaseoAgentReloadOptions): Promise<PaseoAgentReloadResult>;
   /**

@@ -1,6 +1,5 @@
 import type { ProviderOptions, ToolPolicy } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
-import { CodexBackgroundCommandsOptionsShape } from "./background-commands.js";
 
 import { preapprovedMcpTools } from "../../tool-policy.js";
 
@@ -62,7 +61,6 @@ export const CodexProviderOptionsSchema = z
       })
       .strict()
       .optional(),
-    ...CodexBackgroundCommandsOptionsShape,
   })
   .strict() satisfies z.ZodType<ProviderOptions>;
 

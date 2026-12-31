@@ -323,12 +323,6 @@ export interface PluginTurnResult {
   rows: { epoch: string; startSeq: number; endSeq: number } | null;
 }
 
-/** How an agent came to rest: with its work over, by a person's Stop, or in error. */
-export type PluginFinishOutcome =
-  | { kind: "idle" }
-  | { kind: "stopped" }
-  | { kind: "error"; error: { message: string } };
-
 export interface PluginHookEvents {
   "agent.turn.before": { agent: PluginHookAgent; turnId: string | null; turn: PluginTurn };
   "agent.turn.after": {
@@ -338,14 +332,6 @@ export interface PluginHookEvents {
     turn: PluginTurn & { endedAt: string };
     /** Null when the daemon holds none of the turn: one cut by a daemon restart, or one that ended before it started. */
     result: PluginTurnResult | null;
-  };
-  /**
-   * The agent went from running to idle or error: once after its turns, and never while work a
-   * turn started in the background still runs.
-   */
-  "agent.finish.after": {
-    agent: PluginHookAgent;
-    outcome: PluginFinishOutcome;
   };
   "agent.permission.after": {
     agent: PluginHookAgent;
@@ -507,7 +493,6 @@ export const pluginHookRegistry = {
   "agent.archive.after": { waits: false },
   "agent.turn.before": { waits: false },
   "agent.turn.after": { waits: false },
-  "agent.finish.after": { waits: false },
   "agent.permission.before": { waits: true },
   "agent.permission.after": { waits: false },
   "agent.message.before": { waits: true },
@@ -533,9 +518,6 @@ const legacyEvents = {
   "agent.archived": "agent.archive.after",
   "agent.turn_started": "agent.turn.before",
   "agent.turn_ended": "agent.turn.after",
-  // The fork's own event keeps the name plugins written for v0.13.0-sw used (SEATWORK.md
-  // agent.backgroundHold).
-  "agent.finished": "agent.finish.after",
   "agent.permission_requested": "agent.permission.before",
   "agent.permission_resolved": "agent.permission.after",
 } as const;

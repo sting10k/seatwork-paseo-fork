@@ -145,7 +145,6 @@ test("a plugin reads exactly the seams this build carries", async () => {
     "agent.reload",
     "agent.deliver",
     "agent.hooks",
-    "agent.backgroundHold",
     "tools.eager",
     "acp.pluginSystemPromptOnLoad",
   ]);

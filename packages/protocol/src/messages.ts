@@ -2771,7 +2771,7 @@ export const AgentProviderSwitchRequestSchema = z.object({
   attachments: AgentAttachmentsSchema,
 });
 
-// A reload never cancels a turn: a running agent is refused with code agent_running.
+// A reload never cancels a turn or ends background work: meanwhile it is refused with code agent_running.
 export const AgentReloadRequestMessageSchema = z.object({
   type: z.literal("agent.reload.request"),
   agentId: z.string(),
