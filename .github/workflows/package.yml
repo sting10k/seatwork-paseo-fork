@@ -12,7 +12,7 @@ on:
       version:
         description: "Version of the seven packages, <upstream>-sw.<n>"
         required: true
-        default: 0.23.2-sw.2
+        default: 0.23.2-sw.3
         type: string
 
 permissions:
@@ -28,7 +28,7 @@ env:
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
   # The seam ids of the stack on 0.23.2 (its seams.ts), exactly: one missing or one more fails the step.
-  SEAMS: turn.result agent.reload agent.deliver agent.hooks agent.backgroundHold tools.eager acp.pluginSystemPromptOnLoad
+  SEAMS: turn.result agent.reload agent.deliver agent.hooks tools.eager acp.pluginSystemPromptOnLoad
   # Upstream's publish list (scripts/publish-release-packages.mjs, PUBLISH_WORKSPACES).
   PACKAGES: "@getpaseo/highlight @getpaseo/relay @getpaseo/protocol @getpaseo/client @getpaseo/plugin @getpaseo/server @getpaseo/cli"
 

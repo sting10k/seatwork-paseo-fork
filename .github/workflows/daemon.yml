@@ -32,7 +32,7 @@ env:
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
   # The seam ids of the stack on 0.23.2 (its seams.ts), exactly: one missing or one more fails the step.
-  SEAMS: turn.result agent.reload agent.deliver agent.hooks agent.backgroundHold tools.eager acp.pluginSystemPromptOnLoad
+  SEAMS: turn.result agent.reload agent.deliver agent.hooks tools.eager acp.pluginSystemPromptOnLoad
   # The two halves of the server's test:integration, run as two steps; "Check the copied test scripts" fails when the script changes.
   INTEGRATION_FIRST_FILES: >-
     src/server/daemon-e2e/daemon-shutdown.e2e.test.ts
@@ -82,9 +82,7 @@ env:
   # The stack's own e2e files, which upstream's test:integration does not name; "Check every stack e2e file is run" fails when the stack adds or changes one that no step names.
   SEAM_E2E_FILES: >-
     src/server/plugins/agent-create-hook.e2e.test.ts
-    src/server/plugins/agent-finished.e2e.test.ts
     src/server/plugins/agent-tool-approval.e2e.test.ts
-    src/server/plugins/codex-background-commands.e2e.test.ts
     src/server/plugins/codex-offered-tools.e2e.test.ts
     src/server/plugins/delivery.e2e.test.ts
     src/server/plugins/plugin-acp-system-prompt.e2e.test.ts
