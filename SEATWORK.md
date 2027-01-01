@@ -557,9 +557,9 @@ for state (`stateLane`): they use the connection's own requests and replay state
 `packages/server/src/server/plugins/plugin-acp-system-prompt.e2e.test.ts` on a daemon, with a
 stand-in `agy` that keeps its prompts as the real one was seen to.
 
-## Carried fix
+## Carried fixes
 
-Not a seam: no id in `server.seams`, and a plugin checks nothing for it.
+Not seams: no id in `server.seams`, and a plugin checks nothing for them.
 
 **A push that could not connect is sent again.** Upstream posts a batch of pushes once and logs a
 failure, so a push lost to a connection that timed out never reaches the person. The fork retries
@@ -575,6 +575,18 @@ the worker exits; and the waits come on top of each try's own time. Fork only: n
 sent upstream. Upstream files: `push/push-service.ts`, `push/push-service.test.ts`. New:
 `push/connect-retry.ts`, tested in `push/push-service.test.ts`, also through the daemon's own
 `fetch` against loopback servers.
+
+**A turn `agy` was refused ends failed.** When Google's backend refuses a turn, `agy acp` prints a
+warning line as assistant text and still answers `end_turn`. Upstream fails such a turn when the line
+is an executor error or opens with a status code (`CODE (code NNN): …`), but for a spent quota, spent
+credits or an overloaded model `agy` prints a sentence of its own with no code in front, so the turn
+counts as completed and `agent.turn.after` tells a plugin it worked. The fork adds those sentences
+to upstream's match, a closed list (`refusalSentences`) under upstream's own framing, so that a
+reply that quotes one inside its text stays a reply. What it does not catch: a sentence `agy` words
+anew, and a notice whose backend message holds a line break, which the one-line frame leaves out for
+status codes too. Upstream files: `plugins/antigravity-provider/server/turn-error.ts`,
+`plugins/antigravity-provider/server/provider.test.ts`, where it is tested on what `agy` was
+recorded to print.
 
 ## Tests
 

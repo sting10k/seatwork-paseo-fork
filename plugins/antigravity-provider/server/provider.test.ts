@@ -1683,7 +1683,72 @@ it("marks a turn failed when agy streams a silent agent executor error and resol
   }
 });
 
+// What agy 1.6.7 was recorded to print for a backend that refused the turn, but for the sentence on
+// the insufficient prepaid balance, which only its changelog gives.
+const refusalNotices = [
+  "You have exhausted your quota on this model.",
+  "Your AI credits balance is too low to continue.",
+  "Your organization is out of prepaid AI credits. Contact your administrator to add more credits.",
+  "Your organization's prepaid balance is insufficient. Contact your administrator to add funds.",
+  "Our servers are experiencing high traffic right now, please try again in a minute. (UNAVAILABLE (code 503): No capacity available for model)",
+  "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Resets in 91h13m2s.",
+  "PERMISSION_DENIED (code 403): The caller does not have permission",
+];
+
 it.each([
+  ...refusalNotices.flatMap((message) => [
+    {
+      scenario: `alone: ${message}`,
+      chunks: [`\n⚠ ${message}\n`],
+      stopReason: "end_turn",
+      expected: { state: "failed", error: { message } },
+    },
+    {
+      scenario: `after a reply: ${message}`,
+      chunks: ["Checking files.", `\n⚠ ${message}\n`],
+      stopReason: "end_turn",
+      expected: { state: "failed", error: { message } },
+    },
+  ]),
+  {
+    scenario: "a refusal notice without its leading newline",
+    chunks: ["⚠ You have exhausted your quota on this model.\n"],
+    stopReason: "end_turn",
+    expected: {
+      state: "failed",
+      error: { message: "You have exhausted your quota on this model." },
+    },
+  },
+  {
+    scenario: "a refusal notice quoted at the end of a line of prose",
+    chunks: ["The CLI printed ⚠ You have exhausted your quota on this model.\n"],
+    stopReason: "end_turn",
+    expected: { state: "completed" },
+  },
+  {
+    scenario: "a refusal notice quoted on a line of its own inside a reply",
+    chunks: ["It printed:\n⚠ You have exhausted your quota on this model.\nSwitch models."],
+    stopReason: "end_turn",
+    expected: { state: "completed" },
+  },
+  {
+    scenario: "a refusal sentence without the warning sign",
+    chunks: ["You have exhausted your quota on this model.\n"],
+    stopReason: "end_turn",
+    expected: { state: "completed" },
+  },
+  {
+    scenario: "a refusal sentence inside another warning",
+    chunks: ["\n⚠ Note: You have exhausted your quota on this model.\n"],
+    stopReason: "end_turn",
+    expected: { state: "completed" },
+  },
+  {
+    scenario: "a warning that is no refusal",
+    chunks: ["⚠ Some unrelated warning\n"],
+    stopReason: "end_turn",
+    expected: { state: "completed" },
+  },
   {
     scenario: "an error frame without its leading newline",
     chunks: ["⚠ agent executor error: execution failed"],
