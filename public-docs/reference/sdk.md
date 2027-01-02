@@ -663,6 +663,46 @@ Disposing one scope releases its observations without closing siblings or deleti
 
 Registration and host acquisition failures expose a stable `code`: `host_unknown`, `host_disabled`, `host_offline`, `permission_denied`, `unsupported_capability`, `authentication_failed`, `server_id_mismatch`, `self_host`, or `duplicate_host`. Ordinary RPC permission codes, including `access_denied`, pass through unchanged. Multiplexing is a transport; consumers use the same client/API operations and lifecycle. Discovery does not grant execution authority.
 
+## `client.plugins` {#clientplugins}
+
+Calls the RPC and subscription handlers that a plugin on the host contributes with `server.handle`. On an API from `client.hosts.client(serverId)` it calls the plugins of that host. The Seatwork fork of Paseo carries it; a server plugin checks `server.seams?.includes("plugins.rpc")` first.
+
+```ts
+const remote = await client.hosts.client("srv_build_box");
+const files = await remote.plugins.invoke("indexer", "index.files", { root: "/srv/app" });
+
+const subscription = remote.plugins.observe(
+  "indexer",
+  "index.changes",
+  { root: "/srv/app" },
+  {
+    opened: () => refetch(),
+    event: (event) => apply(indexChange.parse(event)),
+    closed: (error) => console.log("Ended", error),
+  },
+);
+await subscription.ready;
+await subscription.release();
+```
+
+Each handler keeps the permission its contract declares, checked against the account of the API that calls it. The API does not know the plugin's contract, so outputs and events arrive unchecked: parse them.
+
+Inputs, outputs and events are JSON. An input of `invoke`, an output or an event can also be a whole `Uint8Array`, which crosses as bytes. The input of `observe` cannot: `observe` throws when it gets bytes.
+
+`invoke(pluginId, method, input, options?)` resolves with the handler's output and rejects with the host's error. `options` takes `timeoutMs`, above 0 and at most 2,147,483,647, and `signal`. A timeout, an abort or a lost connection ends only the wait on this side: the handler may have run, or may still run. Like the API's other requests, `invoke` still works after `dispose()` while the connection is open.
+
+`observe(pluginId, method, input, observer, options?)` returns `ready`, `closed` and `release()`. `options` takes `signal`.
+
+| Observer         | Called                                                                                                                                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `opened()`       | When the handler accepts, and again after a lost connection is restored. The handler then starts anew and events in between are missed, so read current state here.                                   |
+| `event(event)`   | With each pushed event.                                                                                                                                                                               |
+| `closed(error?)` | Once and last, when the handler refuses, finishes or fails, or its plugin stops or reloads, and when it cannot be opened (see below). Releasing, aborting or disposing on this side does not call it. |
+
+A subscription cannot be opened, at first or after a reconnect, when the host is too old for plugin subscriptions, or does not answer within the client's request deadline of 60 seconds. In the second case the client also drops the connection of that API and reconnects, so its other subscriptions call `opened()` again.
+
+After `closed`, call `observe` again to reach a plugin that has started again.
+
 ## Errors and cleanup {#errors-and-cleanup}
 
 Connection, validation, rejection, and timeout failures reject their promise. Turn outcomes are returned through `PaseoAgentRunResult.status` because permission and provider errors are expected agent states.

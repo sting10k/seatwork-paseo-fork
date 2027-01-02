@@ -344,6 +344,7 @@ test("createPaseoApi borrows daemon capabilities without exposing connection own
     "dispose",
     "hosts",
     "observeEvents",
+    "plugins",
     "projects",
     "providers",
     "schedules",

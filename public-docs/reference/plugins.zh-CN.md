@@ -47,6 +47,8 @@ try {
 远程调用应留在拥有它的处理函数或生命周期作用域内。调用 B 不会把 B 的插件生命周期钩子转发到 A。
 通过路由插件创建的注册项保留其来源身份，其中包含经过认证的链路和发起调用的插件。
 
+插件可以用 [`paseo.plugins`](/docs/reference/sdk#clientplugins) 调用另一个插件的 RPC 和订阅处理函数，无论它在当前 daemon 还是在已连接的主机上。
+
 ## 项目文件 {#project-files}
 
 `paseo plugin init /absolute/path/to/my-plugin` 会创建：

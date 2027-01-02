@@ -661,6 +661,46 @@ try {
 
 注册和获取主机失败时会提供稳定的 `code`：`host_unknown`、`host_disabled`、`host_offline`、`permission_denied`、`unsupported_capability`、`authentication_failed`、`server_id_mismatch`、`self_host` 或 `duplicate_host`。普通 RPC 权限代码（包括 `access_denied`）保持不变。多路复用属于传输层；调用方使用相同的客户端/API 操作和生命周期。发现主机不会授予执行权限。
 
+## `client.plugins` {#clientplugins}
+
+调用主机上的插件通过 `server.handle` 贡献的 RPC 和订阅处理函数。在 `client.hosts.client(serverId)` 返回的 API 上，它调用那台主机的插件。此功能由 Paseo 的 Seatwork 分支提供；服务端插件应先检查 `server.seams?.includes("plugins.rpc")`。
+
+```ts
+const remote = await client.hosts.client("srv_build_box");
+const files = await remote.plugins.invoke("indexer", "index.files", { root: "/srv/app" });
+
+const subscription = remote.plugins.observe(
+  "indexer",
+  "index.changes",
+  { root: "/srv/app" },
+  {
+    opened: () => refetch(),
+    event: (event) => apply(indexChange.parse(event)),
+    closed: (error) => console.log("Ended", error),
+  },
+);
+await subscription.ready;
+await subscription.release();
+```
+
+每个处理函数保留其契约声明的权限，并按发起调用的 API 所属账户检查。API 不了解插件的契约，因此输出和事件到达时未经校验，请自行解析。
+
+输入、输出和事件均为 JSON。`invoke` 的输入、输出和事件也可以是一个完整的 `Uint8Array`，以字节传输。`observe` 的输入不可以：传入字节时 `observe` 会抛出错误。
+
+`invoke(pluginId, method, input, options?)` 以处理函数的输出 resolve，以主机的错误 reject。`options` 接受 `timeoutMs`（大于 0，最大 2,147,483,647）和 `signal`。超时、中止或连接丢失只会结束这一侧的等待：处理函数可能已经运行，也可能仍会运行。与该 API 的其他请求一样，只要连接仍然打开，`invoke` 在 `dispose()` 之后仍可使用。
+
+`observe(pluginId, method, input, observer, options?)` 返回 `ready`、`closed` 和 `release()`。`options` 接受 `signal`。
+
+| 观察者           | 调用时机                                                                                                                               |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `opened()`       | 处理函数接受时，以及丢失的连接恢复后再次调用。此时处理函数会重新开始，期间的事件已丢失，因此请在这里读取当前状态。                     |
+| `event(event)`   | 每次收到推送的事件。                                                                                                                   |
+| `closed(error?)` | 仅一次且在最后：处理函数拒绝、结束或失败，或者其插件停止或重新加载，以及订阅无法打开时（见下文）。在这一侧释放、中止或销毁不会调用它。 |
+
+如果主机版本过旧、不支持插件订阅，或者未在客户端 60 秒的请求期限内应答，订阅就无法打开，首次打开和重新连接后都是如此。在后一种情况下，客户端还会断开该 API 的连接并重新连接，因此它的其他订阅会再次调用 `opened()`。
+
+`closed` 之后，再次调用 `observe` 即可连接到重新启动的插件。
+
 ## 错误与清理 {#errors-and-cleanup}
 
 连接、校验、拒绝和超时失败都会让对应的 promise reject。轮次的结果通过 `PaseoAgentRunResult.status` 返回，因为权限和 Provider 错误是 Agent 预期内的状态。

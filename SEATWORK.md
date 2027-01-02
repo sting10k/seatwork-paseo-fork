@@ -34,6 +34,7 @@ plugin reads `server.seams?.includes("agent.reload")`. Each has its section belo
 - `agent.hooks`
 - `tools.eager`
 - `acp.pluginSystemPromptOnLoad`
+- `plugins.rpc`
 
 ## What the fork leaves to upstream
 
@@ -564,6 +565,48 @@ for state (`stateLane`): they use the connection's own requests and replay state
 `.zh-CN.md`. Tested in `packages/plugin/src/server/acp.system-prompt-on-load.test.ts`, and in
 `packages/server/src/server/plugins/plugin-acp-system-prompt.e2e.test.ts` on a daemon, with a
 stand-in `agy` that keeps its prompts as the real one was seen to.
+
+## plugins.rpc: a plugin calls another plugin's handlers
+
+Every `PaseoApi` carries `plugins.invoke` and `plugins.observe`, which call the RPC and subscription
+handlers of a plugin on the host the API is bound to. On `hosts.client(serverId)` that is a linked
+host, so a plugin reaches its own kind on another daemon. The contract: `PaseoPluginActions` in
+`packages/client/src/plugins/index.ts`; for a plugin's author, `public-docs/reference/sdk.md`,
+"client.plugins".
+
+- **Authority.** The call is the ordinary plugin RPC of the API's own account: a handler's declared
+  permission is checked by the daemon that runs it, and a host link's grants and its one hop hold.
+  The handler sees the account of the link, not which plugin called: what a caller says of itself in
+  its input is a claim.
+- **Waiting.** A timeout, an abort or a lost connection ends the caller's wait alone. A timeout that
+  would leave the wait without a timer is refused.
+- **Bytes.** As upstream's byte rule has it: an `invoke` input, an output and an event may be a whole
+  `Uint8Array`. The request that opens a subscription has no binary form, so `observe` refuses bytes
+  as its input, which would arrive as an object of numbers, unnoticed.
+- **Ending.** `closed` comes at most once, for an end this side did not ask for: the far side ended or
+  refused it, or an opening, the first or a later one, failed because the host is too old or left it
+  unanswered until the request deadline. At that deadline upstream's client also drops the connection, and the API's other
+  subscriptions open again. What the caller ends is silent, and a lost connection is no end: the
+  handler is opened anew and events in between are missed.
+- **A refused subscription is logged** by the client that asked, with its stack, as every refused
+  observation upstream: a plugin that tries again spaces its tries.
+- **Disposing a linked host's API closes its route at once.** Upstream waited for the host to answer
+  each release, and for an acceptance still on its way, up to the request deadline. On a link that
+  stalls without closing, that held the route and a stopping plugin past the time its process is
+  given. Closing the route ends the routed session on the far daemon with all it observes, so the
+  releases are not waited for. An observation on the plugin's own daemon still waits for its
+  acceptance; a stop it holds up is ended by the runtime's kill (`SOFT_SHUTDOWN_TIMEOUT_MS`).
+
+**Why upstream does not give it.** The daemon routes these calls and the app makes them, but the only
+client that could is internal (`@getpaseo/client/internal/daemon-client`): the API a server plugin is
+handed has no way to call a plugin.
+
+**Upstream files:** under `packages/client/src`: `index.ts` (the member and its types),
+`daemon-client-core.ts` (`invokePluginRpc` takes a timeout and a signal), `hosts/index.ts` (the
+disposal), `index.test.ts` (the API's members); `public-docs/reference/sdk.md`,
+`public-docs/reference/plugins.md` and their `zh-CN` pages. New:
+`packages/client/src/plugins/index.ts`, `packages/client/src/plugins/index.test.ts`,
+`packages/server/src/server/plugins/plugin-rpc-sdk.e2e.test.ts`.
 
 ## Carried fixes
 

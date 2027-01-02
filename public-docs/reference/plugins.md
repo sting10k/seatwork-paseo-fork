@@ -50,6 +50,9 @@ Keep remote calls inside the handler or lifecycle scope that owns them. Calling 
 B's plugin lifecycle hooks to A. Registrations created by a routed plugin retain a source qualified
 by the authenticated link and originating plugin.
 
+A plugin calls another plugin's RPC and subscription handlers, on this daemon or on a connected host,
+with [`paseo.plugins`](/docs/reference/sdk#clientplugins).
+
 ## Project files
 
 `paseo plugin init /absolute/path/to/my-plugin` creates:

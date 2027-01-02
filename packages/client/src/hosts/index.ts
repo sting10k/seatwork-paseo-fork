@@ -224,12 +224,10 @@ export function createHostActions(
       });
       const api = owner.api(client, { signal: owner.signal });
       const dispose = owner.own(() =>
+        // Closing the route ends the routed session with everything it observes, so the close does
+        // not wait for releases that a stalled link may leave unanswered.
         closable(async () => {
-          try {
-            await api.dispose();
-          } finally {
-            await client.close();
-          }
+          await Promise.all([api.dispose(), client.close()]);
         }),
       );
       try {

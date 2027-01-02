@@ -79,6 +79,13 @@ export type {
   PaseoUsageListOptions,
   PaseoUsageReportEntry,
 } from "./usage/index.js";
+import { createPluginActions, type PaseoPluginActions } from "./plugins/index.js";
+export type {
+  PaseoPluginActions,
+  PaseoPluginInvokeOptions,
+  PaseoPluginObserver,
+  PaseoPluginSubscription,
+} from "./plugins/index.js";
 import { parseProviderModel } from "./provider-model/index.js";
 import { createScheduleActions, type PaseoScheduleActions } from "./schedules/index.js";
 export type {
@@ -1238,6 +1245,8 @@ export interface PaseoApi {
   readonly providers: PaseoProviderActions;
   /** Quota and balance reports for the accounts on the host. Needs the `daemon.read` permission. */
   readonly usage: PaseoUsageActions;
+  /** RPC and subscription handlers of the plugins on the host, each under its own permission. */
+  readonly plugins: PaseoPluginActions;
   /** Prompts the host runs on a cron cadence. Needs the `automation.manage` permission. */
   readonly schedules: PaseoScheduleActions;
   readonly config: PaseoConfigActions;
@@ -1602,6 +1611,7 @@ export function createPaseoApi(
       },
     },
     usage: createUsageActions(daemonClient),
+    plugins: createPluginActions(daemonClient, own),
     schedules: createScheduleActions(daemonClient),
     config: {
       get: (requestId) => daemonClient.getDaemonConfig(requestId),
